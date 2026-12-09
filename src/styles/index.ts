@@ -90,6 +90,7 @@ import {
   getPtsRankingEventTimes,
   PTS_RANKING_CONFIG,
   renderPtsRanking,
+  resolvePointsRankingTheme,
 } from './points6Ranking';
 import {
   getMidnightBlueEventTimes,
@@ -180,8 +181,13 @@ import {
 } from './branch1Flyer';
 import {
   BR_METRO_CONFIG,
+  buildMetroRoutePoints,
+  buildRoundedMetroPolyline,
   getBrMetroEventTimes,
   renderBrMetro,
+  resolveBranchMetroPalette,
+  resolveBranchMetroTrainPulse,
+  sampleMetroTrainPulsePhase,
 } from './branch2Metro';
 import {
   BR_NEURAL_CONFIG,
@@ -194,7 +200,6 @@ import {
   renderBrTree,
   resolveBranchTreeTheme,
 } from './branch4Tree';
-import { resolveBranchMetroPalette } from './branch2Metro';
 import {
   BRANCH_CAMERA_MAX_ZOOM,
   BRANCH_CAMERA_MIN_ZOOM,
@@ -287,6 +292,97 @@ import {
   resolveGalleryStyleId,
   sampleGalleryItemMotion,
 } from './galleryCore';
+import {
+  getNumCounterEventTimes,
+  NUM_COUNTER_CONFIG,
+  renderNumCounter,
+} from './stats1Counter';
+import {
+  getNumRingsEventTimes,
+  NUM_RINGS_CONFIG,
+  renderNumRings,
+} from './stats2Rings';
+import {
+  getNumBarsEventTimes,
+  NUM_BARS_CONFIG,
+  renderNumBars,
+} from './stats3Bars';
+import {
+  getNumLineEventTimes,
+  NUM_LINE_CONFIG,
+  renderNumLine,
+} from './stats4Line';
+import {
+  getNumDonutEventTimes,
+  NUM_DONUT_CONFIG,
+  renderNumDonut,
+} from './stats5Donut';
+import {
+  getNumKpiEventTimes,
+  NUM_KPI_CONFIG,
+  renderNumKpi,
+} from './stats6Kpi';
+import {
+  hasStatsGreenColorClash,
+  resolveStatsFormat,
+  resolveStatsPaletteId,
+  STATS_PALETTES,
+} from './statsCore';
+import {
+  getLtBarEventTimes,
+  LT_BAR_CONFIG,
+  renderLtBar,
+} from './lt1Bar';
+import {
+  getLtGlassEventTimes,
+  LT_GLASS_CONFIG,
+  renderLtGlass,
+} from './lt2Glass';
+import {
+  getLtBlocksEventTimes,
+  LT_BLOCKS_CONFIG,
+  renderLtBlocks,
+} from './lt3Blocks';
+import {
+  getLtMinimalEventTimes,
+  LT_MINIMAL_CONFIG,
+  renderLtMinimal,
+} from './lt4Minimal';
+import {
+  getLtNewsEventTimes,
+  LT_NEWS_CONFIG,
+  renderLtNews,
+} from './lt5News';
+import {
+  getLtInkEventTimes,
+  LT_INK_CONFIG,
+  renderLtInk,
+} from './lt6Ink';
+import {
+  getQuizStageEventTimes,
+  QUIZ_STAGE_CONFIG,
+  renderQuizStage,
+} from './quiz1Stage';
+import {
+  getQuizCardsEventTimes,
+  QUIZ_CARDS_CONFIG,
+  renderQuizCards,
+} from './quiz2Cards';
+import {
+  getQuizBlocksEventTimes,
+  QUIZ_BLOCKS_CONFIG,
+  renderQuizBlocks,
+} from './quiz3Blocks';
+import {
+  getQuizPaperEventTimes,
+  QUIZ_PAPER_CONFIG,
+  renderQuizPaper,
+} from './quiz4Paper';
+import {
+  getQuizCinemaEventTimes,
+  QUIZ_CINEMA_CONFIG,
+  renderQuizCinema,
+} from './quiz5Cinema';
 
 export {
   BRANCH_CAMERA_MAX_ZOOM,
@@ -310,6 +406,7 @@ export {
   resolveBranchCameraMode,
   resolveBranchCameraZoom,
   resolveBranchMetroPalette,
+  resolveBranchMetroTrainPulse,
   resolveBranchTreeTheme,
   resolveCalmFlyerSpeed,
   resolveFlyerCreature,
@@ -318,7 +415,11 @@ export {
   resolvePointsCameraMode,
   resolvePointsCameraZoom,
   resolvePointsFlyerLayout,
+  resolvePointsRankingTheme,
   resolveTimelineTheme,
+  buildMetroRoutePoints,
+  buildRoundedMetroPolyline,
+  sampleMetroTrainPulsePhase,
   samplePointsCamera,
   computeDrawableGreenRatio,
   computeGalleryFocusWeights,
@@ -363,6 +464,10 @@ export {
   resolveCircleRingThickness,
   resolveCircleSpeed,
   sampleCircleGalleryState,
+  hasStatsGreenColorClash,
+  resolveStatsFormat,
+  resolveStatsPaletteId,
+  STATS_PALETTES,
 };
 
 export const QUOTE_STYLES_LIST: StyleMetadata[] = [
@@ -429,6 +534,32 @@ export const GALLERY_STYLES_LIST: StyleMetadata[] = [
   GAL_CIRCLE_CONFIG,
 ];
 
+export const STATS_STYLES_LIST: StyleMetadata[] = [
+  NUM_COUNTER_CONFIG,
+  NUM_RINGS_CONFIG,
+  NUM_BARS_CONFIG,
+  NUM_LINE_CONFIG,
+  NUM_DONUT_CONFIG,
+  NUM_KPI_CONFIG,
+];
+
+export const LOWERTHIRD_STYLES_LIST: StyleMetadata[] = [
+  LT_BAR_CONFIG,
+  LT_GLASS_CONFIG,
+  LT_BLOCKS_CONFIG,
+  LT_MINIMAL_CONFIG,
+  LT_NEWS_CONFIG,
+  LT_INK_CONFIG,
+];
+
+export const QUIZ_STYLES_LIST: StyleMetadata[] = [
+  QUIZ_STAGE_CONFIG,
+  QUIZ_CARDS_CONFIG,
+  QUIZ_BLOCKS_CONFIG,
+  QUIZ_PAPER_CONFIG,
+  QUIZ_CINEMA_CONFIG,
+];
+
 export const STYLES_LIST: StyleMetadata[] = QUOTE_STYLES_LIST;
 
 export const ALL_STYLES_LIST: StyleMetadata[] = [
@@ -440,6 +571,9 @@ export const ALL_STYLES_LIST: StyleMetadata[] = [
   ...VIDEO_STYLES_LIST,
   ...BRANCH_STYLES_LIST,
   ...GALLERY_STYLES_LIST,
+  ...STATS_STYLES_LIST,
+  ...LOWERTHIRD_STYLES_LIST,
+  ...QUIZ_STYLES_LIST,
 ];
 
 export const STYLE_RENDERERS: Record<StyleId, PureStyleRenderer> = {
@@ -483,6 +617,23 @@ export const STYLE_RENDERERS: Record<StyleId, PureStyleRenderer> = {
   gal_wall: renderGalWall,
   gal_bubbles: renderGalBubbles,
   gal_circle: renderGalCircle,
+  num_counter: renderNumCounter,
+  num_rings: renderNumRings,
+  num_bars: renderNumBars,
+  num_line: renderNumLine,
+  num_donut: renderNumDonut,
+  num_kpi: renderNumKpi,
+  lt_bar: renderLtBar,
+  lt_glass: renderLtGlass,
+  lt_blocks: renderLtBlocks,
+  lt_minimal: renderLtMinimal,
+  lt_news: renderLtNews,
+  lt_ink: renderLtInk,
+  quiz_stage: renderQuizStage,
+  quiz_cards: renderQuizCards,
+  quiz_blocks: renderQuizBlocks,
+  quiz_paper: renderQuizPaper,
+  quiz_cinema: renderQuizCinema,
 };
 
 export type EventTimeGetter = (
@@ -534,6 +685,23 @@ export const STYLE_EVENT_TIME_GETTERS: Record<StyleId, EventTimeGetter> = {
   gal_wall: getGalWallEventTimes,
   gal_bubbles: getGalBubblesEventTimes,
   gal_circle: getGalCircleEventTimes,
+  num_counter: getNumCounterEventTimes,
+  num_rings: getNumRingsEventTimes,
+  num_bars: getNumBarsEventTimes,
+  num_line: getNumLineEventTimes,
+  num_donut: getNumDonutEventTimes,
+  num_kpi: getNumKpiEventTimes,
+  lt_bar: getLtBarEventTimes,
+  lt_glass: getLtGlassEventTimes,
+  lt_blocks: getLtBlocksEventTimes,
+  lt_minimal: getLtMinimalEventTimes,
+  lt_news: getLtNewsEventTimes,
+  lt_ink: getLtInkEventTimes,
+  quiz_stage: getQuizStageEventTimes,
+  quiz_cards: getQuizCardsEventTimes,
+  quiz_blocks: getQuizBlocksEventTimes,
+  quiz_paper: getQuizPaperEventTimes,
+  quiz_cinema: getQuizCinemaEventTimes,
 };
 
 export const ARABIC_FONTS_LIST: { family: ArabicFontFamily; labelAr: string }[] = [
@@ -598,7 +766,81 @@ export function resolveBranchStyleId(styleId?: string | null): 'br_flyer' | 'br_
   return 'br_flyer';
 }
 
+export function resolveStatsStyleId(
+  styleId?: string | null
+): 'num_counter' | 'num_rings' | 'num_bars' | 'num_line' | 'num_donut' | 'num_kpi' {
+  if (
+    styleId === 'num_counter' ||
+    styleId === 'num_rings' ||
+    styleId === 'num_bars' ||
+    styleId === 'num_line' ||
+    styleId === 'num_donut' ||
+    styleId === 'num_kpi'
+  ) {
+    return styleId;
+  }
+  return 'num_counter';
+}
+
+export function resolveLowerThirdStyleId(
+  styleId?: string | null
+): 'lt_bar' | 'lt_glass' | 'lt_blocks' | 'lt_minimal' | 'lt_news' | 'lt_ink' {
+  if (
+    styleId === 'lt_bar' ||
+    styleId === 'lt_glass' ||
+    styleId === 'lt_blocks' ||
+    styleId === 'lt_minimal' ||
+    styleId === 'lt_news' ||
+    styleId === 'lt_ink'
+  ) {
+    return styleId;
+  }
+  return 'lt_bar';
+}
+
+export function resolveQuizStyleId(
+  styleId?: string | null
+): 'quiz_stage' | 'quiz_cards' | 'quiz_blocks' | 'quiz_paper' | 'quiz_cinema' {
+  if (
+    styleId === 'quiz_stage' ||
+    styleId === 'quiz_cards' ||
+    styleId === 'quiz_blocks' ||
+    styleId === 'quiz_paper' ||
+    styleId === 'quiz_cinema'
+  ) {
+    return styleId;
+  }
+  return 'quiz_stage';
+}
+
 export function resolveActiveStyleId(custom: StyleCustomization): StyleId {
+  if (custom.mode === 'quiz') {
+    if (custom.quizStyleId && custom.quizStyleId in STYLE_RENDERERS) {
+      return resolveQuizStyleId(custom.quizStyleId);
+    }
+    if (custom.styleId in STYLE_RENDERERS && getStyleMetadata(custom.styleId).mode === 'quiz') {
+      return resolveQuizStyleId(custom.styleId);
+    }
+    return 'quiz_stage';
+  }
+  if (custom.mode === 'lowerthird') {
+    if (custom.ltStyleId && custom.ltStyleId in STYLE_RENDERERS) {
+      return resolveLowerThirdStyleId(custom.ltStyleId);
+    }
+    if (custom.styleId in STYLE_RENDERERS && getStyleMetadata(custom.styleId).mode === 'lowerthird') {
+      return resolveLowerThirdStyleId(custom.styleId);
+    }
+    return 'lt_bar';
+  }
+  if (custom.mode === 'stats') {
+    if (custom.statsStyleId && custom.statsStyleId in STYLE_RENDERERS) {
+      return resolveStatsStyleId(custom.statsStyleId);
+    }
+    if (custom.styleId in STYLE_RENDERERS && getStyleMetadata(custom.styleId).mode === 'stats') {
+      return resolveStatsStyleId(custom.styleId);
+    }
+    return 'num_counter';
+  }
   if (custom.mode === 'branch') {
     if (custom.branchStyleId && custom.branchStyleId in STYLE_RENDERERS) {
       return resolveBranchStyleId(custom.branchStyleId);

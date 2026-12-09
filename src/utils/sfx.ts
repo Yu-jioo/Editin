@@ -424,6 +424,33 @@ function scheduleSingleSfxAtTime(
     }
   };
 
+  // Airy Swish / Swipe ("Swipe"): crisp airy sweep with gentle silky tail
+  const scheduleSwipe = (startT: number, vol: number) => {
+    const dur = 0.38;
+    const src = audioCtx.createBufferSource();
+    src.buffer = noiseBuffer;
+
+    const filter = audioCtx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.Q.setValueAtTime(1.5, startT);
+    filter.frequency.setValueAtTime(480, startT);
+    filter.frequency.exponentialRampToValueAtTime(3200, startT + dur * 0.42);
+    filter.frequency.exponentialRampToValueAtTime(900, startT + dur);
+
+    const env = audioCtx.createGain();
+    env.gain.setValueAtTime(0.0001, startT);
+    env.gain.linearRampToValueAtTime(vol * 0.68, startT + dur * 0.22);
+    env.gain.exponentialRampToValueAtTime(0.0001, startT + dur);
+
+    src.connect(filter);
+    filter.connect(env);
+    env.connect(destination);
+
+    src.start(startT, 0.05, dur + 0.04);
+    src.stop(startT + dur + 0.04);
+    activeNodes.push(src);
+  };
+
   if (sfxType === 'whoosh') {
     scheduleWhoosh(t0, gainLevel);
   } else if (sfxType === 'impact') {
@@ -441,6 +468,8 @@ function scheduleSingleSfxAtTime(
     schedulePlayClick(t0, gainLevel);
   } else if (sfxType === 'glitch') {
     scheduleGlitch(t0, gainLevel);
+  } else if (sfxType === 'swipe') {
+    scheduleSwipe(t0, gainLevel);
   }
 }
 
@@ -600,6 +629,226 @@ function scheduleMessagePopAtTime(
 }
 
 /**
+ * Schedules an ultra-soft counting tick for Stats odometer increments.
+ */
+function scheduleTickCountTickAtTime(
+  audioCtx: BaseAudioContext,
+  destination: AudioNode,
+  triggerTime: number,
+  gainLevel: number,
+  stepSeed: number,
+  activeNodes: AudioScheduledSourceNode[]
+) {
+  const t0 = Math.max(audioCtx.currentTime, triggerTime);
+  const rng = mulberry32(stepSeed);
+  const pitch = 1050 + rng() * 240;
+  const dur = 0.022;
+
+  const osc = audioCtx.createOscillator();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(pitch, t0);
+  osc.frequency.exponentialRampToValueAtTime(pitch * 0.72, t0 + dur);
+
+  const env = audioCtx.createGain();
+  env.gain.setValueAtTime(0.0001, t0);
+  env.gain.linearRampToValueAtTime(gainLevel * 0.24, t0 + 0.003);
+  env.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+
+  osc.connect(env);
+  env.connect(destination);
+  osc.start(t0);
+  osc.stop(t0 + dur + 0.006);
+  activeNodes.push(osc);
+}
+
+/**
+ * Schedules a gentle settling chime when a counter reaches its final target value.
+ */
+function scheduleCountCompleteChimeAtTime(
+  audioCtx: BaseAudioContext,
+  destination: AudioNode,
+  triggerTime: number,
+  gainLevel: number,
+  rowIndex: number,
+  activeNodes: AudioScheduledSourceNode[]
+) {
+  const t0 = Math.max(audioCtx.currentTime, triggerTime);
+  const notes = [587.33, 659.25, 783.99, 880.0];
+  const baseFreq = notes[rowIndex % notes.length];
+  const dur = 0.28;
+
+  const osc = audioCtx.createOscillator();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(baseFreq, t0);
+  osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.015, t0 + dur);
+
+  const env = audioCtx.createGain();
+  env.gain.setValueAtTime(0.0001, t0);
+  env.gain.linearRampToValueAtTime(gainLevel * 0.34, t0 + 0.01);
+  env.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+
+  osc.connect(env);
+  env.connect(destination);
+  osc.start(t0);
+  osc.stop(t0 + dur + 0.02);
+  activeNodes.push(osc);
+}
+
+/**
+ * Schedules a clean Quiz countdown clock tick; raises pitch & brightness in the final 3 seconds.
+ */
+function scheduleQuizCountdownTickAtTime(
+  audioCtx: BaseAudioContext,
+  destination: AudioNode,
+  triggerTime: number,
+  gainLevel: number,
+  isFinal3: boolean,
+  activeNodes: AudioScheduledSourceNode[]
+) {
+  const t0 = Math.max(audioCtx.currentTime, triggerTime);
+  const dur = isFinal3 ? 0.042 : 0.028;
+  const baseFreq = isFinal3 ? 1320 : 880;
+
+  const osc = audioCtx.createOscillator();
+  osc.type = isFinal3 ? 'triangle' : 'sine';
+  osc.frequency.setValueAtTime(baseFreq, t0);
+  osc.frequency.exponentialRampToValueAtTime(baseFreq * 0.68, t0 + dur);
+
+  const env = audioCtx.createGain();
+  env.gain.setValueAtTime(0.0001, t0);
+  env.gain.linearRampToValueAtTime(gainLevel * (isFinal3 ? 0.42 : 0.28), t0 + 0.003);
+  env.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+
+  osc.connect(env);
+  env.connect(destination);
+  osc.start(t0);
+  osc.stop(t0 + dur + 0.008);
+  activeNodes.push(osc);
+
+  if (isFinal3) {
+    const over = audioCtx.createOscillator();
+    over.type = 'sine';
+    over.frequency.setValueAtTime(1980, t0);
+    const overGain = audioCtx.createGain();
+    overGain.gain.setValueAtTime(0.0001, t0);
+    overGain.gain.linearRampToValueAtTime(gainLevel * 0.16, t0 + 0.002);
+    overGain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.032);
+    over.connect(overGain);
+    overGain.connect(destination);
+    over.start(t0);
+    over.stop(t0 + 0.038);
+    activeNodes.push(over);
+  }
+}
+
+/**
+ * Schedules a rising suspense swell during Quiz suspense beat before reveal.
+ */
+function scheduleQuizSuspenseSwellAtTime(
+  audioCtx: BaseAudioContext,
+  destination: AudioNode,
+  triggerTime: number,
+  durationSec: number,
+  gainLevel: number,
+  noiseBuffer: AudioBuffer,
+  activeNodes: AudioScheduledSourceNode[]
+) {
+  const t0 = Math.max(audioCtx.currentTime, triggerTime);
+  const dur = clamp(durationSec, 0.35, 1.8);
+
+  // Rising warm low sine tension
+  const osc = audioCtx.createOscillator();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(110, t0);
+  osc.frequency.exponentialRampToValueAtTime(235, t0 + dur * 0.96);
+
+  const oscEnv = audioCtx.createGain();
+  oscEnv.gain.setValueAtTime(0.0001, t0);
+  oscEnv.gain.linearRampToValueAtTime(gainLevel * 0.24, t0 + dur * 0.88);
+  oscEnv.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+
+  osc.connect(oscEnv);
+  oscEnv.connect(destination);
+  osc.start(t0);
+  osc.stop(t0 + dur + 0.02);
+  activeNodes.push(osc);
+
+  // Filtered airy riser
+  const nSrc = audioCtx.createBufferSource();
+  nSrc.buffer = noiseBuffer;
+  const bp = audioCtx.createBiquadFilter();
+  bp.type = 'bandpass';
+  bp.Q.setValueAtTime(1.8, t0);
+  bp.frequency.setValueAtTime(260, t0);
+  bp.frequency.exponentialRampToValueAtTime(1650, t0 + dur * 0.94);
+
+  const nEnv = audioCtx.createGain();
+  nEnv.gain.setValueAtTime(0.0001, t0);
+  nEnv.gain.linearRampToValueAtTime(gainLevel * 0.26, t0 + dur * 0.86);
+  nEnv.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+
+  nSrc.connect(bp);
+  bp.connect(nEnv);
+  nEnv.connect(destination);
+  nSrc.start(t0, 0, Math.min(dur + 0.04, noiseBuffer.duration - 0.02));
+  nSrc.stop(t0 + Math.min(dur + 0.04, noiseBuffer.duration - 0.02));
+  activeNodes.push(nSrc);
+}
+
+/**
+ * Schedules Quiz answer reveal chime (bright uplifting triad + subtle low tone for dimmed wrong options).
+ */
+function scheduleQuizRevealChimeAtTime(
+  audioCtx: BaseAudioContext,
+  destination: AudioNode,
+  triggerTime: number,
+  gainLevel: number,
+  activeNodes: AudioScheduledSourceNode[]
+) {
+  const t0 = Math.max(audioCtx.currentTime, triggerTime);
+
+  // 1. Subtle soft low dim tone underneath (wrong options settling down)
+  const lowOsc = audioCtx.createOscillator();
+  lowOsc.type = 'triangle';
+  lowOsc.frequency.setValueAtTime(155, t0);
+  lowOsc.frequency.exponentialRampToValueAtTime(88, t0 + 0.14);
+  const lowGain = audioCtx.createGain();
+  lowGain.gain.setValueAtTime(0.0001, t0);
+  lowGain.gain.linearRampToValueAtTime(gainLevel * 0.22, t0 + 0.008);
+  lowGain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.15);
+  lowOsc.connect(lowGain);
+  lowGain.connect(destination);
+  lowOsc.start(t0);
+  lowOsc.stop(t0 + 0.17);
+  activeNodes.push(lowOsc);
+
+  // 2. Bright celebratory success arpeggio chime (C5 - E5 - G5 - C6)
+  const notes = [523.25, 659.25, 783.99, 1046.5];
+  const offsets = [0, 0.048, 0.096, 0.148];
+  const durs = [0.34, 0.34, 0.38, 0.56];
+  const vols = [0.28, 0.26, 0.28, 0.34];
+
+  for (let i = 0; i < notes.length; i++) {
+    const startT = t0 + offsets[i];
+    const dur = durs[i];
+    const osc = audioCtx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(notes[i], startT);
+
+    const env = audioCtx.createGain();
+    env.gain.setValueAtTime(0.0001, startT);
+    env.gain.linearRampToValueAtTime(gainLevel * vols[i], startT + 0.01);
+    env.gain.exponentialRampToValueAtTime(0.0001, startT + dur);
+
+    osc.connect(env);
+    env.connect(destination);
+    osc.start(startT);
+    osc.stop(startT + dur + 0.02);
+    activeNodes.push(osc);
+  }
+}
+
+/**
  * Single unified Web Audio SFX graph builder used by both live preview and OfflineAudioContext MP4 export.
  * Returns a stop() function to immediately silence and disconnect scheduled sources.
  */
@@ -716,6 +965,53 @@ export function buildSfxGraph(
         }
       }
     }
+  } else if (sfxSettings.type === 'tick-count') {
+    const rowStarts =
+      eventTimes.rowTimes && eventTimes.rowTimes.length > 0
+        ? eventTimes.rowTimes
+        : [eventTimes.enterStart];
+    const rowEnds =
+      eventTimes.countEnd && eventTimes.countEnd.length === rowStarts.length
+        ? eventTimes.countEnd
+        : rowStarts.map((rs) => rs + 1.4);
+
+    for (let r = 0; r < rowStarts.length; r++) {
+      const startSec = Math.max(0, rowStarts[r] + offset);
+      const endSec = Math.max(startSec + 0.25, rowEnds[r] + offset);
+      const span = endSec - startSec;
+      // Exponentially decelerating soft ticks matching easeOutExpo settle
+      const tickCount = Math.min(12, Math.max(5, Math.round(span * 5.5)));
+      for (let k = 0; k < tickCount; k++) {
+        const u = k / tickCount;
+        // Warp toward end slightly so ticks slow down as counter lands
+        const warpedU = 1 - Math.pow(1 - u, 1.45);
+        const tickTime = startSec + warpedU * (span * 0.88);
+        if (tickTime >= playbackCursorSec - 0.02) {
+          const delayFromCursor = Math.max(0, tickTime - playbackCursorSec);
+          scheduleTickCountTickAtTime(
+            audioCtx,
+            masterGain,
+            now + delayFromCursor,
+            0.78 - u * 0.25,
+            combineSeed(seed, 7100 + r * 97 + k * 13),
+            activeNodes
+          );
+        }
+      }
+      if (endSec >= playbackCursorSec - 0.03) {
+        const delayEnd = Math.max(0, endSec - playbackCursorSec);
+        scheduleCountCompleteChimeAtTime(
+          audioCtx,
+          masterGain,
+          now + delayEnd,
+          0.8,
+          r,
+          activeNodes
+        );
+      }
+    }
+  } else if (sfxSettings.type === 'quiz') {
+    // Handled cleanly in the dedicated Quiz SFX pack block below (so individual Quiz sub-toggles also control each layer)
   } else {
     // 1. Main scene enter sound effect
     const mainSceneTime = Math.max(0, eventTimes.enterStart + offset);
@@ -729,6 +1025,161 @@ export function buildSfxGraph(
         1.0,
         noiseBuffer,
         reverbBuffer,
+        activeNodes
+      );
+    }
+  }
+
+  // Dedicated Quiz SFX pack ("مؤثرات السؤال والاختيارات")
+  const isQuizPack = sfxSettings.type === 'quiz';
+  const hasQuizEvents = Boolean(
+    eventTimes.tickTimes || eventTimes.optionTimes || eventTimes.suspenseTimes || eventTimes.revealTimes
+  );
+  if (hasQuizEvents) {
+    const allowOptionWhoosh = isQuizPack
+      ? sfxSettings.quizOptionWhoosh !== false
+      : Boolean(sfxSettings.quizOptionWhoosh);
+    const allowTick = isQuizPack
+      ? sfxSettings.quizTickHit !== false
+      : Boolean(sfxSettings.quizTickHit);
+    const allowSuspense = isQuizPack
+      ? sfxSettings.quizSuspenseSwell !== false
+      : Boolean(sfxSettings.quizSuspenseSwell);
+    const allowReveal = isQuizPack
+      ? sfxSettings.quizRevealChime !== false
+      : Boolean(sfxSettings.quizRevealChime);
+
+    if (allowOptionWhoosh && eventTimes.optionTimes) {
+      for (const optRow of eventTimes.optionTimes) {
+        for (const optRaw of optRow) {
+          const sceneT = Math.max(0, optRaw + offset);
+          if (sceneT >= playbackCursorSec - 0.03) {
+            scheduleSingleSfxAtTime(
+              audioCtx,
+              masterGain,
+              'swipe',
+              now + Math.max(0, sceneT - playbackCursorSec),
+              0.56,
+              noiseBuffer,
+              reverbBuffer,
+              activeNodes
+            );
+          }
+        }
+      }
+    }
+
+    if (allowTick && eventTimes.tickTimes) {
+      for (let qi = 0; qi < eventTimes.tickTimes.length; qi++) {
+        const ticks = eventTimes.tickTimes[qi];
+        const flags = eventTimes.countdownFinal3Flags?.[qi] || [];
+        for (let ti = 0; ti < ticks.length; ti++) {
+          const sceneT = Math.max(0, ticks[ti] + offset);
+          if (sceneT >= playbackCursorSec - 0.02) {
+            scheduleQuizCountdownTickAtTime(
+              audioCtx,
+              masterGain,
+              now + Math.max(0, sceneT - playbackCursorSec),
+              0.85,
+              Boolean(flags[ti]),
+              activeNodes
+            );
+          }
+        }
+      }
+    }
+
+    if (allowSuspense && eventTimes.suspenseTimes && eventTimes.revealTimes) {
+      for (let qi = 0; qi < eventTimes.suspenseTimes.length; qi++) {
+        const sStart = Math.max(0, eventTimes.suspenseTimes[qi] + offset);
+        const sEnd = Math.max(sStart + 0.3, (eventTimes.revealTimes[qi] ?? sStart + 0.9) + offset);
+        const dur = sEnd - sStart;
+        if (sEnd >= playbackCursorSec - 0.02) {
+          const clippedStart = Math.max(sStart, playbackCursorSec);
+          const remainingDur = Math.max(0.25, sEnd - clippedStart);
+          scheduleQuizSuspenseSwellAtTime(
+            audioCtx,
+            masterGain,
+            now + Math.max(0, clippedStart - playbackCursorSec),
+            Math.min(dur, remainingDur),
+            0.85,
+            noiseBuffer,
+            activeNodes
+          );
+        }
+      }
+    }
+
+    if (allowReveal && eventTimes.revealTimes) {
+      for (const revRaw of eventTimes.revealTimes) {
+        const sceneT = Math.max(0, revRaw + offset);
+        if (sceneT >= playbackCursorSec - 0.03) {
+          scheduleQuizRevealChimeAtTime(
+            audioCtx,
+            masterGain,
+            now + Math.max(0, sceneT - playbackCursorSec),
+            0.92,
+            activeNodes
+          );
+        }
+      }
+    }
+  }
+
+  // Optional per-number Stats hit ("صوت عند كل رقم") when main SFX isn't already tick-count
+  if (
+    sfxSettings.statHit &&
+    sfxSettings.type !== 'tick-count' &&
+    eventTimes.rowTimes &&
+    eventTimes.rowTimes.length > 0
+  ) {
+    const mainSceneTime = Math.max(0, eventTimes.enterStart + offset);
+    for (let r = 0; r < eventTimes.rowTimes.length; r++) {
+      const rowTime = Math.max(0, eventTimes.rowTimes[r] + offset);
+      if (r === 0 && Math.abs(rowTime - mainSceneTime) < 0.06 && sfxSettings.type === 'pop') {
+        continue;
+      }
+      if (rowTime >= playbackCursorSec - 0.04) {
+        const delayFromCursor = Math.max(0, rowTime - playbackCursorSec);
+        scheduleSingleSfxAtTime(
+          audioCtx,
+          masterGain,
+          sfxSettings.type === 'whoosh' ? 'whoosh' : 'pop',
+          now + delayFromCursor,
+          0.75,
+          noiseBuffer,
+          reverbBuffer,
+          activeNodes
+        );
+      }
+      const endRaw = eventTimes.countEnd?.[r];
+      if (typeof endRaw === 'number') {
+        const endSec = Math.max(0, endRaw + offset);
+        if (endSec >= playbackCursorSec - 0.03) {
+          scheduleCountCompleteChimeAtTime(
+            audioCtx,
+            masterGain,
+            now + Math.max(0, endSec - playbackCursorSec),
+            0.55,
+            r,
+            activeNodes
+          );
+        }
+      }
+    }
+  }
+
+  // Optional soft tick when tag chip appears in Lower Thirds ("تكة خفيفة عند الشارة")
+  if (sfxSettings.tagHit && typeof eventTimes.tagTime === 'number') {
+    const tagSceneTime = Math.max(0, eventTimes.tagTime + offset);
+    if (tagSceneTime >= playbackCursorSec - 0.03) {
+      const delayFromCursor = Math.max(0, tagSceneTime - playbackCursorSec);
+      scheduleTickCountTickAtTime(
+        audioCtx,
+        masterGain,
+        now + delayFromCursor,
+        0.9,
+        combineSeed(seed, 6421),
         activeNodes
       );
     }

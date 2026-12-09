@@ -388,6 +388,7 @@ interface BranchingStyleControlsProps {
   branchHighlightCurrent: boolean;
   branchTreeTheme: BranchTreeTheme;
   branchMetroPalette: BranchMetroPalette;
+  branchMetroTrainPulse: boolean;
   branchTiming: BranchTimingConfig;
   onChangeLayout: (layout: BranchLayoutMode) => void;
   onChangeCamera: (cam: BranchCameraMode) => void;
@@ -395,6 +396,7 @@ interface BranchingStyleControlsProps {
   onChangeHighlightCurrent: (val: boolean) => void;
   onChangeTreeTheme: (theme: BranchTreeTheme) => void;
   onChangeMetroPalette: (palette: BranchMetroPalette) => void;
+  onChangeMetroTrainPulse: (val: boolean) => void;
   onChangeTiming: (next: BranchTimingConfig) => void;
 }
 
@@ -434,6 +436,7 @@ export const BranchingStyleControls: React.FC<BranchingStyleControlsProps> = ({
   branchHighlightCurrent,
   branchTreeTheme,
   branchMetroPalette,
+  branchMetroTrainPulse,
   branchTiming,
   onChangeLayout,
   onChangeCamera,
@@ -441,6 +444,7 @@ export const BranchingStyleControls: React.FC<BranchingStyleControlsProps> = ({
   onChangeHighlightCurrent,
   onChangeTreeTheme,
   onChangeMetroPalette,
+  onChangeMetroTrainPulse,
   onChangeTiming,
 }) => {
   const timing = branchTiming || DEFAULT_BRANCH_TIMING;
@@ -518,34 +522,47 @@ export const BranchingStyleControls: React.FC<BranchingStyleControlsProps> = ({
         </div>
       )}
 
-      {/* Metro Color Palette selector (only for br_metro) */}
+      {/* Metro Color Palette & Train Pulse Controls (only for br_metro) */}
       {activeStyleId === 'br_metro' && (
-        <div className="space-y-1.5" data-testid="branch-metro-palette-selector">
-          <span className="text-xs font-semibold text-slate-300 block">لوحة الألوان</span>
-          <div className="grid grid-cols-3 gap-1.5">
-            {METRO_PALETTE_OPTIONS.map((opt) => {
-              const active = branchMetroPalette === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  data-testid={`branch-metro-palette-${opt.id}`}
-                  onClick={() => onChangeMetroPalette(opt.id)}
-                  className={`flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors whitespace-nowrap ${
-                    active
-                      ? 'bg-sky-500/20 border-sky-400 text-sky-200'
-                      : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200 hover:border-slate-700'
-                  }`}
-                >
-                  <span
-                    className="w-2.5 h-2.5 rounded-full shrink-0"
-                    style={{ backgroundColor: opt.dot }}
-                  />
-                  {opt.label}
-                </button>
-              );
-            })}
+        <div className="space-y-2.5" data-testid="branch-metro-controls">
+          <div className="space-y-1.5" data-testid="branch-metro-palette-selector">
+            <span className="text-xs font-semibold text-slate-300 block">لوحة الألوان</span>
+            <div className="grid grid-cols-3 gap-1.5">
+              {METRO_PALETTE_OPTIONS.map((opt) => {
+                const active = branchMetroPalette === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    data-testid={`branch-metro-palette-${opt.id}`}
+                    onClick={() => onChangeMetroPalette(opt.id)}
+                    className={`flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors whitespace-nowrap ${
+                      active
+                        ? 'bg-sky-500/20 border-sky-400 text-sky-200'
+                        : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200 hover:border-slate-700'
+                    }`}
+                  >
+                    <span
+                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                      style={{ backgroundColor: opt.dot }}
+                    />
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
+
+          <label className="flex items-center justify-between gap-2 cursor-pointer py-1 bg-slate-950/80 border border-slate-800 rounded-lg px-2.5">
+            <span className="text-xs font-semibold text-slate-300">نبضات القطار على المسار</span>
+            <input
+              type="checkbox"
+              data-testid="branch-metro-train-pulse-checkbox"
+              checked={branchMetroTrainPulse}
+              onChange={(e) => onChangeMetroTrainPulse(e.target.checked)}
+              className="w-4 h-4 rounded accent-sky-500 cursor-pointer"
+            />
+          </label>
         </div>
       )}
 

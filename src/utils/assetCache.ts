@@ -1,6 +1,7 @@
-import { CropState, ImageFitMode, TimelineStyleTheme } from '../types';
-import { clamp, hexToRgba, isRgbPixelGreenHue, lerp } from './math';
+import { CropState, ImageFitMode, ResolvedTextDirection, TimelineStyleTheme } from '../types';
+import { clamp, hexToRgba, isRgbPixelGreenHue, lerp, mixHexColor } from './math';
 import { combineSeed, mulberry32 } from './random';
+import { applyStudioCanvasTextProps, drawBidiWord, parseKeywordMarkup } from './textLayout';
 
 /**
  * Creates a standard HTMLCanvasElement for offscreen caching so it works seamlessly
@@ -2102,5 +2103,430 @@ export function getCachedFloatingPastelBackdrop(
     }
   });
 }
+
+// ============================================================================
+// LOWER THIRDS ("شرائط العناوين") OFFSCREEN CACHED SPRITES
+// ============================================================================
+
+export interface LtBlurredLineEntry {
+  canvases: HTMLCanvasElement[]; // discrete blur levels [0 = sharp ... N-1 = softest]
+  radii: number[];
+  padX: number;
+  padY: number;
+  width: number;
+  height: number;
+  lineWidth: number;
+  baselineOffsetY: number;
+}
+
+const ltBlurredLineSpriteCache = new Map<string, LtBlurredLineEntry>();
+
+/**
+ * Generates and caches ~6 discrete blur-level offscreen sprites for a single line of text
+ * so `lt_minimal` can crossfade blur-to-sharp without ever invoking per-frame `ctx.filter`.
+ */
+export function getCachedLtBlurredLineSprites(params: {
+  text: string;
+  words: { text: string; isKeyword: boolean; x: number; width: number; fontSize: number }[];
+  lineRightX: number;
+  lineLeftX: number;
+  lineWidth: number;
+  fontFamily: string;
+  fontWeight: number | string;
+  fontSize: number;
+  textColor: string;
+  keywordColor: string;
+  direction: ResolvedTextDirection;
+}): LtBlurredLineEntry {
+  const blurRadii = [0, 2, 4.5, 8, 12, 17];
+  const padX = 28;
+  const padY = 24;
+  const rawW = Math.max(24, Math.ceil(params.lineWidth));
+  const rawH = Math.max(24, Math.ceil(params.fontSize * 1.65));
+  const canvasW = rawW + padX * 2;
+  const canvasH = rawH + padY * 2;
+  const baselineOffsetY = padY + params.fontSize * 1.05;
+
+  const key = [
+    'lt-blur-line',
+    params.text,
+    params.fontFamily,
+    params.fontWeight,
+    Math.round(params.fontSize),
+    params.textColor,
+    params.keywordColor,
+    params.direction,
+    canvasW,
+    canvasH,
+  ].join('|');
+
+  const existing = ltBlurredLineSpriteCache.get(key);
+  if (existing) return existing;
+
+  // Build crisp sharp level-0 sprite first
+  const sharpCanvas = getOrGenerateCachedCanvas(`${key}|r=0`, canvasW, canvasH, (bctx) => {
+    bctx.clearRect(0, 0, canvasW, canvasH);
+    const localShiftX = padX - params.lineLeftX;
+    for (const w of params.words) {
+      applyStudioCanvasTextProps(bctx, params.fontFamily, params.fontWeight, w.fontSize, params.direction);
+      bctx.fillStyle = w.isKeyword ? params.keywordColor : params.textColor;
+      drawBidiWord(bctx, w.text, w.x + localShiftX, baselineOffsetY, params.direction);
+    }
+  });
+
+  const canvases: HTMLCanvasElement[] = [sharpCanvas];
+  for (let i = 1; i < blurRadii.length; i++) {
+    const r = blurRadii[i];
+    const blurred = getOrGenerateCachedCanvas(`${key}|r=${r}`, canvasW, canvasH, (bctx) => {
+      bctx.clearRect(0, 0, canvasW, canvasH);
+      const bctxAny = bctx as CanvasRenderingContext2D;
+      if (typeof bctxAny.filter === 'string') {
+        bctxAny.filter = `blur(${r}px)`;
+        bctx.drawImage(sharpCanvas, 0, 0);
+        bctxAny.filter = 'none';
+      } else {
+        // Multi-tap concentric soft stamp fallback when Canvas filter isn't supported
+        const taps = 8;
+        bctx.globalAlpha = 0.22;
+        for (let k = 0; k < taps; k++) {
+          const ang = (k / taps) * Math.PI * 2;
+          bctx.drawImage(sharpCanvas, Math.cos(ang) * r * 0.65, Math.sin(ang) * r * 0.65);
+        }
+        bctx.globalAlpha = 0.3;
+        bctx.drawImage(sharpCanvas, 0, 0);
+        bctx.globalAlpha = 1;
+      }
+    });
+    canvases.push(blurred);
+  }
+
+  const entry: LtBlurredLineEntry = {
+    canvases,
+    radii: blurRadii,
+    padX,
+    padY,
+    width: canvasW,
+    height: canvasH,
+    lineWidth: params.lineWidth,
+    baselineOffsetY,
+  };
+  if (ltBlurredLineSpriteCache.size > 120) {
+    const firstKey = ltBlurredLineSpriteCache.keys().next().value;
+    if (firstKey) ltBlurredLineSpriteCache.delete(firstKey);
+  }
+  ltBlurredLineSpriteCache.set(key, entry);
+  return entry;
+}
+
+/**
+ * Generates and caches a single horizontal ticker strip sprite for `lt_news` ("شريط معلومة")
+ * so scrolling animation draws purely via horizontal image slices (no per-frame re-shaping).
+ */
+export function getCachedLtTickerStrip(params: {
+  text: string;
+  fontFamily: string;
+  fontWeight: number | string;
+  fontSize: number;
+  textColor: string;
+  keywordColor: string;
+  separatorColor: string;
+  direction: ResolvedTextDirection;
+}): { canvas: HTMLCanvasElement; stripWidth: number; stripHeight: number } {
+  const fontSize = clamp(Math.round(params.fontSize), 14, 72);
+  const stripHeight = Math.max(28, Math.ceil(fontSize * 1.7));
+  const parsed = parseKeywordMarkup(params.text || '');
+  const tokens = parsed.flatTokens.length > 0 ? parsed.flatTokens : [{ text: 'خبر عاجل', isKeyword: false, groupId: null }];
+
+  // Measure on scratch buffer
+  const scratch = createBufferCanvas(64, 64);
+  const sctx = scratch.getContext('2d')!;
+  applyStudioCanvasTextProps(sctx, params.fontFamily, params.fontWeight, fontSize, params.direction);
+  const spaceW = Math.max(fontSize * 0.32, sctx.measureText(' ').width);
+  const sepText = ' • ';
+  const sepW = Math.max(fontSize * 0.9, sctx.measureText(sepText).width);
+  const wordWidths = tokens.map((tok) => sctx.measureText(tok.text).width);
+  const wordsTotalW =
+    wordWidths.reduce((a, b) => a + b, 0) + Math.max(0, tokens.length - 1) * spaceW;
+  const stripWidth = Math.max(120, Math.ceil(wordsTotalW + sepW + fontSize * 1.1));
+
+  const key = [
+    'lt-ticker-strip',
+    params.text,
+    params.fontFamily,
+    params.fontWeight,
+    fontSize,
+    params.textColor,
+    params.keywordColor,
+    params.separatorColor,
+    params.direction,
+    stripWidth,
+    stripHeight,
+  ].join('|');
+
+  const canvas = getOrGenerateCachedCanvas(key, stripWidth, stripHeight, (ctx) => {
+    ctx.clearRect(0, 0, stripWidth, stripHeight);
+    applyStudioCanvasTextProps(ctx, params.fontFamily, params.fontWeight, fontSize, params.direction);
+    const baselineY = stripHeight * 0.5 + fontSize * 0.34;
+
+    // Place words inside [sepW * 0.5 .. stripWidth - sepW * 0.5] preserving RTL or LTR order
+    if (params.direction === 'rtl') {
+      let rightX = stripWidth - fontSize * 0.45;
+      for (let i = 0; i < tokens.length; i++) {
+        ctx.fillStyle = tokens[i].isKeyword ? params.keywordColor : params.textColor;
+        drawBidiWord(ctx, tokens[i].text, rightX, baselineY, 'rtl');
+        rightX -= wordWidths[i] + spaceW;
+      }
+      ctx.fillStyle = params.separatorColor;
+      ctx.beginPath();
+      ctx.arc(fontSize * 0.45 + sepW * 0.32, stripHeight * 0.5, Math.max(3, fontSize * 0.14), 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      let leftX = fontSize * 0.45;
+      for (let i = 0; i < tokens.length; i++) {
+        ctx.fillStyle = tokens[i].isKeyword ? params.keywordColor : params.textColor;
+        drawBidiWord(ctx, tokens[i].text, leftX + wordWidths[i], baselineY, 'ltr');
+        leftX += wordWidths[i] + spaceW;
+      }
+      ctx.fillStyle = params.separatorColor;
+      ctx.beginPath();
+      ctx.arc(stripWidth - fontSize * 0.45 - sepW * 0.32, stripHeight * 0.5, Math.max(3, fontSize * 0.14), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  });
+
+  return { canvas, stripWidth, stripHeight };
+}
+
+/**
+ * Generates and caches a crisp painterly calligraphy brush-stroke panel with feathered bristles
+ * and seeded ink droplets for `lt_ink`. Supports both warm-paper and opaque green-safe fills.
+ */
+export function getCachedLtInkBrushCanvas(params: {
+  width: number;
+  height: number;
+  paperColor: string;
+  accentColor: string;
+  inkHighlight: string;
+  seed: number;
+  mirror: boolean;
+  isGreen: boolean;
+}): HTMLCanvasElement {
+  const w = Math.max(80, Math.round(params.width));
+  const h = Math.max(48, Math.round(params.height));
+  const key = [
+    'lt-ink-brush',
+    w,
+    h,
+    params.paperColor,
+    params.accentColor,
+    params.inkHighlight,
+    params.seed,
+    params.mirror ? 'L' : 'R',
+    params.isGreen ? 'G' : 'S',
+  ].join('|');
+
+  return getOrGenerateCachedCanvas(key, w, h, (ctx) => {
+    ctx.clearRect(0, 0, w, h);
+    const rng = mulberry32(combineSeed(params.seed, 7731));
+    const padX = Math.max(12, Math.round(w * 0.03));
+    const padY = Math.max(8, Math.round(h * 0.08));
+    const innerW = w - padX * 2;
+    const innerH = h - padY * 2;
+
+    const buildBrushPath = (inset: number = 0) => {
+      const left = padX + inset;
+      const right = padX + innerW - inset;
+      const top = padY + inset;
+      const bot = padY + innerH - inset;
+      const midY = (top + bot) * 0.5;
+      const steps = 16;
+
+      ctx.beginPath();
+      ctx.moveTo(left + innerH * 0.18, top + (rng() - 0.5) * 3);
+      for (let i = 1; i <= steps; i++) {
+        const u = i / steps;
+        const x = lerp(left + innerH * 0.12, right - innerH * 0.1, u);
+        const yJitter = Math.sin(u * Math.PI * 5 + rng() * 0.5) * 2.5 + (rng() - 0.5) * 3.5;
+        ctx.lineTo(x, top + yJitter);
+      }
+
+      // Rough bristle cap on right
+      const capSteps = 7;
+      for (let i = 1; i <= capSteps; i++) {
+        const u = i / capSteps;
+        const y = lerp(top, bot, u);
+        const bristleOut = (rng() - 0.25) * 14 * (params.isGreen ? 0.55 : 1);
+        ctx.lineTo(right + bristleOut, y);
+      }
+
+      for (let i = steps; i >= 0; i--) {
+        const u = i / steps;
+        const x = lerp(left + innerH * 0.1, right - innerH * 0.12, u);
+        const yJitter = Math.cos(u * Math.PI * 4 + rng() * 0.6) * 2.5 + (rng() - 0.5) * 3.5;
+        ctx.lineTo(x, bot + yJitter);
+      }
+
+      // Swept bristle tail on left
+      for (let i = capSteps; i >= 0; i--) {
+        const u = i / capSteps;
+        const y = lerp(top, bot, u);
+        const bristleOut = -rng() * 16 * (params.isGreen ? 0.5 : 1);
+        ctx.lineTo(left + bristleOut, y + (u - 0.5) * 2);
+      }
+      ctx.closePath();
+
+      // Subtle dry-brush trailing streak at midY edge
+      void midY;
+    };
+
+    ctx.save();
+    if (params.mirror) {
+      ctx.translate(w, 0);
+      ctx.scale(-1, 1);
+    }
+
+    // Crisp ink edge shadow (solid offset on green mode; rich dark ink backing normally)
+    ctx.save();
+    ctx.translate(-5, 6);
+    buildBrushPath(0);
+    ctx.fillStyle = params.isGreen ? '#1F1A17' : 'rgba(20, 16, 13, 0.36)';
+    ctx.fill();
+    ctx.restore();
+
+    // Main warm-paper calligraphy stroke
+    buildBrushPath(0);
+    if (params.isGreen) {
+      ctx.fillStyle = params.paperColor;
+    } else {
+      const grad = ctx.createLinearGradient(padX, 0, padX + innerW, h);
+      grad.addColorStop(0, params.paperColor);
+      grad.addColorStop(0.55, mixHexColor(params.paperColor, '#FFFFFF', 0.12));
+      grad.addColorStop(1, mixHexColor(params.paperColor, '#D6C8AF', 0.28));
+      ctx.fillStyle = grad;
+    }
+    ctx.fill();
+
+    // Fine vermilion / accent dry-brush edge stroke on anchor side
+    ctx.save();
+    buildBrushPath(2);
+    ctx.clip();
+    ctx.fillStyle = params.accentColor;
+    ctx.fillRect(padX + innerW - Math.max(10, Math.round(w * 0.025)), 0, w, h);
+
+    // Subtle horizontal bristle fiber streaks inside paper
+    ctx.strokeStyle = params.isGreen ? 'rgba(30,24,20,0.06)' : 'rgba(30,24,20,0.08)';
+    ctx.lineWidth = 1.4;
+    for (let s = 0; s < 9; s++) {
+      const sy = padY + rng() * innerH;
+      const sx1 = padX + rng() * innerW * 0.35;
+      const sx2 = sx1 + innerW * (0.25 + rng() * 0.45);
+      ctx.beginPath();
+      ctx.moveTo(sx1, sy);
+      ctx.lineTo(sx2, sy + (rng() - 0.5) * 2.5);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Seeded ink droplets near trailing edge
+    const dropletCount = 6;
+    for (let d = 0; d < dropletCount; d++) {
+      const dx = padX - 2 + rng() * 18;
+      const dy = padY + rng() * innerH;
+      const dr = 1.8 + rng() * 3.4;
+      ctx.fillStyle = d % 2 === 0 ? params.accentColor : params.inkHighlight;
+      ctx.beginPath();
+      ctx.arc(dx, dy, dr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  });
+}
+
+/**
+ * Quiz Style 4 (quiz_paper): Cream archival exam paper #FBF6E8 with ruled horizontal lines,
+ * vertical red margin rule on right (RTL) or left (LTR), and subtle paper grain.
+ */
+export function getCachedQuizPaperSheet(
+  sheetWidth: number,
+  sheetHeight: number,
+  seed: number,
+  isLtr: boolean = false,
+  isGreen: boolean = false
+): HTMLCanvasElement {
+  const w = Math.max(80, Math.round(sheetWidth));
+  const h = Math.max(80, Math.round(sheetHeight));
+  const key = `quiz-paper-sheet|${w}x${h}|${seed}|${isLtr ? 'ltr' : 'rtl'}|${isGreen ? 'g' : 's'}`;
+
+  return getOrGenerateCachedCanvas(key, w, h, (ctx) => {
+    if (isGreen) {
+      ctx.fillStyle = '#F9F3E1';
+    } else {
+      const grad = ctx.createLinearGradient(0, 0, w, h);
+      grad.addColorStop(0, '#FDF9EE');
+      grad.addColorStop(0.55, '#F8F1DD');
+      grad.addColorStop(1, '#EFE5C8');
+      ctx.fillStyle = grad;
+    }
+    ctx.fillRect(0, 0, w, h);
+
+    const rng = mulberry32(combineSeed(seed, 9511));
+
+    // Organic fine paper fibers
+    const fiberCount = Math.min(220, Math.round((w * h) / 3600));
+    ctx.lineWidth = 1;
+    for (let i = 0; i < fiberCount; i++) {
+      const fx = rng() * w;
+      const fy = rng() * h;
+      const len = 5 + rng() * 14;
+      const ang = rng() * Math.PI * 2;
+      ctx.strokeStyle =
+        rng() > 0.45 ? 'rgba(130, 112, 82, 0.11)' : 'rgba(255, 253, 248, 0.35)';
+      ctx.beginPath();
+      ctx.moveTo(fx, fy);
+      ctx.lineTo(fx + Math.cos(ang) * len, fy + Math.sin(ang) * len);
+      ctx.stroke();
+    }
+
+    // Horizontal ruled blue exam lines
+    const topHeaderH = Math.max(54, Math.round(h * 0.11));
+    const ruleStep = Math.max(28, Math.round(h * 0.056));
+    ctx.strokeStyle = 'rgba(59, 130, 200, 0.16)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let y = topHeaderH; y < h - 18; y += ruleStep) {
+      ctx.moveTo(0, y);
+      ctx.lineTo(w, y);
+    }
+    ctx.stroke();
+
+    // Header exam separator double line
+    ctx.strokeStyle = 'rgba(185, 28, 28, 0.34)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(0, topHeaderH - 8);
+    ctx.lineTo(w, topHeaderH - 8);
+    ctx.stroke();
+
+    // Red vertical margin line (right side for RTL, left side for LTR)
+    const marginDist = Math.max(46, Math.round(w * 0.072));
+    const marginX = isLtr ? marginDist : w - marginDist;
+    ctx.strokeStyle = 'rgba(205, 42, 42, 0.52)';
+    ctx.lineWidth = 1.7;
+    ctx.beginPath();
+    ctx.moveTo(marginX, 0);
+    ctx.lineTo(marginX, h);
+    ctx.moveTo(marginX + (isLtr ? 4 : -4), 0);
+    ctx.lineTo(marginX + (isLtr ? 4 : -4), h);
+    ctx.stroke();
+
+    // Crisp outer paper border
+    ctx.strokeStyle = isGreen ? '#C7B894' : 'rgba(150, 132, 98, 0.42)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(1, 1, w - 2, h - 2);
+  });
+}
+
+
 
 

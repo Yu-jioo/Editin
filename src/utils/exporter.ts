@@ -22,6 +22,7 @@ import {
 } from '../types';
 import {
   clamp,
+  computeQuizSchedule,
   computeVideoSourceTime,
   computeVideoTimeline,
   DEFAULT_VIDEO_DURATION,
@@ -76,44 +77,59 @@ const H264_CODEC_CANDIDATES = [
 export function buildExportFileName(
   custom: StyleCustomization,
   resolution: ExportResolution,
-  ext: 'mp4' | 'webm' | 'png'
+  ext: 'mp4' | 'webm' | 'png',
+  fileNameSuffix: string = ''
 ): string {
   const mode = custom.mode || 'quote';
   const styleId = resolveActiveStyleId(custom);
   const bg = resolveBackgroundMode(custom);
+  const suffix = fileNameSuffix ? `-${fileNameSuffix}` : '';
   const creatureSeg = isFlyerStyleId(styleId)
     ? `-${resolveFlyerCreature(custom.flyerCreature)}`
     : '';
   if (isGalleryActive(custom)) {
     const pos = custom.position || 'center';
     const galSlug = styleId === 'gal_circle' ? 'circle' : styleId;
-    return `gallery-${galSlug}-${bg}-${pos}-${resolution}.${ext}`;
+    return `gallery-${galSlug}-${bg}-${pos}-${resolution}${suffix}.${ext}`;
   }
   if (mode === 'video') {
     const pos = custom.position || 'center';
-    return `video-${styleId}-${bg}-${pos}-${resolution}.${ext}`;
+    return `video-${styleId}-${bg}-${pos}-${resolution}${suffix}.${ext}`;
   }
   if (mode === 'image') {
     const pos = custom.position || 'center';
-    return `image-${styleId}-${bg}-${pos}-${resolution}.${ext}`;
+    return `image-${styleId}-${bg}-${pos}-${resolution}${suffix}.${ext}`;
+  }
+  if (mode === 'lowerthird') {
+    const ltType = custom.ltType || 'name_role';
+    const pos = custom.ltAnchor && custom.ltAnchor !== 'custom' ? custom.ltAnchor : (custom.position || 'bottom-right');
+    return `lowerthird-${styleId}-${ltType}-${bg}-${pos}-${resolution}${suffix}.${ext}`;
+  }
+  if (mode === 'quiz') {
+    const pos = custom.position || 'fullscreen';
+    return `quiz-${styleId}-${bg}-${pos}-${resolution}${suffix}.${ext}`;
+  }
+  if (mode === 'stats') {
+    const pos = custom.position || 'center';
+    return `stats-${styleId}-${bg}-${pos}-${resolution}${suffix}.${ext}`;
   }
   if (mode === 'branch') {
     const pos = custom.position || 'center';
-    return `branch-${styleId}${creatureSeg}-${bg}-${pos}-${resolution}.${ext}`;
+    return `branch-${styleId}${creatureSeg}-${bg}-${pos}-${resolution}${suffix}.${ext}`;
   }
   if (mode === 'points') {
     const pos = custom.position || 'center';
-    return `points-${styleId}${creatureSeg}-${bg}-${pos}-${resolution}.${ext}`;
+    return `points-${styleId}${creatureSeg}-${bg}-${pos}-${resolution}${suffix}.${ext}`;
   }
   if (mode === 'chat') {
     const pos = custom.position || 'center';
-    return `chat-${styleId}-${bg}-${pos}-${resolution}.${ext}`;
+    return `chat-${styleId}-${bg}-${pos}-${resolution}${suffix}.${ext}`;
   }
   if (mode === 'phrase') {
     const pos = custom.position || 'center';
-    return `phrase-${styleId}${creatureSeg}-${bg}-${pos}-${resolution}.${ext}`;
+    return `phrase-${styleId}${creatureSeg}-${bg}-${pos}-${resolution}${suffix}.${ext}`;
   }
-  return `quote-${styleId}-${bg}-${resolution}.${ext}`;
+  return `quote-${styleId}-${bg}-${resolution}${suffix}.${ext}`;
 }
 
 /**
@@ -291,6 +307,7 @@ export async function exportMp4Video(params: {
   exportSettings: ExportSettings;
   sfxSettings?: SfxSettings;
   videoFile?: File | null;
+  fileNameSuffix?: string;
   onProgress: (state: ExportProgressState) => void;
   abortSignal: { cancelled: boolean };
 }): Promise<void> {
@@ -301,6 +318,7 @@ export async function exportMp4Video(params: {
     exportSettings,
     sfxSettings,
     videoFile,
+    fileNameSuffix,
     onProgress,
     abortSignal,
   } = params;
@@ -335,7 +353,7 @@ export async function exportMp4Video(params: {
     : fullDurationSec;
 
   const totalFrames = Math.max(1, Math.round(exportDurationSec * fps));
-  const fileName = buildExportFileName(custom, exportSettings.resolution, 'mp4');
+  const fileName = buildExportFileName(custom, exportSettings.resolution, 'mp4', fileNameSuffix);
 
   // 1. Verify H.264 encoder config
   const videoEncoderConfig = await findSupportedH264Config(
@@ -1125,11 +1143,30 @@ export async function exportStillPng(params: {
     activeStyleId === 'annotate' ? 0.55 : 0.35,
     getTypingConfigForCustomization(custom)
   );
-  // In Chat, Points, Branch, or Multiple Items (Gallery) mode, pick a settled frame where all items are visible
+  // In Quiz mode sample Question 1's REVEAL + EXPLANATION frame; in Chat/Points/Branch/Stats/Gallery pick settled end-hold frame
+  const quizRevealT =
+    mode === 'quiz'
+      ? (() => {
+          const sched = computeQuizSchedule(
+            content.quizQuestions ?? custom.quizQuestions,
+            custom.quizTiming
+          );
+          const firstQ = sched.questions[0];
+          return firstQ
+            ? Math.min(firstQ.revealHoldEnd - 0.12, firstQ.revealTime + 0.65)
+            : effective.enter + effective.hold * 0.5;
+        })()
+      : null;
   const holdMidTime =
-    mode === 'chat' || mode === 'points' || mode === 'branch' || isGalleryActive(custom)
-      ? Math.max(effective.enter + 0.2, effective.exitStart - 0.35)
-      : effective.enter + effective.hold * 0.5;
+    quizRevealT !== null
+      ? quizRevealT
+      : mode === 'chat' ||
+          mode === 'points' ||
+          mode === 'branch' ||
+          mode === 'stats' ||
+          isGalleryActive(custom)
+        ? Math.max(effective.enter + 0.2, effective.exitStart - 0.35)
+        : effective.enter + effective.hold * 0.5;
 
   const canvas = document.createElement('canvas');
   canvas.width = renderSize.width;

@@ -14,14 +14,27 @@ import {
   ExportResolution,
   GalleryAppearanceMode,
   ImageStyleId,
+  LowerThirdAnchor,
+  LowerThirdStyleId,
+  LowerThirdTimingConfig,
+  LowerThirdType,
   PhrasePosition,
   PointsItem,
   PointsMarkerType,
   PointsStyleId,
   PointsTimingConfig,
+  QuizMarkerType,
+  QuizQuestionItem,
+  QuizStyleId,
+  QuizTimingConfig,
   RenderSize,
   ResolvedTextDirection,
   SpotlightRegion,
+  StatsCounterLayoutMode,
+  StatsNumberFormatConfig,
+  StatsRowItem,
+  StatsStyleId,
+  StatsTimingConfig,
   StudioMode,
   StyleCustomization,
   TextDirection,
@@ -75,6 +88,14 @@ export function easeInCubic(x: number): number {
 export function easeInOutCubic(x: number): number {
   const c = clamp(x, 0, 1);
   return c < 0.5 ? 4 * c * c * c : 1 - Math.pow(-2 * c + 2, 3) / 2;
+}
+
+/**
+ * Smooth ease-out exponential curve (fast numeric count-up with silky settle).
+ */
+export function easeOutExpo(x: number): number {
+  const c = clamp(x, 0, 1);
+  return c >= 1 ? 1 : 1 - Math.pow(2, -10 * c);
 }
 
 /**
@@ -733,6 +754,17 @@ export function getEffectiveTimeline(
     galleryAppearance?: GalleryAppearanceMode;
     galleryInterval?: number;
     galleryEndHold?: number;
+    statsRows?: StatsRowItem[];
+    statsTiming?: StatsTimingConfig;
+    statsStyleId?: StatsStyleId;
+    statsCounterLayout?: StatsCounterLayoutMode;
+    ltMainText?: string;
+    ltSecondaryText?: string;
+    ltTagText?: string;
+    ltTiming?: LowerThirdTimingConfig;
+    ltStyleId?: LowerThirdStyleId;
+    quizQuestions?: QuizQuestionItem[];
+    quizTiming?: QuizTimingConfig;
   }
 ): {
   enter: number;
@@ -743,6 +775,62 @@ export function getEffectiveTimeline(
   holdExtended?: boolean;
   extendedReasonAr?: string;
 } {
+  if (mode === 'quiz') {
+    const sched = computeQuizSchedule(
+      typingConfig?.quizQuestions ?? DEFAULT_QUIZ_QUESTIONS,
+      typingConfig?.quizTiming ?? DEFAULT_QUIZ_TIMING
+    );
+    const enter = sched.questions[0]?.optionsSettled ?? 1.6;
+    const exit = sched.exitDuration;
+    const exitStart = sched.exitStart;
+    const total = sched.totalDuration;
+    const hold = Number(Math.max(1.0, exitStart - enter).toFixed(2));
+    return {
+      enter,
+      hold,
+      exit,
+      exitStart,
+      total,
+    };
+  }
+  if (mode === 'lowerthird') {
+    const sched = computeLowerThirdSchedule(
+      typingConfig?.ltMainText ?? DEFAULT_LT_MAIN_TEXT,
+      typingConfig?.ltSecondaryText ?? DEFAULT_LT_SECONDARY_TEXT,
+      typingConfig?.ltTagText ?? DEFAULT_LT_TAG_TEXT,
+      typingConfig?.ltTiming ?? DEFAULT_LT_TIMING,
+      typingConfig?.ltStyleId ?? 'lt_bar'
+    );
+    return {
+      enter: sched.enterDuration,
+      hold: sched.holdDuration,
+      exit: sched.exitDuration,
+      exitStart: sched.exitStart,
+      total: sched.totalDuration,
+    };
+  }
+  if (mode === 'stats') {
+    const sched = computeStatsSchedule(
+      typingConfig?.statsRows ?? DEFAULT_STATS_ROWS,
+      typingConfig?.statsTiming ?? DEFAULT_STATS_TIMING,
+      typingConfig?.statsStyleId ?? 'num_counter',
+      typingConfig?.statsCounterLayout
+    );
+    const enter = sched.introDuration;
+    const exit = sched.exitDuration;
+    const exitStart = sched.exitStart;
+    const total = sched.totalDuration;
+    const hold = Number(Math.max(1.0, exitStart - enter).toFixed(2));
+    return {
+      enter,
+      hold,
+      exit,
+      exitStart,
+      total,
+      holdExtended: sched.holdExtended,
+      extendedReasonAr: sched.extendedReasonAr,
+    };
+  }
   if (mode === 'branch') {
     const branchCameraMode = typingConfig?.branchCamera ?? 'follow';
     const sched = computeBranchSchedule(
@@ -1138,9 +1226,63 @@ export function getTypingConfigForCustomization(custom?: StyleCustomization):
       galleryAppearance?: GalleryAppearanceMode;
       galleryInterval?: number;
       galleryEndHold?: number;
+      statsRows?: StatsRowItem[];
+      statsTiming?: StatsTimingConfig;
+      statsStyleId?: StatsStyleId;
+      statsCounterLayout?: StatsCounterLayoutMode;
+      ltMainText?: string;
+      ltSecondaryText?: string;
+      ltTagText?: string;
+      ltTiming?: LowerThirdTimingConfig;
+      ltStyleId?: LowerThirdStyleId;
+      quizQuestions?: QuizQuestionItem[];
+      quizTiming?: QuizTimingConfig;
     }
   | undefined {
   if (!custom) return undefined;
+  if (custom.mode === 'quiz') {
+    return {
+      quizQuestions: custom.quizQuestions ?? DEFAULT_QUIZ_QUESTIONS,
+      quizTiming: custom.quizTiming ?? DEFAULT_QUIZ_TIMING,
+    };
+  }
+  if (custom.mode === 'lowerthird') {
+    const candidate = custom.ltStyleId || custom.styleId;
+    const activeLtStyle: LowerThirdStyleId =
+      candidate === 'lt_bar' ||
+      candidate === 'lt_glass' ||
+      candidate === 'lt_blocks' ||
+      candidate === 'lt_minimal' ||
+      candidate === 'lt_news' ||
+      candidate === 'lt_ink'
+        ? candidate
+        : 'lt_bar';
+    return {
+      ltMainText: custom.ltMainText ?? DEFAULT_LT_MAIN_TEXT,
+      ltSecondaryText: custom.ltSecondaryText ?? DEFAULT_LT_SECONDARY_TEXT,
+      ltTagText: custom.ltTagText ?? DEFAULT_LT_TAG_TEXT,
+      ltTiming: custom.ltTiming ?? DEFAULT_LT_TIMING,
+      ltStyleId: activeLtStyle,
+    };
+  }
+  if (custom.mode === 'stats') {
+    const candidate = custom.statsStyleId || custom.styleId;
+    const activeStatsStyle: StatsStyleId =
+      candidate === 'num_counter' ||
+      candidate === 'num_rings' ||
+      candidate === 'num_bars' ||
+      candidate === 'num_line' ||
+      candidate === 'num_donut' ||
+      candidate === 'num_kpi'
+        ? candidate
+        : 'num_counter';
+    return {
+      statsRows: custom.statsRows ?? DEFAULT_STATS_ROWS,
+      statsTiming: custom.statsTiming ?? DEFAULT_STATS_TIMING,
+      statsStyleId: activeStatsStyle,
+      statsCounterLayout: custom.statsCounterLayout ?? 'sequence',
+    };
+  }
   if (custom.mode === 'branch') {
     const candidate = custom.branchStyleId || custom.styleId;
     const activeBranchStyle: BranchStyleId =
@@ -2536,3 +2678,1194 @@ export function mixHexColor(hex: string, targetHex: string, weight: number): str
   const b = Math.round(lerp(c1.b, c2.b, w));
   return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
 }
+
+// ============================================================================
+// STATS ("أرقام") CONSTANTS, PARSER, REGION BOX & SCHEDULE
+// ============================================================================
+
+export const STATS_INTRO_DURATION = 0.6;
+export const STATS_EXIT_DURATION = 0.6;
+export const STATS_MIN_VISIBILITY_AFTER_COUNT = 0.8;
+
+export const DEFAULT_STATS_TITLE = 'أداء *النمو* الرقمي ٢٠٢٥';
+export const DEFAULT_STATS_SOURCE = 'المصدر: التقرير السنوي للمؤشرات';
+
+export const DEFAULT_STATS_ROWS: StatsRowItem[] = [
+  { id: 'stat-1', label: 'الإيرادات', value: 84, delta: '+18%' },
+  { id: 'stat-2', label: 'المستخدمون', value: 62, delta: '+12%' },
+  { id: 'stat-3', label: 'الاحتفاظ', value: 49, delta: '+9%' },
+];
+
+export const DEFAULT_STATS_FORMAT: StatsNumberFormatConfig = {
+  unit: '%',
+  unitPosition: 'auto',
+  decimals: 0,
+  digits: 'western',
+  thousandsSeparator: true,
+  compact: false,
+  maxValue: null,
+};
+
+export const DEFAULT_STATS_TIMING: StatsTimingConfig = {
+  countDuration: 1.8,
+  rowStagger: 0.25,
+  endHold: 2.5,
+};
+
+/**
+ * Converts Arabic-Indic digits (٠١٢٣٤٥٦٧٨٩) and Extended Arabic-Indic digits (۰۱۲۳۴۵۶۷۸۹)
+ * as well as Arabic decimal/thousands separators to normalized ASCII forms, then parses a finite number.
+ */
+export function normalizeStatsDigitChars(raw: string): string {
+  let out = '';
+  for (let i = 0; i < raw.length; i++) {
+    const code = raw.charCodeAt(i);
+    if (code >= 0x0660 && code <= 0x0669) {
+      out += String.fromCharCode(48 + (code - 0x0660));
+    } else if (code >= 0x06f0 && code <= 0x06f9) {
+      out += String.fromCharCode(48 + (code - 0x06f0));
+    } else if (raw[i] === '٫') {
+      out += '.';
+    } else if (raw[i] === '٬') {
+      out += ',';
+    } else if (raw[i] === '−' || raw[i] === '–') {
+      out += '-';
+    } else {
+      out += raw[i];
+    }
+  }
+  return out;
+}
+
+export function parseStatsNumberValue(rawInput: string | number | undefined | null): number {
+  if (typeof rawInput === 'number') {
+    return Number.isFinite(rawInput) ? rawInput : 0;
+  }
+  if (!rawInput) return 0;
+  let normalized = normalizeStatsDigitChars(String(rawInput)).trim();
+  // Strip currency symbols, spaces, %, ألف/مليون if accidentally pasted
+  let multiplier = 1;
+  if (/مليار/.test(normalized)) multiplier = 1e9;
+  else if (/مليون/.test(normalized)) multiplier = 1e6;
+  else if (/ألف|الف/.test(normalized)) multiplier = 1e3;
+
+  // Keep leading sign, digits, commas, dots
+  normalized = normalized.replace(/[^0-9.,-]/g, '');
+  // If both commas and dots exist, commas are thousands separators
+  if (normalized.includes('.') && normalized.includes(',')) {
+    normalized = normalized.replace(/,/g, '');
+  } else if (normalized.includes(',') && !normalized.includes('.')) {
+    // Heuristic: if comma followed by exactly 3 digits and optional more ,ddd groups, treat as thousands separator; otherwise decimal comma
+    if (/^-?\d{1,3}(,\d{3})+$/.test(normalized)) {
+      normalized = normalized.replace(/,/g, '');
+    } else {
+      normalized = normalized.replace(/,/g, '.');
+    }
+  }
+  const parsed = parseFloat(normalized);
+  if (!Number.isFinite(parsed)) return 0;
+  return parsed * multiplier;
+}
+
+export function sanitizeStatsRows(
+  rows?: StatsRowItem[] | null,
+  maxRows: number = 12
+): StatsRowItem[] {
+  const source = Array.isArray(rows) ? rows : DEFAULT_STATS_ROWS;
+  const cleaned: StatsRowItem[] = [];
+  for (let i = 0; i < source.length && cleaned.length < maxRows; i++) {
+    const r = source[i];
+    if (!r) continue;
+    const label = String(r.label || '').trim();
+    const val = typeof r.value === 'number' && Number.isFinite(r.value) ? r.value : parseStatsNumberValue(r.value);
+    if (!label && val === 0) continue;
+    cleaned.push({
+      id: r.id || `stat-${cleaned.length + 1}`,
+      label: label || `بند ${cleaned.length + 1}`,
+      value: val,
+      color: r.color && r.color.trim() ? r.color.trim() : undefined,
+      delta: r.delta && r.delta.trim() ? r.delta.trim() : undefined,
+    });
+  }
+  if (cleaned.length === 0) {
+    return DEFAULT_STATS_ROWS.map((r) => ({ ...r }));
+  }
+  return cleaned;
+}
+
+/**
+ * Parses lines pasted from plain text or Excel/Sheets:
+ * - "Label, Value" or "Label، Value" or "Label\tValue" or "Label\tValue\tDelta"
+ * - Empty rows ignored; supports both Arabic-Indic and Latin digits.
+ */
+export function parseQuickPasteStatsRows(
+  rawText: string,
+  maxRows: number = 12
+): StatsRowItem[] {
+  const lines = rawText.split(/\r?\n/);
+  const rows: StatsRowItem[] = [];
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+
+    let parts: string[];
+    if (trimmed.includes('\t')) {
+      parts = trimmed.split('\t').map((p) => p.trim());
+    } else if (trimmed.includes('؛') || trimmed.includes(';')) {
+      parts = trimmed.split(/[؛;]/).map((p) => p.trim());
+    } else if (trimmed.includes('،')) {
+      parts = trimmed.split('،').map((p) => p.trim());
+    } else if (trimmed.includes(',')) {
+      // Split at the first comma or separate trailing numeric parts
+      const rawParts = trimmed.split(',').map((p) => p.trim());
+      if (rawParts.length >= 2) {
+        parts = rawParts;
+      } else {
+        parts = [trimmed];
+      }
+    } else {
+      // Fallback: trailing whitespace before a numeric token
+      const m = trimmed.match(/^(.*?)\s+([+-]?[\d٠-٩۰-۹.,٫٬]+%?)$/);
+      parts = m ? [m[1].trim(), m[2].trim()] : [trimmed, '0'];
+    }
+
+    const label = (parts[0] || '').trim();
+    if (!label) continue;
+    const rawVal = parts[1] ?? '0';
+    const val = parseStatsNumberValue(rawVal);
+    const delta = parts[2] ? parts[2].trim() : undefined;
+
+    rows.push({
+      id: `stat-${Date.now()}-${rows.length + 1}`,
+      label,
+      value: val,
+      delta: delta || undefined,
+    });
+    if (rows.length >= maxRows) break;
+  }
+
+  return rows.length > 0 ? rows : DEFAULT_STATS_ROWS.map((r) => ({ ...r }));
+}
+
+export interface StatsSchedule {
+  introDuration: number;
+  exitDuration: number;
+  countDuration: number;
+  rowStagger: number;
+  endHold: number;
+  rowTimes: number[];
+  countEnd: number[];
+  lastCountEnd: number;
+  exitStart: number;
+  totalDuration: number;
+  holdExtended: boolean;
+  extendedReasonAr?: string;
+}
+
+/**
+ * Computes deterministic schedule for Stats ("أرقام") mode:
+ * - Fixed intro = 0.6s, fixed exit = 0.6s
+ * - countDuration 0.8-3.0s (default 1.8), rowStagger 0-0.6s (default 0.25), endHold 1.0-6.0s (default 2.5)
+ * - Guarantees at least 0.8s of full visibility after the last count finishes.
+ */
+export function computeStatsSchedule(
+  rows?: StatsRowItem[] | null,
+  timing?: Partial<StatsTimingConfig> | null,
+  styleId: StatsStyleId = 'num_counter',
+  counterLayout: StatsCounterLayoutMode = 'sequence'
+): StatsSchedule {
+  const maxRows = styleId === 'num_line' ? 12 : 8;
+  const cleanRows = sanitizeStatsRows(rows, maxRows);
+  const introDuration = STATS_INTRO_DURATION;
+  const exitDuration = STATS_EXIT_DURATION;
+  const countDuration = clamp(timing?.countDuration ?? DEFAULT_STATS_TIMING.countDuration, 0.8, 3.0);
+  const rowStagger = clamp(timing?.rowStagger ?? DEFAULT_STATS_TIMING.rowStagger, 0.0, 0.6);
+  const requestedHold = clamp(timing?.endHold ?? DEFAULT_STATS_TIMING.endHold, 1.0, 6.0);
+
+  const rowTimes: number[] = [];
+  const countEnd: number[] = [];
+
+  const isSequenceCounter = styleId === 'num_counter' && counterLayout === 'sequence' && cleanRows.length > 1;
+  const effectiveStep = isSequenceCounter
+    ? countDuration + 0.45 + rowStagger
+    : rowStagger;
+
+  for (let i = 0; i < cleanRows.length; i++) {
+    const startT = Number((introDuration + i * effectiveStep).toFixed(3));
+    const endT = Number((startT + countDuration).toFixed(3));
+    rowTimes.push(startT);
+    countEnd.push(endT);
+  }
+
+  const lastCountEnd = countEnd.length > 0 ? Math.max(...countEnd) : introDuration + countDuration;
+  const minVisibility = STATS_MIN_VISIBILITY_AFTER_COUNT;
+  const holdExtended = (timing?.endHold ?? DEFAULT_STATS_TIMING.endHold) < minVisibility;
+  const requiredHold = Math.max(requestedHold, minVisibility);
+  const exitStart = Number((lastCountEnd + requiredHold).toFixed(2));
+
+  const extendedReasonAr = holdExtended
+    ? `تم تمديد وقت الثبات تلقائياً إلى ${requiredHold.toFixed(1)} ثانية لضمان بقاء الأرقام مكتملة لمدة 0.8 ثانية على الأقل قبل الخروج.`
+    : undefined;
+
+  const totalDuration = Number((exitStart + exitDuration).toFixed(2));
+
+  return {
+    introDuration,
+    exitDuration,
+    countDuration,
+    rowStagger,
+    endHold: Number((exitStart - lastCountEnd).toFixed(2)),
+    rowTimes,
+    countEnd,
+    lastCountEnd,
+    exitStart,
+    totalDuration,
+    holdExtended,
+    extendedReasonAr,
+  };
+}
+
+/**
+ * Computes stage bounding box for Stats ("أرقام") mode matching exact specification:
+ * - center: ~80% w x 80% h
+ * - top / bottom band: ~30% h (88% w, top at 6% or bottom at 64%)
+ * - left / right column: ~44% w x 84% h (disabled in 9:16 -> falls back to center)
+ * - fullscreen: safe area (6% margin -> 88% w x 88% h)
+ */
+export function getStatsPositionBox(
+  position: PhrasePosition = 'center',
+  format: AspectRatioFormat = '16:9',
+  W: number = 1920,
+  H: number = 1080
+): {
+  boxX: number;
+  boxY: number;
+  boxWidth: number;
+  boxHeight: number;
+  effectivePosition: 'center' | 'top' | 'bottom' | 'right' | 'left' | 'fullscreen';
+} {
+  let effectivePosition: 'center' | 'top' | 'bottom' | 'right' | 'left' | 'fullscreen' =
+    position === 'top' ||
+    position === 'bottom' ||
+    position === 'right' ||
+    position === 'left' ||
+    position === 'fullscreen'
+      ? position
+      : 'center';
+
+  if (format === '9:16' && (effectivePosition === 'left' || effectivePosition === 'right')) {
+    effectivePosition = 'center';
+  }
+
+  switch (effectivePosition) {
+    case 'top': {
+      const boxWidth = Math.round(W * 0.88);
+      const boxHeight = Math.round(H * 0.3);
+      return {
+        boxX: Math.round((W - boxWidth) * 0.5),
+        boxY: Math.round(H * 0.06),
+        boxWidth,
+        boxHeight,
+        effectivePosition: 'top',
+      };
+    }
+    case 'bottom': {
+      const boxWidth = Math.round(W * 0.88);
+      const boxHeight = Math.round(H * 0.3);
+      return {
+        boxX: Math.round((W - boxWidth) * 0.5),
+        boxY: Math.round(H * 0.64),
+        boxWidth,
+        boxHeight,
+        effectivePosition: 'bottom',
+      };
+    }
+    case 'right': {
+      const boxWidth = Math.round(W * 0.44);
+      const boxHeight = Math.round(H * 0.84);
+      return {
+        boxX: Math.round(W * 0.5),
+        boxY: Math.round((H - boxHeight) * 0.5),
+        boxWidth,
+        boxHeight,
+        effectivePosition: 'right',
+      };
+    }
+    case 'left': {
+      const boxWidth = Math.round(W * 0.44);
+      const boxHeight = Math.round(H * 0.84);
+      return {
+        boxX: Math.round(W * 0.06),
+        boxY: Math.round((H - boxHeight) * 0.5),
+        boxWidth,
+        boxHeight,
+        effectivePosition: 'left',
+      };
+    }
+    case 'fullscreen': {
+      const boxX = Math.round(W * 0.06);
+      const boxY = Math.round(H * 0.06);
+      return {
+        boxX,
+        boxY,
+        boxWidth: W - boxX * 2,
+        boxHeight: H - boxY * 2,
+        effectivePosition: 'fullscreen',
+      };
+    }
+    case 'center':
+    default: {
+      const boxWidth = Math.round(W * 0.8);
+      const boxHeight = Math.round(H * 0.8);
+      return {
+        boxX: Math.round((W - boxWidth) * 0.5),
+        boxY: Math.round((H - boxHeight) * 0.5),
+        boxWidth,
+        boxHeight,
+        effectivePosition: 'center',
+      };
+    }
+  }
+}
+
+// ============================================================================
+// LOWER THIRDS ("شرائط العناوين") CONSTANTS, ANCHOR BOXES, SCHEDULE & HELPERS
+// ============================================================================
+
+export const DEFAULT_LT_MAIN_TEXT = 'طارق *المنصور*';
+export const DEFAULT_LT_SECONDARY_TEXT = 'مخرج إبداعي ومؤسس استوديو الرؤية';
+export const DEFAULT_LT_TAG_TEXT = 'ضيف';
+export const DEFAULT_LT_CHAPTER = '٠١';
+
+export const DEFAULT_LT_TIMING: LowerThirdTimingConfig = {
+  enterDuration: 0.7,
+  holdDuration: 4.0,
+  exitDuration: 0.6,
+  autoHold: false,
+  customDurationEnabled: false,
+  customDuration: 5.3,
+};
+
+export const DEFAULT_LT_BOX_16_9: VideoLayoutBox = {
+  x: 48,
+  y: 74,
+  w: 46,
+  h: 18,
+};
+
+export const DEFAULT_LT_BOX_9_16: VideoLayoutBox = {
+  x: 8,
+  y: 73,
+  w: 86,
+  h: 15,
+};
+
+/**
+ * Computes percentage layout box { x, y, w, h } (0..100) for a Lower Third 9-point anchor preset.
+ * Respects 6% safe margins (6..94%) and adapts comfortably to both 16:9 and 9:16 and to opening / info types.
+ */
+export function getLowerThirdBoxForAnchor(
+  anchor: LowerThirdAnchor = 'bottom-right',
+  format: AspectRatioFormat = '16:9',
+  ltType: LowerThirdType = 'name_role'
+): VideoLayoutBox {
+  const safeAnchor = anchor === 'custom' ? 'bottom-right' : anchor;
+  const isVertical = format === '9:16';
+
+  let boxW = isVertical ? 84 : 46;
+  let boxH = isVertical ? 15 : 18;
+
+  if (ltType === 'opening') {
+    boxW = isVertical ? 88 : 76;
+    boxH = isVertical ? 22 : 28;
+  } else if (ltType === 'info') {
+    boxW = isVertical ? 88 : 66;
+    boxH = isVertical ? 16 : 19;
+  } else if (ltType === 'chapter') {
+    boxW = isVertical ? 86 : 48;
+    boxH = isVertical ? 16 : 20;
+  }
+
+  const [vPos, hPos] = safeAnchor.split('-') as ['top' | 'middle' | 'bottom', 'right' | 'center' | 'left'];
+
+  let x = 94 - boxW;
+  if (hPos === 'center') {
+    x = (100 - boxW) * 0.5;
+  } else if (hPos === 'left') {
+    x = 6;
+  } else {
+    x = 94 - boxW;
+  }
+
+  let y = 94 - boxH - 2;
+  if (vPos === 'top') {
+    y = 7;
+  } else if (vPos === 'middle') {
+    y = (100 - boxH) * 0.5;
+  } else {
+    y = 94 - boxH - 2;
+  }
+
+  return clampLowerThirdBox({ x, y, w: boxW, h: boxH }, false);
+}
+
+/**
+ * Clamps a percentage Lower Third layout box to safe margins (6..94%) or wider bounds if allowed.
+ */
+export function clampLowerThirdBox(
+  rawBox: VideoLayoutBox,
+  allowOutOfMargin: boolean = false
+): VideoLayoutBox {
+  const minMargin = allowOutOfMargin ? -20 : 6;
+  const maxRight = allowOutOfMargin ? 120 : 94;
+  const maxSpan = allowOutOfMargin ? 115 : 88;
+  const w = clamp(Number.isFinite(rawBox.w) ? rawBox.w : 46, 18, maxSpan);
+  const h = clamp(Number.isFinite(rawBox.h) ? rawBox.h : 18, 9, maxSpan);
+  const x = clamp(Number.isFinite(rawBox.x) ? rawBox.x : 48, minMargin, maxRight - w);
+  const y = clamp(Number.isFinite(rawBox.y) ? rawBox.y : 74, minMargin, maxRight - h);
+  return {
+    x: Number(x.toFixed(2)),
+    y: Number(y.toFixed(2)),
+    w: Number(w.toFixed(2)),
+    h: Number(h.toFixed(2)),
+  };
+}
+
+/**
+ * Snaps a Lower Third box to frame center X/Y and the 6% safe-area guides.
+ */
+export function snapLowerThirdBoxToGuides(
+  rawBox: VideoLayoutBox,
+  allowOutOfMargin: boolean = false,
+  thresholdPct: number = 1.25
+): VideoBoxSnapResult {
+  const box = { ...rawBox };
+  let snappedCenterX = false;
+  let snappedCenterY = false;
+  let snappedSafeLeft = false;
+  let snappedSafeRight = false;
+  let snappedSafeTop = false;
+  let snappedSafeBottom = false;
+
+  const cx = box.x + box.w * 0.5;
+  const cy = box.y + box.h * 0.5;
+
+  if (Math.abs(cx - 50) <= thresholdPct) {
+    box.x = 50 - box.w * 0.5;
+    snappedCenterX = true;
+  } else if (Math.abs(box.x - 6) <= thresholdPct) {
+    box.x = 6;
+    snappedSafeLeft = true;
+  } else if (Math.abs(box.x + box.w - 94) <= thresholdPct) {
+    box.x = 94 - box.w;
+    snappedSafeRight = true;
+  }
+
+  if (Math.abs(cy - 50) <= thresholdPct) {
+    box.y = 50 - box.h * 0.5;
+    snappedCenterY = true;
+  } else if (Math.abs(box.y - 6) <= thresholdPct) {
+    box.y = 6;
+    snappedSafeTop = true;
+  } else if (Math.abs(box.y + box.h - 94) <= thresholdPct) {
+    box.y = 94 - box.h;
+    snappedSafeBottom = true;
+  }
+
+  return {
+    box: clampLowerThirdBox(box, allowOutOfMargin),
+    snappedCenterX,
+    snappedCenterY,
+    snappedSafeLeft,
+    snappedSafeRight,
+    snappedSafeTop,
+    snappedSafeBottom,
+  };
+}
+
+/**
+ * Resizes a Lower Third box from a corner handle with optional aspect lock.
+ */
+export function resizeLowerThirdBoxFromCorner(
+  startBox: VideoLayoutBox,
+  handle: VideoCornerHandle,
+  dxPct: number,
+  dyPct: number,
+  aspectLock: boolean = false,
+  allowOutOfMargin: boolean = false
+): VideoLayoutBox {
+  const minW = 18;
+  const minH = 9;
+  const minBound = allowOutOfMargin ? -20 : 6;
+  const maxBound = allowOutOfMargin ? 120 : 94;
+
+  const anchorX = handle === 'nw' || handle === 'sw' ? startBox.x + startBox.w : startBox.x;
+  const anchorY = handle === 'nw' || handle === 'ne' ? startBox.y + startBox.h : startBox.y;
+
+  const signX = handle === 'nw' || handle === 'sw' ? -1 : 1;
+  const signY = handle === 'nw' || handle === 'ne' ? -1 : 1;
+
+  let nextW = Math.max(minW, startBox.w + dxPct * signX);
+  let nextH = Math.max(minH, startBox.h + dyPct * signY);
+
+  if (aspectLock && startBox.h > 0 && startBox.w > 0) {
+    const ratio = startBox.w / startBox.h;
+    if (Math.abs(dxPct) >= Math.abs(dyPct)) {
+      nextH = Math.max(minH, nextW / ratio);
+      nextW = nextH * ratio;
+    } else {
+      nextW = Math.max(minW, nextH * ratio);
+      nextH = nextW / ratio;
+    }
+  }
+
+  const maxAvailW = signX < 0 ? anchorX - minBound : maxBound - anchorX;
+  const maxAvailH = signY < 0 ? anchorY - minBound : maxBound - anchorY;
+
+  if (nextW > maxAvailW) {
+    const k = maxAvailW / nextW;
+    nextW = maxAvailW;
+    if (aspectLock) nextH *= k;
+  }
+  if (nextH > maxAvailH) {
+    const k = maxAvailH / nextH;
+    nextH = maxAvailH;
+    if (aspectLock) nextW *= k;
+  }
+
+  const x = signX < 0 ? anchorX - nextW : anchorX;
+  const y = signY < 0 ? anchorY - nextH : anchorY;
+
+  return clampLowerThirdBox({ x, y, w: nextW, h: nextH }, allowOutOfMargin);
+}
+
+/**
+ * Converts a Lower Third percentage box into base canvas pixel coordinates.
+ */
+export function lowerThirdBoxToPixels(
+  box: VideoLayoutBox | undefined,
+  W: number,
+  H: number,
+  allowOutOfMargin: boolean = false
+): { boxX: number; boxY: number; boxWidth: number; boxHeight: number } {
+  const defaultBox = W >= H ? DEFAULT_LT_BOX_16_9 : DEFAULT_LT_BOX_9_16;
+  const resolved = clampLowerThirdBox(box || defaultBox, allowOutOfMargin);
+  return {
+    boxX: Math.round((resolved.x / 100) * W),
+    boxY: Math.round((resolved.y / 100) * H),
+    boxWidth: Math.max(120, Math.round((resolved.w / 100) * W)),
+    boxHeight: Math.max(64, Math.round((resolved.h / 100) * H)),
+  };
+}
+
+export interface LowerThirdSchedule {
+  enterDuration: number;
+  holdDuration: number;
+  exitDuration: number;
+  shapeStart: number;
+  avatarStart: number;
+  tagStart: number;
+  mainTextStart: number;
+  secondaryTextStart: number;
+  enterEnd: number;
+  exitStart: number;
+  totalDuration: number;
+  autoHoldSeconds: number;
+}
+
+/**
+ * Computes auto hold duration for Lower Thirds (~0.3s per word, minimum 2.5s).
+ */
+export function computeLowerThirdAutoHold(
+  mainText: string = '',
+  secondaryText: string = '',
+  tagText: string = ''
+): number {
+  const words = countWords(mainText) + countWords(secondaryText) + countWords(tagText);
+  return Number(clamp(Math.max(2.5, words * 0.3), 2.5, 12.0).toFixed(1));
+}
+
+/**
+ * Computes deterministic staggered schedule for Lower Thirds ("شرائط العناوين"):
+ * - Default Enter 0.7s, Hold 4.0s (or Auto ~0.3s/word min 2.5s), Exit 0.6s
+ * - Custom total duration overrides hold cleanly while preserving crisp entrance/exit
+ * - Stagger order: shape -> avatar -> tag -> main text -> secondary text; exit reverses faster.
+ */
+export function computeLowerThirdSchedule(
+  mainText: string = DEFAULT_LT_MAIN_TEXT,
+  secondaryText: string = DEFAULT_LT_SECONDARY_TEXT,
+  tagText: string = DEFAULT_LT_TAG_TEXT,
+  timing?: Partial<LowerThirdTimingConfig> | null,
+  styleId: LowerThirdStyleId = 'lt_bar'
+): LowerThirdSchedule {
+  void styleId;
+  const enterDuration = clamp(timing?.enterDuration ?? DEFAULT_LT_TIMING.enterDuration, 0.4, 1.5);
+  const exitDuration = clamp(timing?.exitDuration ?? DEFAULT_LT_TIMING.exitDuration, 0.3, 1.5);
+  const autoHoldSeconds = computeLowerThirdAutoHold(mainText, secondaryText, tagText);
+
+  let holdDuration = timing?.autoHold
+    ? autoHoldSeconds
+    : clamp(timing?.holdDuration ?? DEFAULT_LT_TIMING.holdDuration, 1.0, 15.0);
+
+  if (timing?.customDurationEnabled && Number.isFinite(timing.customDuration)) {
+    const targetTotal = clamp(timing.customDuration!, enterDuration + exitDuration + 0.8, 25.0);
+    holdDuration = Number(Math.max(0.8, targetTotal - enterDuration - exitDuration).toFixed(2));
+  }
+
+  const shapeStart = 0;
+  const avatarStart = Number((enterDuration * 0.14).toFixed(3));
+  const tagStart = Number((enterDuration * 0.28).toFixed(3));
+  const mainTextStart = Number((enterDuration * 0.36).toFixed(3));
+  const secondaryTextStart = Number((enterDuration * 0.54).toFixed(3));
+  const enterEnd = Number(enterDuration.toFixed(3));
+  const exitStart = Number((enterDuration + holdDuration).toFixed(2));
+  const totalDuration = Number((exitStart + exitDuration).toFixed(2));
+
+  return {
+    enterDuration,
+    holdDuration,
+    exitDuration,
+    shapeStart,
+    avatarStart,
+    tagStart,
+    mainTextStart,
+    secondaryTextStart,
+    enterEnd,
+    exitStart,
+    totalDuration,
+    autoHoldSeconds,
+  };
+}
+
+/**
+ * Checks if any active Lower Third color clashes with Chroma Green (#00FF00).
+ */
+export function hasLowerThirdGreenColorClash(params: {
+  accentColor: string;
+  secondaryColor?: string;
+  keywordColor?: string;
+}): {
+  hasClash: boolean;
+  clashingLabelsAr: string[];
+} {
+  const clashingLabelsAr: string[] = [];
+  if (isGreenishColor(params.accentColor)) {
+    clashingLabelsAr.push('لون التمييز');
+  }
+  if (params.secondaryColor && isGreenishColor(params.secondaryColor)) {
+    clashingLabelsAr.push('اللون الثانوي');
+  }
+  if (params.keywordColor && isGreenishColor(params.keywordColor)) {
+    clashingLabelsAr.push('لون الكلمة المفتاحية');
+  }
+  return {
+    hasClash: clashingLabelsAr.length > 0,
+    clashingLabelsAr,
+  };
+}
+
+// ============================================================================
+// QUIZ ("سؤال واختيارات") CONSTANTS, PARSER, REGION BOX, SCHEDULE & HELPERS
+// ============================================================================
+
+export const MAX_QUIZ_QUESTIONS = 5;
+export const QUIZ_QUESTION_TRANSITION_SEC = 0.6;
+export const QUIZ_GREEN_SAFE_BLUE = '#2F6BFF';
+export const DEFAULT_QUIZ_CORRECT_COLOR = '#22C55E';
+export const DEFAULT_QUIZ_WRONG_COLOR = '#EF4444';
+
+export const DEFAULT_QUIZ_TIMING: QuizTimingConfig = {
+  countdownDuration: 8,
+  optionStagger: 0.5,
+  suspenseDuration: 0.9,
+  revealHold: 3.0,
+  questionTransition: QUIZ_QUESTION_TRANSITION_SEC,
+};
+
+export const DEFAULT_QUIZ_QUESTIONS: QuizQuestionItem[] = [
+  {
+    id: 'quiz-q-1',
+    questionText: 'ما هو الكوكب *الأحمر* في مجموعتنا الشمسية؟',
+    options: ['عطارد', 'المريخ', 'المشتري', 'زحل'],
+    correctIndex: 1,
+    explanation: 'يُعرف المريخ بالكوكب الأحمر بسبب انتشار غبار أكسيد الحديد على سطحه.',
+    category: 'علوم الفضاء',
+    imageCrop: { zoom: 1, offsetX: 0, offsetY: 0 },
+  },
+  {
+    id: 'quiz-q-2',
+    questionText: 'ما اسم *أكبر* قارات العالم من حيث المساحة؟',
+    options: ['أفريقيا', 'أوروبا', 'آسيا', 'أمريكا الشمالية'],
+    correctIndex: 2,
+    explanation: 'تُعدّ قارة آسيا أكبر قارات الأرض، وتشغل نحو ثلث مساحة اليابسة.',
+    category: 'جغرافيا',
+    imageCrop: { zoom: 1, offsetX: 0, offsetY: 0 },
+  },
+];
+
+/**
+ * Normalizes and sanitizes 1..5 QuizQuestionItem entries.
+ * Each valid question retains 2..4 non-empty options and a clamped correctIndex.
+ */
+export function sanitizeQuizQuestions(
+  raw?: QuizQuestionItem[] | null
+): QuizQuestionItem[] {
+  const src = Array.isArray(raw) && raw.length > 0 ? raw : DEFAULT_QUIZ_QUESTIONS;
+  const result: QuizQuestionItem[] = [];
+
+  for (let i = 0; i < src.length && result.length < MAX_QUIZ_QUESTIONS; i++) {
+    const q = src[i];
+    if (!q || typeof q.questionText !== 'string') continue;
+    const qText = q.questionText.trim();
+    if (!stripKeywordMarkers(qText).trim()) continue;
+
+    const cleanOptions = (Array.isArray(q.options) ? q.options : [])
+      .map((opt) => (typeof opt === 'string' ? opt.trim() : ''))
+      .filter((opt) => opt.length > 0)
+      .slice(0, 4);
+
+    while (cleanOptions.length < 2) {
+      cleanOptions.push(`خيار ${cleanOptions.length + 1}`);
+    }
+
+    const safeCorrect = clamp(
+      Math.round(Number.isFinite(q.correctIndex) ? q.correctIndex : 0),
+      0,
+      cleanOptions.length - 1
+    );
+
+    result.push({
+      id: q.id || `quiz-q-${i + 1}`,
+      questionText: qText,
+      options: cleanOptions,
+      correctIndex: safeCorrect,
+      explanation: typeof q.explanation === 'string' ? q.explanation.trim() : '',
+      category: typeof q.category === 'string' ? q.category.trim() : '',
+      imageCrop: q.imageCrop || { zoom: 1, offsetX: 0, offsetY: 0 },
+    });
+  }
+
+  if (result.length === 0) {
+    return [{ ...DEFAULT_QUIZ_QUESTIONS[0], options: [...DEFAULT_QUIZ_QUESTIONS[0].options] }];
+  }
+  return result;
+}
+
+/**
+ * Parses a Quick-Paste Quiz block:
+ * - First non-empty line = question (preserves *word* keyword markers)
+ * - Following 2..4 lines = options; the correct option is marked with "*" at the start or "✓" at the end.
+ * - Multiple questions can also be pasted separated by blank lines (up to 5 questions).
+ */
+export function parseQuickPasteQuizText(rawText: string): QuizQuestionItem[] {
+  if (!rawText || !rawText.trim()) return [];
+
+  const blocks = rawText
+    .trim()
+    .split(/\r?\n\s*\r?\n+/)
+    .map((b) => b.split(/\r?\n/).map((l) => l.trim()).filter(Boolean))
+    .filter((lines) => lines.length >= 2);
+
+  const parseBlock = (lines: string[], blockIdx: number): QuizQuestionItem | null => {
+    const questionText = lines[0]?.trim() || '';
+    if (!stripKeywordMarkers(questionText).trim()) return null;
+
+    const rawOptionLines = lines.slice(1, 5);
+    const options: string[] = [];
+    let correctIndex = -1;
+
+    for (let i = 0; i < rawOptionLines.length; i++) {
+      let line = rawOptionLines[i].trim();
+      let isCorrect = false;
+
+      // Check trailing checkmark "✓" or "✔"
+      if (/[\s]*[✓✔]\s*$/.test(line)) {
+        isCorrect = true;
+        line = line.replace(/[\s]*[✓✔]\s*$/, '').trim();
+      }
+      // Check leading "*" (either "* option" or "*option" when not a paired *keyword* token)
+      if (/^\*/.test(line) && (!/^\*[^*]+\*/.test(line) || /^\*\s+/.test(line))) {
+        isCorrect = true;
+        line = line.replace(/^\*+\s*/, '').trim();
+      }
+
+      if (line.length > 0) {
+        if (isCorrect && correctIndex === -1) {
+          correctIndex = options.length;
+        }
+        options.push(line);
+      }
+    }
+
+    while (options.length < 2) {
+      options.push(`خيار ${options.length + 1}`);
+    }
+
+    return {
+      id: `quiz-q-${Date.now()}-${blockIdx + 1}`,
+      questionText,
+      options: options.slice(0, 4),
+      correctIndex: correctIndex >= 0 ? Math.min(correctIndex, options.length - 1) : 0,
+      explanation: '',
+      category: '',
+      imageCrop: { zoom: 1, offsetX: 0, offsetY: 0 },
+    };
+  };
+
+  const parsed: QuizQuestionItem[] = [];
+  if (blocks.length > 1) {
+    for (let b = 0; b < blocks.length && parsed.length < MAX_QUIZ_QUESTIONS; b++) {
+      const q = parseBlock(blocks[b], b);
+      if (q) parsed.push(q);
+    }
+  } else {
+    const allLines = rawText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    if (allLines.length >= 2) {
+      const q = parseBlock(allLines, 0);
+      if (q) parsed.push(q);
+    }
+  }
+
+  return parsed;
+}
+
+const QUIZ_ARABIC_LETTERS = ['أ', 'ب', 'ج', 'د', 'هـ'];
+const QUIZ_LATIN_LETTERS = ['A', 'B', 'C', 'D', 'E'];
+
+/**
+ * Formats an option marker letter/number cleanly for Quiz badges.
+ */
+export function formatQuizMarker(
+  index: number,
+  markerType: QuizMarkerType = 'arabic-letters'
+): string {
+  const safeIdx = clamp(Math.floor(index), 0, 4);
+  if (markerType === 'latin-letters') {
+    return QUIZ_LATIN_LETTERS[safeIdx] || String(safeIdx + 1);
+  }
+  if (markerType === 'numbers') {
+    return String(safeIdx + 1);
+  }
+  return QUIZ_ARABIC_LETTERS[safeIdx] || String(safeIdx + 1);
+}
+
+/**
+ * Computes the layout stage box and compact mode flag for Quiz ("سؤال واختيارات") mode:
+ * - fullscreen: 6% safe area (88% w x 88% h), full layout
+ * - center: compact ~74% w x 80% h (86% w in 9:16)
+ * - right / left: compact ~44% w x 84% h (disabled in 9:16 -> falls back to center)
+ * - bottom: compact bottom band ~88% w x 38% h
+ */
+export function getQuizPositionBox(
+  position: PhrasePosition = 'fullscreen',
+  format: AspectRatioFormat = '16:9',
+  W: number = 1920,
+  H: number = 1080
+): {
+  boxX: number;
+  boxY: number;
+  boxWidth: number;
+  boxHeight: number;
+  effectivePosition: 'center' | 'right' | 'left' | 'bottom' | 'fullscreen';
+  isCompact: boolean;
+} {
+  let effectivePosition: 'center' | 'right' | 'left' | 'bottom' | 'fullscreen' =
+    position === 'center' ||
+    position === 'right' ||
+    position === 'left' ||
+    position === 'bottom' ||
+    position === 'fullscreen'
+      ? position
+      : 'fullscreen';
+
+  if (format === '9:16' && (effectivePosition === 'left' || effectivePosition === 'right')) {
+    effectivePosition = 'center';
+  }
+
+  switch (effectivePosition) {
+    case 'right': {
+      const boxWidth = Math.round(W * 0.44);
+      const boxHeight = Math.round(H * 0.84);
+      return {
+        boxX: Math.round(W * 0.5),
+        boxY: Math.round((H - boxHeight) * 0.5),
+        boxWidth,
+        boxHeight,
+        effectivePosition: 'right',
+        isCompact: true,
+      };
+    }
+    case 'left': {
+      const boxWidth = Math.round(W * 0.44);
+      const boxHeight = Math.round(H * 0.84);
+      return {
+        boxX: Math.round(W * 0.06),
+        boxY: Math.round((H - boxHeight) * 0.5),
+        boxWidth,
+        boxHeight,
+        effectivePosition: 'left',
+        isCompact: true,
+      };
+    }
+    case 'bottom': {
+      const boxWidth = Math.round(W * 0.88);
+      const boxHeight = Math.round(H * (format === '9:16' ? 0.42 : 0.38));
+      return {
+        boxX: Math.round((W - boxWidth) * 0.5),
+        boxY: Math.round(H * 0.94 - boxHeight),
+        boxWidth,
+        boxHeight,
+        effectivePosition: 'bottom',
+        isCompact: true,
+      };
+    }
+    case 'center': {
+      const boxWidth = Math.round(W * (format === '9:16' ? 0.86 : 0.74));
+      const boxHeight = Math.round(H * 0.8);
+      return {
+        boxX: Math.round((W - boxWidth) * 0.5),
+        boxY: Math.round((H - boxHeight) * 0.5),
+        boxWidth,
+        boxHeight,
+        effectivePosition: 'center',
+        isCompact: true,
+      };
+    }
+    case 'fullscreen':
+    default: {
+      const boxX = Math.round(W * 0.06);
+      const boxY = Math.round(H * 0.06);
+      return {
+        boxX,
+        boxY,
+        boxWidth: W - boxX * 2,
+        boxHeight: H - boxY * 2,
+        effectivePosition: 'fullscreen',
+        isCompact: false,
+      };
+    }
+  }
+}
+
+export interface ScheduledQuizQuestion {
+  index: number;
+  question: QuizQuestionItem;
+  startTime: number; // question card & text entrance start
+  questionEnterTime: number; // start of line-by-line question reveal
+  optionsStart: number; // start of option 0 pop
+  optionTimes: number[]; // start time of each option pop
+  optionsSettled: number; // when last option finishes popping
+  countdownStart: number; // timer starts counting N..1
+  tickTimes: number[]; // second-by-second tick timestamps
+  countdownEnd: number; // timer reaches 0
+  suspenseStart: number; // same as countdownEnd
+  revealTime: number; // answer reveal + particles + check/X
+  explanationTime: number; // explanation fades in
+  revealHoldEnd: number; // end of hold, transition/exit begins
+  transitionEnd: number; // 0.6s after revealHoldEnd
+  exitStart: number; // start of outgoing slide/fade (revealHoldEnd)
+  exitEnd: number; // end of outgoing slide/fade (revealHoldEnd + 0.3 for mid-transition, or +0.6 for final)
+}
+
+export interface QuizSceneSchedule {
+  questions: ScheduledQuizQuestion[];
+  countdownDuration: number;
+  optionStagger: number;
+  suspenseDuration: number;
+  revealHold: number;
+  questionTransition: number;
+  exitDuration: number;
+  exitStart: number;
+  totalDuration: number;
+  questionTimes: number[];
+  optionTimes: number[][];
+  tickTimes: number[][];
+  countdownFinal3Flags: boolean[][];
+  suspenseTimes: number[];
+  revealTimes: number[];
+}
+
+/**
+ * Computes deterministic phase schedule for each question in Quiz ("سؤال واختيارات") mode:
+ * - Question reveal (line by line fade + rise)
+ * - Options pop in staggered (0.3-0.8s)
+ * - Countdown (3-20s, integer second ticks; last 3s pulse + seeded tiny shake)
+ * - Suspense beat (0.6-1.5s, timer at 0, slight dim)
+ * - Reveal -> Explanation fades in -> Hold (2-6s) -> Transition (0.6s) / Exit (0.6s)
+ */
+export function computeQuizSchedule(
+  rawQuestions?: QuizQuestionItem[] | null,
+  rawTiming?: Partial<QuizTimingConfig> | null
+): QuizSceneSchedule {
+  const cleanQuestions = sanitizeQuizQuestions(rawQuestions);
+  const countdownDuration = Math.round(
+    clamp(rawTiming?.countdownDuration ?? DEFAULT_QUIZ_TIMING.countdownDuration, 3, 20)
+  );
+  const optionStagger = clamp(
+    rawTiming?.optionStagger ?? DEFAULT_QUIZ_TIMING.optionStagger,
+    0.3,
+    0.8
+  );
+  const suspenseDuration = clamp(
+    rawTiming?.suspenseDuration ?? DEFAULT_QUIZ_TIMING.suspenseDuration,
+    0.6,
+    1.5
+  );
+  const revealHold = clamp(
+    rawTiming?.revealHold ?? DEFAULT_QUIZ_TIMING.revealHold,
+    2.0,
+    6.0
+  );
+  const questionTransition = QUIZ_QUESTION_TRANSITION_SEC; // 0.6s fixed
+
+  const scheduled: ScheduledQuizQuestion[] = [];
+  const questionTimes: number[] = [];
+  const optionTimes2D: number[][] = [];
+  const tickTimes2D: number[][] = [];
+  const countdownFinal3Flags2D: boolean[][] = [];
+  const suspenseTimes: number[] = [];
+  const revealTimes: number[] = [];
+
+  let cursor = 0;
+
+  for (let qi = 0; qi < cleanQuestions.length; qi++) {
+    const q = cleanQuestions[qi];
+    const startTime = Number(cursor.toFixed(3));
+    const questionEnterTime = Number((startTime + 0.08).toFixed(3));
+    const optionsStart = Number((startTime + 0.6).toFixed(3));
+    const qOptionTimes: number[] = [];
+
+    for (let oi = 0; oi < q.options.length; oi++) {
+      qOptionTimes.push(Number((optionsStart + oi * optionStagger).toFixed(3)));
+    }
+
+    const lastOptTime =
+      qOptionTimes.length > 0 ? qOptionTimes[qOptionTimes.length - 1] : optionsStart;
+    const optionsSettled = Number((lastOptTime + 0.34).toFixed(3));
+    const countdownStart = Number((optionsSettled + 0.08).toFixed(3));
+
+    const qTickTimes: number[] = [];
+    const qFinal3Flags: boolean[] = [];
+    for (let sec = 0; sec < countdownDuration; sec++) {
+      const remaining = countdownDuration - sec;
+      qTickTimes.push(Number((countdownStart + sec).toFixed(3)));
+      qFinal3Flags.push(remaining <= 3);
+    }
+
+    const countdownEnd = Number((countdownStart + countdownDuration).toFixed(3));
+    const suspenseStart = countdownEnd;
+    const revealTime = Number((suspenseStart + suspenseDuration).toFixed(3));
+    const explanationTime = Number((revealTime + 0.16).toFixed(3));
+    const revealHoldEnd = Number((revealTime + revealHold).toFixed(3));
+
+    const isLast = qi === cleanQuestions.length - 1;
+    const exitStart = revealHoldEnd;
+    const exitEnd = Number(
+      (revealHoldEnd + (isLast ? questionTransition : questionTransition * 0.5)).toFixed(3)
+    );
+    const transitionEnd = Number((revealHoldEnd + questionTransition).toFixed(3));
+
+    scheduled.push({
+      index: qi,
+      question: q,
+      startTime,
+      questionEnterTime,
+      optionsStart,
+      optionTimes: qOptionTimes,
+      optionsSettled,
+      countdownStart,
+      tickTimes: qTickTimes,
+      countdownEnd,
+      suspenseStart,
+      revealTime,
+      explanationTime,
+      revealHoldEnd,
+      transitionEnd,
+      exitStart,
+      exitEnd,
+    });
+
+    questionTimes.push(questionEnterTime);
+    optionTimes2D.push(qOptionTimes);
+    tickTimes2D.push(qTickTimes);
+    countdownFinal3Flags2D.push(qFinal3Flags);
+    suspenseTimes.push(suspenseStart);
+    revealTimes.push(revealTime);
+
+    // Overlap cross-transition smoothly: outgoing finishes at +0.3s, incoming starts entering at +0.3s (total transition 0.6s)
+    cursor = Number((revealHoldEnd + questionTransition * 0.5).toFixed(3));
+  }
+
+  const lastQ = scheduled[scheduled.length - 1];
+  const exitStart = lastQ ? lastQ.exitStart : 10;
+  const totalDuration = lastQ ? lastQ.transitionEnd : 10.6;
+
+  return {
+    questions: scheduled,
+    countdownDuration,
+    optionStagger,
+    suspenseDuration,
+    revealHold,
+    questionTransition,
+    exitDuration: questionTransition,
+    exitStart: Number(exitStart.toFixed(2)),
+    totalDuration: Number(totalDuration.toFixed(2)),
+    questionTimes,
+    optionTimes: optionTimes2D,
+    tickTimes: tickTimes2D,
+    countdownFinal3Flags: countdownFinal3Flags2D,
+    suspenseTimes,
+    revealTimes,
+  };
+}
+
+/**
+ * Returns a Green-Mode-safe correct highlight color:
+ * if `correctHex` is green-hued in Chroma Green mode, automatically substitutes royal blue `#2F6BFF`.
+ */
+export function resolveQuizGreenSafeCorrectColor(
+  correctHex: string = DEFAULT_QUIZ_CORRECT_COLOR,
+  bgMode: BackgroundMode = 'green'
+): string {
+  const candidate = (correctHex || '').trim() || DEFAULT_QUIZ_CORRECT_COLOR;
+  if (bgMode === 'green' && isGreenishColor(candidate)) {
+    return QUIZ_GREEN_SAFE_BLUE;
+  }
+  return candidate;
+}
+
+/**
+ * Checks Quiz colors against Chroma Green (#00FF00) safety rules.
+ */
+export function hasQuizGreenColorClash(params: {
+  correctColor?: string;
+  wrongColor?: string;
+  accentColor: string;
+  keywordColor?: string;
+}): {
+  correctSwappedToBlue: boolean;
+  hasOtherGreenClash: boolean;
+  clashingLabelsAr: string[];
+} {
+  const correctSwappedToBlue = isGreenishColor(
+    params.correctColor || DEFAULT_QUIZ_CORRECT_COLOR
+  );
+  const clashingLabelsAr: string[] = [];
+  if (isGreenishColor(params.accentColor)) {
+    clashingLabelsAr.push('لون التمييز');
+  }
+  if (params.wrongColor && isGreenishColor(params.wrongColor)) {
+    clashingLabelsAr.push('لون الإجابة الخاطئة');
+  }
+  if (params.keywordColor && isGreenishColor(params.keywordColor)) {
+    clashingLabelsAr.push('لون الكلمة المفتاحية');
+  }
+  return {
+    correctSwappedToBlue,
+    hasOtherGreenClash: clashingLabelsAr.length > 0,
+    clashingLabelsAr,
+  };
+}
+
+
+

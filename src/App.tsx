@@ -28,8 +28,19 @@ import {
   GalleryGlobalTimingControls,
   GalleryItemsEditor,
 } from './components/GalleryItemsEditor';
+import {
+  LowerThirdInputSection,
+  LowerThirdLayoutControls,
+  LowerThirdTimingControls,
+} from './components/LowerThirdControls';
 import { PhotoCropControl } from './components/PhotoCropControl';
 import { PresetsModal } from './components/PresetsModal';
+import { QuizInputSection, QuizTimingControls } from './components/QuizControls';
+import {
+  StatsInputSection,
+  StatsStyleControls,
+  StatsTimingControls,
+} from './components/StatsControls';
 import { StyleThumbnailCard } from './components/StyleThumbnailCard';
 import {
   VideoLayoutAndStyleControls,
@@ -68,21 +79,25 @@ import {
   getEffectiveGalleryItems,
   getSceneEventTimes,
   getStyleMetadata,
+  hasStatsGreenColorClash,
   IMAGE_STYLES_LIST,
   isCalmFlyerStyle,
   isFlyerStyleId,
   isGalleryActive,
   isGalleryStyleId,
+  LOWERTHIRD_STYLES_LIST,
   MAX_GALLERY_ITEMS,
   MAX_GALLERY_VIDEOS,
   PHRASE_STYLES_LIST,
   POINTS_STYLES_LIST,
+  QUIZ_STYLES_LIST,
   QUOTE_STYLES_LIST,
   renderQuoteFrame,
   resolveActiveStyleId,
   resolveBranchCameraMode,
   resolveBranchCameraZoom,
   resolveBranchMetroPalette,
+  resolveBranchMetroTrainPulse,
   resolveBranchStyleId,
   resolveBranchTreeTheme,
   resolveCalmFlyerSpeed,
@@ -95,10 +110,15 @@ import {
   resolveCircleRingThickness,
   resolveCircleSpeed,
   resolveGalleryStyleId,
+  resolveLowerThirdStyleId,
   resolvePointsCameraMode,
   resolvePointsCameraZoom,
   resolvePointsFlyerLayout,
+  resolvePointsRankingTheme,
+  resolveQuizStyleId,
+  resolveStatsStyleId,
   resolveTimelineTheme,
+  STATS_STYLES_LIST,
   VIDEO_STYLES_LIST,
 } from './styles';
 import { getPtsTimelineInteractiveTargets } from './styles/points4Timeline';
@@ -128,6 +148,7 @@ import {
   GeometricShape,
   ImageFitMode,
   ImageStyleId,
+  LowerThirdStyleId,
   MinimalTheme,
   PhrasePosition,
   PhraseStyleId,
@@ -136,14 +157,17 @@ import {
   PointsFlyerLayout,
   PointsItem,
   PointsMarkerType,
+  PointsRankingTheme,
   PointsStyleId,
   PointsTimingConfig,
+  QuizStyleId,
   QuotationMarkStyle,
   QuoteContent,
   QuoteStyleId,
   SfxSettings,
   SfxType,
   SpotlightShape,
+  StatsStyleId,
   StudioFontFamily,
   StudioMode,
   StudioPreset,
@@ -172,6 +196,7 @@ import {
 } from './utils/exporter';
 import {
   clamp,
+  clampLowerThirdBox,
   clampVideoBoxToSafeMargin,
   countChatTotalWords,
   countPointsStats,
@@ -186,10 +211,26 @@ import {
   DEFAULT_IMAGE_CAPTION,
   DEFAULT_IMAGE_SOURCE_LINE,
   DEFAULT_IMAGE_TIMELINE,
+  DEFAULT_LT_BOX_16_9,
+  DEFAULT_LT_BOX_9_16,
+  DEFAULT_LT_CHAPTER,
+  DEFAULT_LT_MAIN_TEXT,
+  DEFAULT_LT_SECONDARY_TEXT,
+  DEFAULT_LT_TAG_TEXT,
+  DEFAULT_LT_TIMING,
   DEFAULT_POINTS_ITEMS,
   DEFAULT_POINTS_TIMING,
   DEFAULT_POINTS_TITLE,
+  DEFAULT_QUIZ_CORRECT_COLOR,
+  DEFAULT_QUIZ_QUESTIONS,
+  DEFAULT_QUIZ_TIMING,
+  DEFAULT_QUIZ_WRONG_COLOR,
   DEFAULT_SPOTLIGHT_REGION,
+  DEFAULT_STATS_FORMAT,
+  DEFAULT_STATS_ROWS,
+  DEFAULT_STATS_SOURCE,
+  DEFAULT_STATS_TIMING,
+  DEFAULT_STATS_TITLE,
   DEFAULT_VIDEO_BOX,
   DEFAULT_VIDEO_CAPTION,
   DEFAULT_VIDEO_DURATION,
@@ -198,15 +239,21 @@ import {
   detectTextDirection,
   getDefaultVideoBoxForPosition,
   getEffectiveTimeline,
+  getLowerThirdBoxForAnchor,
   getRenderSize,
   getTypingConfigForCustomization,
+  hasLowerThirdGreenColorClash,
+  hasQuizGreenColorClash,
   isGreenishColor,
   MAX_POINTS_ITEMS,
   parseQuickPasteChatMessages,
   parseQuickPastePointsItems,
+  resizeLowerThirdBoxFromCorner,
   resizeVideoBoxFromCorner,
   resolveBackgroundMode,
   resolveTextDirection,
+  sanitizeQuizQuestions,
+  snapLowerThirdBoxToGuides,
   snapVideoBoxToGuides,
   VideoCornerHandle,
 } from './utils/math';
@@ -289,6 +336,23 @@ const IMAGE_POSITIONS: { id: PhrasePosition; labelAr: string; descAr: string }[]
   { id: 'fullscreen', labelAr: 'شاشة كاملة', descAr: 'ملء المساحة الآمنة (هامش 6%)' },
 ];
 
+const STATS_POSITIONS: { id: PhrasePosition; labelAr: string; descAr: string }[] = [
+  { id: 'center', labelAr: 'وسط', descAr: 'منطقة وسطى (80% × 80%)' },
+  { id: 'top', labelAr: 'أعلى', descAr: 'شريط علوي (30%)' },
+  { id: 'bottom', labelAr: 'أسفل', descAr: 'شريط سفلي (30%)' },
+  { id: 'right', labelAr: 'يمين', descAr: 'عمود أيمن (44% × 84%)' },
+  { id: 'left', labelAr: 'يسار', descAr: 'عمود أيسر (44% × 84%)' },
+  { id: 'fullscreen', labelAr: 'شاشة كاملة', descAr: 'ملء المساحة الآمنة (هامش 6%)' },
+];
+
+const QUIZ_POSITIONS: { id: PhrasePosition; labelAr: string; descAr: string }[] = [
+  { id: 'fullscreen', labelAr: 'شاشة كاملة', descAr: 'تصميم كامل يملأ المساحة الآمنة (6%)' },
+  { id: 'center', labelAr: 'وسط (مدمج)', descAr: 'إطار مدمج في المنتصف' },
+  { id: 'right', labelAr: 'يمين (مدمج)', descAr: 'عمود مدمج يميناً (~44%)' },
+  { id: 'left', labelAr: 'يسار (مدمج)', descAr: 'عمود مدمج يساراً (~44%)' },
+  { id: 'bottom', labelAr: 'أسفل (مدمج)', descAr: 'شريط مدمج أسفل الشاشة (~38%)' },
+];
+
 const POINTS_MARKER_OPTIONS: { id: PointsMarkerType; labelAr: string }[] = [
   { id: 'arabic-indic', labelAr: '١-٢-٣' },
   { id: 'western', labelAr: '1-2-3' },
@@ -360,6 +424,9 @@ const SFX_TYPE_OPTIONS: { id: SfxType; labelAr: string }[] = [
   { id: 'key-clicks', labelAr: 'Key Clicks (نقرات مفاتيح / تيرمينال)' },
   { id: 'play-click', labelAr: 'Play Click (نقرة تشغيل)' },
   { id: 'glitch', labelAr: 'Glitch (تشويش رقمي)' },
+  { id: 'tick-count', labelAr: 'Tick Count (تكتكة عدّاد أرقام)' },
+  { id: 'swipe', labelAr: 'Swipe (سحب هوائي ناعم)' },
+  { id: 'quiz', labelAr: 'حزمة المسابقات (تكة + تشويق + كشف)' },
 ];
 
 const PIXEL_DENSITY_OPTIONS: { id: PixelDensity; labelAr: string; subAr: string }[] = [
@@ -395,6 +462,18 @@ export default function App() {
   const [imageSource, setImageSource] = useState<HTMLImageElement | HTMLCanvasElement | null>(null);
   const [imageId, setImageId] = useState<string>('default-insert-image');
   const [imageCrop, setImageCrop] = useState({ zoom: 1, offsetX: 0, offsetY: 0 });
+
+  // 1e. Lower Thirds ("شرائط العناوين") Avatar & Preview Safe Zones Overlay
+  const [ltAvatarSource, setLtAvatarSource] = useState<HTMLImageElement | HTMLCanvasElement | null>(null);
+  const [ltAvatarId, setLtAvatarId] = useState<string>('default-lt-avatar');
+  const [ltAvatarCrop, setLtAvatarCrop] = useState({ zoom: 1, offsetX: 0, offsetY: 0 });
+  const [showYoutubeSafeZones, setShowYoutubeSafeZones] = useState<boolean>(false);
+
+  // 1f. Quiz ("سؤال واختيارات") Per-Question Images & Multi-File MP4 Export Toggle
+  const [quizMediaMap, setQuizMediaMap] = useState<
+    Record<string, { source: HTMLImageElement | HTMLCanvasElement; id: string }>
+  >({});
+  const [quizSeparateMp4, setQuizSeparateMp4] = useState<boolean>(false);
 
   // 1d. Video Insert ("فيديو") Mode Content State
   const [videoFile, setVideoFile] = useState<File | null>(null);
@@ -457,6 +536,9 @@ export default function App() {
     DEFAULT_GALLERY_STYLE_ID
   );
   const [branchStyleId, setBranchStyleId] = useState<BranchStyleId>('br_flyer');
+  const [statsStyleId, setStatsStyleId] = useState<StatsStyleId>('num_counter');
+  const [ltStyleId, setLtStyleId] = useState<LowerThirdStyleId>('lt_bar');
+  const [quizStyleId, setQuizStyleId] = useState<QuizStyleId>('quiz_stage');
   const [quoteBgMode, setQuoteBgMode] = useState<BackgroundMode>('style');
   const [phraseBgMode, setPhraseBgMode] = useState<BackgroundMode>('style');
   const [chatBgMode, setChatBgMode] = useState<BackgroundMode>('style');
@@ -465,6 +547,9 @@ export default function App() {
   const [videoBgMode, setVideoBgMode] = useState<BackgroundMode>('green');
   const [galleryBgMode, setGalleryBgMode] = useState<BackgroundMode>('green');
   const [branchBgMode, setBranchBgMode] = useState<BackgroundMode>('style');
+  const [statsBgMode, setStatsBgMode] = useState<BackgroundMode>('style');
+  const [ltBgMode, setLtBgMode] = useState<BackgroundMode>('style');
+  const [quizBgMode, setQuizBgMode] = useState<BackgroundMode>('style');
   const [quickPasteInput, setQuickPasteInput] = useState<string>('');
   const [pointsQuickPasteInput, setPointsQuickPasteInput] = useState<string>('');
 
@@ -484,8 +569,43 @@ export default function App() {
     branchTreeTheme: 'spring',
     branchLeafPalette: 'spring',
     branchMetroPalette: 'neon',
+    branchMetroTrainPulse: true,
     branchData: DEFAULT_BRANCH_DATA,
     branchTiming: DEFAULT_BRANCH_TIMING,
+    statsStyleId: 'num_counter',
+    statsTitle: DEFAULT_STATS_TITLE,
+    statsSource: DEFAULT_STATS_SOURCE,
+    statsRows: DEFAULT_STATS_ROWS,
+    statsFormat: DEFAULT_STATS_FORMAT,
+    statsTiming: DEFAULT_STATS_TIMING,
+    statsPalette: 'aurora',
+    statsCounterLayout: 'sequence',
+    statsRingsConcentric: false,
+    statsBarsSortDesc: false,
+    statsLineFlipAxis: false,
+    ltStyleId: 'lt_bar',
+    ltType: 'name_role',
+    ltMainText: DEFAULT_LT_MAIN_TEXT,
+    ltSecondaryText: DEFAULT_LT_SECONDARY_TEXT,
+    ltTagText: DEFAULT_LT_TAG_TEXT,
+    ltChapterNumber: DEFAULT_LT_CHAPTER,
+    ltAnchor: 'bottom-right',
+    ltBox: DEFAULT_LT_BOX_16_9,
+    ltMirror: false,
+    ltAllowOutOfMargin: false,
+    ltAspectLock: false,
+    ltAvatarEnabled: true,
+    ltAvatarShape: 'circle',
+    ltAvatarCrop: { zoom: 1, offsetX: 0, offsetY: 0 },
+    ltTiming: DEFAULT_LT_TIMING,
+    ltSecondaryColor: '#0F172A',
+    quizStyleId: 'quiz_stage',
+    quizQuestions: DEFAULT_QUIZ_QUESTIONS,
+    quizTiming: DEFAULT_QUIZ_TIMING,
+    quizMarkerType: 'arabic-letters',
+    quizShowProgress: true,
+    quizCorrectColor: DEFAULT_QUIZ_CORRECT_COLOR,
+    quizWrongColor: DEFAULT_QUIZ_WRONG_COLOR,
     format: '16:9',
     position: 'center',
     backgroundMode: 'style',
@@ -501,6 +621,7 @@ export default function App() {
     timelineTheme: 'dark',
     flyerTheme: 'dark',
     ptsFlyerLayout: 'vertical',
+    pointsRankingTheme: 'obsidian',
     styleTheme: 'dark',
     backgroundBlur: 6,
     greenScreen: false,
@@ -639,6 +760,12 @@ export default function App() {
     keywordHit: true,
     itemHit: false,
     nodeHit: false,
+    statHit: false,
+    tagHit: false,
+    quizTickHit: true,
+    quizOptionWhoosh: true,
+    quizSuspenseSwell: true,
+    quizRevealChime: true,
   });
 
   // 5. Export Settings State
@@ -745,24 +872,53 @@ export default function App() {
         .map((it) => it.caption || '')
         .filter(Boolean)
         .join(' ') || DEFAULT_IMAGE_CAPTION
-    : studioMode === 'video'
-      ? customization.videoCaption ?? DEFAULT_VIDEO_CAPTION
-      : studioMode === 'image'
-        ? customization.imageCaption ?? DEFAULT_IMAGE_CAPTION
-        : studioMode === 'points'
-          ? [
-              customization.pointsTitle ?? DEFAULT_POINTS_TITLE,
-              ...(customization.pointsItems || DEFAULT_POINTS_ITEMS).map((it) => it.text),
-            ]
-              .filter(Boolean)
-              .join(' ')
-          : studioMode === 'chat'
-            ? (customization.chatMessages || DEFAULT_CHAT_MESSAGES).map((m) => m.text).join(' ')
-            : studioMode === 'phrase'
-              ? phraseInput
-              : quoteInput;
+    : studioMode === 'quiz'
+      ? (customization.quizQuestions || DEFAULT_QUIZ_QUESTIONS)
+          .flatMap((q) => [
+            q.questionText,
+            ...(q.options || []),
+            q.explanation || '',
+            q.category || '',
+          ])
+          .filter(Boolean)
+          .join(' ')
+    : studioMode === 'lowerthird'
+      ? [
+          customization.ltMainText ?? DEFAULT_LT_MAIN_TEXT,
+          customization.ltSecondaryText ?? DEFAULT_LT_SECONDARY_TEXT,
+          customization.ltTagText ?? DEFAULT_LT_TAG_TEXT,
+        ]
+          .filter(Boolean)
+          .join(' ')
+      : studioMode === 'stats'
+        ? [
+            customization.statsTitle ?? DEFAULT_STATS_TITLE,
+            customization.statsSource ?? DEFAULT_STATS_SOURCE,
+            ...(customization.statsRows || DEFAULT_STATS_ROWS).map((r) => r.label),
+          ]
+            .filter(Boolean)
+            .join(' ')
+        : studioMode === 'video'
+          ? customization.videoCaption ?? DEFAULT_VIDEO_CAPTION
+          : studioMode === 'image'
+            ? customization.imageCaption ?? DEFAULT_IMAGE_CAPTION
+            : studioMode === 'points'
+              ? [
+                  customization.pointsTitle ?? DEFAULT_POINTS_TITLE,
+                  ...(customization.pointsItems || DEFAULT_POINTS_ITEMS).map((it) => it.text),
+                ]
+                  .filter(Boolean)
+                  .join(' ')
+              : studioMode === 'chat'
+                ? (customization.chatMessages || DEFAULT_CHAT_MESSAGES).map((m) => m.text).join(' ')
+                : studioMode === 'phrase'
+                  ? phraseInput
+                  : quoteInput;
   const activeDebouncedText =
     galleryActive ||
+    studioMode === 'quiz' ||
+    studioMode === 'lowerthird' ||
+    studioMode === 'stats' ||
     studioMode === 'video' ||
     studioMode === 'image' ||
     studioMode === 'points' ||
@@ -846,6 +1002,26 @@ export default function App() {
       videoSourceLine: customization.videoSourceLine ?? DEFAULT_VIDEO_SOURCE_LINE,
       galleryItems: customization.galleryItems || DEFAULT_GALLERY_ITEMS,
       galleryMedia: resolvedGalleryMedia,
+      statsTitle: customization.statsTitle ?? DEFAULT_STATS_TITLE,
+      statsSource: customization.statsSource ?? DEFAULT_STATS_SOURCE,
+      statsRows: customization.statsRows || DEFAULT_STATS_ROWS,
+      statsFormat: customization.statsFormat || DEFAULT_STATS_FORMAT,
+      statsTiming: customization.statsTiming || DEFAULT_STATS_TIMING,
+      ltType: customization.ltType || 'name_role',
+      ltMainText: customization.ltMainText ?? DEFAULT_LT_MAIN_TEXT,
+      ltSecondaryText: customization.ltSecondaryText ?? DEFAULT_LT_SECONDARY_TEXT,
+      ltTagText: customization.ltTagText ?? DEFAULT_LT_TAG_TEXT,
+      ltChapterNumber: customization.ltChapterNumber ?? DEFAULT_LT_CHAPTER,
+      ltAvatarEnabled: customization.ltAvatarEnabled !== false,
+      ltAvatarShape: customization.ltAvatarShape || 'circle',
+      ltAvatarSource: studioMode === 'lowerthird' ? ltAvatarSource : null,
+      ltAvatarId,
+      ltAvatarCrop,
+      quizQuestions: customization.quizQuestions || DEFAULT_QUIZ_QUESTIONS,
+      quizTiming: customization.quizTiming || DEFAULT_QUIZ_TIMING,
+      quizMarkerType: customization.quizMarkerType || 'arabic-letters',
+      quizShowProgress: customization.quizShowProgress !== false,
+      quizMedia: studioMode === 'quiz' ? quizMediaMap : undefined,
     }),
     [
       activeDebouncedText,
@@ -875,6 +1051,26 @@ export default function App() {
       customization.videoSourceLine,
       customization.galleryItems,
       resolvedGalleryMedia,
+      customization.statsTitle,
+      customization.statsSource,
+      customization.statsRows,
+      customization.statsFormat,
+      customization.statsTiming,
+      customization.ltType,
+      customization.ltMainText,
+      customization.ltSecondaryText,
+      customization.ltTagText,
+      customization.ltChapterNumber,
+      customization.ltAvatarEnabled,
+      customization.ltAvatarShape,
+      ltAvatarSource,
+      ltAvatarId,
+      ltAvatarCrop,
+      customization.quizQuestions,
+      customization.quizTiming,
+      customization.quizMarkerType,
+      customization.quizShowProgress,
+      quizMediaMap,
     ]
   );
 
@@ -1962,6 +2158,118 @@ export default function App() {
 
       playbackRef.current.currentTime = 3.0;
       setCurrentTime(3.0);
+    } else if (nextMode === 'lowerthird') {
+      const ltMeta = getStyleMetadata(ltStyleId);
+      const supported = ltMeta.supportedBackgrounds || ['style', 'green', 'black'];
+      let targetBg: BackgroundMode = ltBgMode || 'green';
+      if (!supported.includes(targetBg)) {
+        targetBg = ltMeta.recommendedBackground || 'green';
+      }
+      setLtBgMode(targetBg);
+
+      setCustomization((prev) => {
+        const anchor = prev.ltAnchor || 'bottom-right';
+        const ltType = prev.ltType || 'name_role';
+        const nextBox =
+          anchor === 'custom' && prev.ltBox
+            ? clampLowerThirdBox(prev.ltBox, Boolean(prev.ltAllowOutOfMargin))
+            : getLowerThirdBoxForAnchor(anchor, prev.format, ltType);
+        return {
+          ...prev,
+          mode: 'lowerthird',
+          styleId: ltStyleId,
+          ltStyleId,
+          ltAnchor: anchor,
+          ltBox: nextBox,
+          backgroundMode: targetBg,
+          greenScreen: targetBg === 'green',
+          accentColor: ltMeta.defaultAccent,
+          keywordColor: ltMeta.defaultKeywordColor || '#FDE047',
+          ltSecondaryColor: prev.ltSecondaryColor || '#0F172A',
+          quoteFontOverride: '',
+        };
+      });
+
+      playbackRef.current.currentTime = 1.6;
+      setCurrentTime(1.6);
+    } else if (nextMode === 'quiz') {
+      const qzMeta = getStyleMetadata(quizStyleId);
+      const validQuizPos: PhrasePosition =
+        customization.mode === 'quiz' &&
+        (customization.position === 'center' ||
+          customization.position === 'right' ||
+          customization.position === 'left' ||
+          customization.position === 'bottom' ||
+          customization.position === 'fullscreen')
+          ? customization.position
+          : 'fullscreen';
+      const resolvedQuizPos: PhrasePosition =
+        customization.format === '9:16' &&
+        (validQuizPos === 'left' || validQuizPos === 'right')
+          ? 'center'
+          : validQuizPos;
+      const supported = qzMeta.supportedBackgrounds || ['style', 'green', 'black'];
+      let targetBg: BackgroundMode = quizBgMode || 'style';
+      if (resolvedQuizPos !== 'fullscreen' && targetBg === 'style') {
+        targetBg = 'green';
+      }
+      if (!supported.includes(targetBg)) {
+        targetBg =
+          resolvedQuizPos !== 'fullscreen'
+            ? 'green'
+            : qzMeta.recommendedBackground || 'style';
+      }
+      setQuizBgMode(targetBg);
+
+      setCustomization((prev) => ({
+        ...prev,
+        mode: 'quiz',
+        styleId: quizStyleId,
+        quizStyleId,
+        position: resolvedQuizPos,
+        backgroundMode: targetBg,
+        greenScreen: targetBg === 'green',
+        accentColor: qzMeta.defaultAccent,
+        keywordColor: qzMeta.defaultKeywordColor || '#FDE047',
+        quoteFontOverride: '',
+      }));
+
+      playbackRef.current.currentTime = 1.8;
+      setCurrentTime(1.8);
+    } else if (nextMode === 'stats') {
+      const stMeta = getStyleMetadata(statsStyleId);
+      const validStatsPos: PhrasePosition =
+        customization.position?.startsWith('top-') ||
+        customization.position?.startsWith('bottom-')
+          ? 'center'
+          : customization.position || 'center';
+      const resolvedStatsPos: PhrasePosition =
+        customization.format === '9:16' &&
+        (validStatsPos === 'left' || validStatsPos === 'right')
+          ? 'center'
+          : validStatsPos;
+      let targetBg: BackgroundMode = statsBgMode || 'style';
+      const supported = stMeta.supportedBackgrounds || ['style', 'green', 'black'];
+      if (!supported.includes(targetBg)) {
+        targetBg = stMeta.recommendedBackground || 'style';
+      }
+      setStatsBgMode(targetBg);
+
+      setCustomization((prev) => ({
+        ...prev,
+        mode: 'stats',
+        styleId: statsStyleId,
+        statsStyleId,
+        position: resolvedStatsPos,
+        backgroundMode: targetBg,
+        greenScreen: targetBg === 'green',
+        accentColor: stMeta.defaultAccent,
+        keywordColor: stMeta.defaultKeywordColor || '#FDE047',
+        quoteFontOverride: '',
+      }));
+
+      playbackRef.current.currentTime = 2.0;
+      setCurrentTime(2.0);
     } else if (nextMode === 'points') {
       const ptMeta = getStyleMetadata(pointsStyleId);
       const supported = ptMeta.supportedBackgrounds || ['style', 'green', 'black'];
@@ -2117,7 +2425,7 @@ export default function App() {
 
       let nextBg = resolveBackgroundMode(customization);
       if (!supported.includes(nextBg)) {
-        nextBg = meta.recommendedBackground || 'green';
+        nextBg = supported.includes('style') ? 'style' : meta.recommendedBackground || 'green';
       }
       setVideoBgMode(nextBg);
 
@@ -2202,6 +2510,73 @@ export default function App() {
           quoteFontOverride: '',
         };
       });
+    } else if (studioMode === 'stats') {
+      const stId = resolveStatsStyleId(styleId);
+      setStatsStyleId(stId);
+
+      let nextBg = resolveBackgroundMode(customization);
+      if (!supported.includes(nextBg)) {
+        nextBg = meta.recommendedBackground || 'style';
+      }
+      setStatsBgMode(nextBg);
+
+      setCustomization((prev) => ({
+        ...prev,
+        mode: 'stats',
+        styleId: stId,
+        statsStyleId: stId,
+        backgroundMode: nextBg,
+        greenScreen: nextBg === 'green',
+        accentColor: meta.defaultAccent,
+        keywordColor: meta.defaultKeywordColor || '#FDE047',
+        quoteFontOverride: '',
+      }));
+    } else if (studioMode === 'lowerthird') {
+      const ltId = resolveLowerThirdStyleId(styleId);
+      setLtStyleId(ltId);
+
+      let nextBg = resolveBackgroundMode(customization);
+      if (!supported.includes(nextBg)) {
+        nextBg = supported.includes('style') ? 'style' : meta.recommendedBackground || 'green';
+      }
+      setLtBgMode(nextBg);
+
+      setCustomization((prev) => ({
+        ...prev,
+        mode: 'lowerthird',
+        styleId: ltId,
+        ltStyleId: ltId,
+        backgroundMode: nextBg,
+        greenScreen: nextBg === 'green',
+        accentColor: meta.defaultAccent,
+        keywordColor: meta.defaultKeywordColor || '#FDE047',
+        quoteFontOverride: '',
+      }));
+    } else if (studioMode === 'quiz') {
+      const qzId = resolveQuizStyleId(styleId);
+      setQuizStyleId(qzId);
+
+      const isCompactQuiz = (customization.position || 'fullscreen') !== 'fullscreen';
+      let nextBg = resolveBackgroundMode(customization);
+      if (isCompactQuiz && nextBg === 'style') {
+        nextBg = 'green';
+      }
+      if (!supported.includes(nextBg)) {
+        nextBg = isCompactQuiz ? 'green' : meta.recommendedBackground || 'style';
+      }
+      setQuizBgMode(nextBg);
+
+      setCustomization((prev) => ({
+        ...prev,
+        mode: 'quiz',
+        styleId: qzId,
+        quizStyleId: qzId,
+        backgroundMode: nextBg,
+        greenScreen: nextBg === 'green',
+        accentColor: meta.defaultAccent,
+        keywordColor: meta.defaultKeywordColor || '#FDE047',
+        quoteFontOverride: '',
+      }));
     } else if (studioMode === 'points') {
       const ptId = styleId as PointsStyleId;
       setPointsStyleId(ptId);
@@ -2478,8 +2853,21 @@ export default function App() {
     }));
   };
 
-  // Position Change Handler (Phrase, Chat, Points, Image, and Branch modes)
+  // Position Change Handler (Phrase, Chat, Points, Image, Branch, Stats, and Quiz modes)
   const handlePositionChange = (nextPos: PhrasePosition) => {
+    if (studioMode === 'quiz' && nextPos !== 'fullscreen') {
+      const curBg = resolveBackgroundMode(customization);
+      if (curBg === 'style') {
+        setQuizBgMode('green');
+        setCustomization((prev) => ({
+          ...prev,
+          position: nextPos,
+          backgroundMode: 'green',
+          greenScreen: true,
+        }));
+        return;
+      }
+    }
     setCustomization((prev) => ({
       ...prev,
       position: nextPos,
@@ -2490,6 +2878,13 @@ export default function App() {
   const handleBackgroundModeChange = (nextBg: BackgroundMode) => {
     const supported = activeStyleMeta.supportedBackgrounds || ['style', 'green', 'black'];
     if (!supported.includes(nextBg)) return;
+    if (
+      studioMode === 'quiz' &&
+      nextBg === 'style' &&
+      (customization.position || 'fullscreen') !== 'fullscreen'
+    ) {
+      return;
+    }
     if (galleryActive) {
       setGalleryBgMode(nextBg);
       setCustomization((prev) => ({
@@ -2500,7 +2895,28 @@ export default function App() {
       return;
     }
 
-    if (studioMode === 'video') {
+    if (studioMode === 'lowerthird') {
+      setLtBgMode(nextBg);
+      setCustomization((prev) => ({
+        ...prev,
+        backgroundMode: nextBg,
+        greenScreen: nextBg === 'green',
+      }));
+    } else if (studioMode === 'quiz') {
+      setQuizBgMode(nextBg);
+      setCustomization((prev) => ({
+        ...prev,
+        backgroundMode: nextBg,
+        greenScreen: nextBg === 'green',
+      }));
+    } else if (studioMode === 'stats') {
+      setStatsBgMode(nextBg);
+      setCustomization((prev) => ({
+        ...prev,
+        backgroundMode: nextBg,
+        greenScreen: nextBg === 'green',
+      }));
+    } else if (studioMode === 'video') {
       setVideoBgMode(nextBg);
       setCustomization((prev) => ({
         ...prev,
@@ -2560,10 +2976,19 @@ export default function App() {
         nextFormat === '9:16' && (prev.position === 'left' || prev.position === 'right')
           ? 'center'
           : prev.position;
+      const ltAnchor = prev.ltAnchor || 'bottom-right';
+      const nextLtBox =
+        ltAnchor !== 'custom'
+          ? getLowerThirdBoxForAnchor(ltAnchor, nextFormat, prev.ltType || 'name_role')
+          : clampLowerThirdBox(
+              prev.ltBox || (nextFormat === '9:16' ? DEFAULT_LT_BOX_9_16 : DEFAULT_LT_BOX_16_9),
+              Boolean(prev.ltAllowOutOfMargin)
+            );
       return {
         ...prev,
         format: nextFormat,
         position: nextPos,
+        ltBox: nextLtBox,
       };
     });
   };
@@ -2955,6 +3380,62 @@ export default function App() {
     stopLiveSfx();
     setIsPlaying(false);
     abortExportRef.current = { cancelled: false };
+
+    if (studioMode === 'quiz' && quizSeparateMp4) {
+      const qList = sanitizeQuizQuestions(customization.quizQuestions);
+      if (qList.length > 1) {
+        for (let qi = 0; qi < qList.length; qi++) {
+          if (abortExportRef.current.cancelled) break;
+          const singleQ = [qList[qi]];
+          const singleCustom: StyleCustomization = {
+            ...customization,
+            quizQuestions: singleQ,
+          };
+          const singleContent = {
+            ...contentObj,
+            quizQuestions: singleQ,
+          };
+          await exportMp4Video({
+            content: singleContent,
+            timeline: activeTimeline,
+            custom: singleCustom,
+            exportSettings,
+            sfxSettings,
+            fileNameSuffix: `q${qi + 1}`,
+            onProgress: (state) => {
+              const overallPct = Math.round(((qi + state.percentage / 100) / qList.length) * 100);
+              if (state.status === 'completed' && qi < qList.length - 1) {
+                setExportProgress({
+                  ...state,
+                  status: 'finalizing',
+                  percentage: overallPct,
+                  fileName: `[سؤال ${qi + 1}/${qList.length}] ${state.fileName || ''}`,
+                });
+              } else if (state.status === 'completed' && qi === qList.length - 1) {
+                setExportProgress({
+                  ...state,
+                  status: 'completed',
+                  percentage: 100,
+                  fileName: `${qList.length} ملفات MP4 منفصلة (سؤال 1..${qList.length})`,
+                });
+              } else {
+                setExportProgress({
+                  ...state,
+                  percentage: overallPct,
+                  fileName: `[سؤال ${qi + 1}/${qList.length}] ${state.fileName || ''}`,
+                });
+              }
+            },
+            abortSignal: abortExportRef.current,
+          });
+          if (!abortExportRef.current.cancelled && qi < qList.length - 1) {
+            await new Promise((r) => setTimeout(r, 250));
+          }
+        }
+        return;
+      }
+    }
+
     await exportMp4Video({
       content: contentObj,
       timeline: activeTimeline,
@@ -3104,8 +3585,43 @@ export default function App() {
       branchTreeTheme: resolveBranchTreeTheme(customization),
       branchLeafPalette: resolveBranchTreeTheme(customization),
       branchMetroPalette: resolveBranchMetroPalette(customization),
+      branchMetroTrainPulse: resolveBranchMetroTrainPulse(customization),
+      pointsRankingTheme: resolvePointsRankingTheme(customization),
       branchData: customization.branchData || DEFAULT_BRANCH_DATA,
       branchTiming: customization.branchTiming || DEFAULT_BRANCH_TIMING,
+      statsStyleId: resolveStatsStyleId(customization.statsStyleId || statsStyleId),
+      statsTitle: customization.statsTitle ?? DEFAULT_STATS_TITLE,
+      statsSource: customization.statsSource ?? DEFAULT_STATS_SOURCE,
+      statsRows: customization.statsRows || DEFAULT_STATS_ROWS,
+      statsFormat: customization.statsFormat || DEFAULT_STATS_FORMAT,
+      statsTiming: customization.statsTiming || DEFAULT_STATS_TIMING,
+      statsPalette: customization.statsPalette || 'aurora',
+      statsCounterLayout: customization.statsCounterLayout || 'sequence',
+      statsRingsConcentric: Boolean(customization.statsRingsConcentric),
+      statsBarsSortDesc: Boolean(customization.statsBarsSortDesc),
+      statsLineFlipAxis: Boolean(customization.statsLineFlipAxis),
+      ltStyleId: resolveLowerThirdStyleId(customization.ltStyleId || ltStyleId),
+      ltType: customization.ltType || 'name_role',
+      ltMainText: customization.ltMainText ?? DEFAULT_LT_MAIN_TEXT,
+      ltSecondaryText: customization.ltSecondaryText ?? DEFAULT_LT_SECONDARY_TEXT,
+      ltTagText: customization.ltTagText ?? DEFAULT_LT_TAG_TEXT,
+      ltChapterNumber: customization.ltChapterNumber ?? DEFAULT_LT_CHAPTER,
+      ltAnchor: customization.ltAnchor || 'bottom-right',
+      ltBox: customization.ltBox || DEFAULT_LT_BOX_16_9,
+      ltMirror: Boolean(customization.ltMirror),
+      ltAllowOutOfMargin: Boolean(customization.ltAllowOutOfMargin),
+      ltAspectLock: Boolean(customization.ltAspectLock),
+      ltAvatarEnabled: customization.ltAvatarEnabled !== false,
+      ltAvatarShape: customization.ltAvatarShape || 'circle',
+      ltTiming: customization.ltTiming || DEFAULT_LT_TIMING,
+      ltSecondaryColor: customization.ltSecondaryColor || '#0F172A',
+      quizStyleId: resolveQuizStyleId(customization.quizStyleId || quizStyleId),
+      quizQuestions: customization.quizQuestions || DEFAULT_QUIZ_QUESTIONS,
+      quizTiming: customization.quizTiming || DEFAULT_QUIZ_TIMING,
+      quizMarkerType: customization.quizMarkerType || 'arabic-letters',
+      quizShowProgress: customization.quizShowProgress !== false,
+      quizCorrectColor: customization.quizCorrectColor || '#22C55E',
+      quizWrongColor: customization.quizWrongColor || '#EF4444',
       timeline: activeTimeline,
       customization: {
         ...customization,
@@ -3145,8 +3661,42 @@ export default function App() {
         branchTreeTheme: resolveBranchTreeTheme(customization),
         branchLeafPalette: resolveBranchTreeTheme(customization),
         branchMetroPalette: resolveBranchMetroPalette(customization),
+        branchMetroTrainPulse: resolveBranchMetroTrainPulse(customization),
         branchData: customization.branchData || DEFAULT_BRANCH_DATA,
         branchTiming: customization.branchTiming || DEFAULT_BRANCH_TIMING,
+        statsStyleId: resolveStatsStyleId(customization.statsStyleId || statsStyleId),
+        statsTitle: customization.statsTitle ?? DEFAULT_STATS_TITLE,
+        statsSource: customization.statsSource ?? DEFAULT_STATS_SOURCE,
+        statsRows: customization.statsRows || DEFAULT_STATS_ROWS,
+        statsFormat: customization.statsFormat || DEFAULT_STATS_FORMAT,
+        statsTiming: customization.statsTiming || DEFAULT_STATS_TIMING,
+        statsPalette: customization.statsPalette || 'aurora',
+        statsCounterLayout: customization.statsCounterLayout || 'sequence',
+        statsRingsConcentric: Boolean(customization.statsRingsConcentric),
+        statsBarsSortDesc: Boolean(customization.statsBarsSortDesc),
+        statsLineFlipAxis: Boolean(customization.statsLineFlipAxis),
+        ltStyleId: resolveLowerThirdStyleId(customization.ltStyleId || ltStyleId),
+        ltType: customization.ltType || 'name_role',
+        ltMainText: customization.ltMainText ?? DEFAULT_LT_MAIN_TEXT,
+        ltSecondaryText: customization.ltSecondaryText ?? DEFAULT_LT_SECONDARY_TEXT,
+        ltTagText: customization.ltTagText ?? DEFAULT_LT_TAG_TEXT,
+        ltChapterNumber: customization.ltChapterNumber ?? DEFAULT_LT_CHAPTER,
+        ltAnchor: customization.ltAnchor || 'bottom-right',
+        ltBox: customization.ltBox || DEFAULT_LT_BOX_16_9,
+        ltMirror: Boolean(customization.ltMirror),
+        ltAllowOutOfMargin: Boolean(customization.ltAllowOutOfMargin),
+        ltAspectLock: Boolean(customization.ltAspectLock),
+        ltAvatarEnabled: customization.ltAvatarEnabled !== false,
+        ltAvatarShape: customization.ltAvatarShape || 'circle',
+        ltTiming: customization.ltTiming || DEFAULT_LT_TIMING,
+        ltSecondaryColor: customization.ltSecondaryColor || '#0F172A',
+        quizStyleId: resolveQuizStyleId(customization.quizStyleId || quizStyleId),
+        quizQuestions: customization.quizQuestions || DEFAULT_QUIZ_QUESTIONS,
+        quizTiming: customization.quizTiming || DEFAULT_QUIZ_TIMING,
+        quizMarkerType: customization.quizMarkerType || 'arabic-letters',
+        quizShowProgress: customization.quizShowProgress !== false,
+        quizCorrectColor: customization.quizCorrectColor || '#22C55E',
+        quizWrongColor: customization.quizWrongColor || '#EF4444',
         flyerCreature: resolveFlyerCreature(customization.flyerCreature),
         flyerFlightSpeed: isCalmFlyerStyle(customization)
           ? resolveCalmFlyerSpeed(customization)
@@ -3157,6 +3707,7 @@ export default function App() {
         timelineTheme: resolveTimelineTheme(customization),
         flyerTheme: resolveFlyerTheme(customization),
         ptsFlyerLayout: resolvePointsFlyerLayout(customization),
+        pointsRankingTheme: resolvePointsRankingTheme(customization),
       },
       exportSettings: serializableExport,
       quotationMarks,
@@ -3227,6 +3778,16 @@ export default function App() {
       if (preset.customization.backgroundMode) {
         setImageBgMode(preset.customization.backgroundMode);
       }
+    } else if (targetMode === 'stats') {
+      const safeStatsId = resolveStatsStyleId(
+        preset.statsStyleId ||
+          preset.customization.statsStyleId ||
+          (preset.customization.styleId.startsWith('num_') ? preset.customization.styleId : 'num_counter')
+      );
+      setStatsStyleId(safeStatsId);
+      if (preset.customization.backgroundMode) {
+        setStatsBgMode(preset.customization.backgroundMode);
+      }
     } else if (targetMode === 'branch') {
       const safeBranchId = resolveBranchStyleId(
         preset.branchStyleId ||
@@ -3236,6 +3797,24 @@ export default function App() {
       setBranchStyleId(safeBranchId);
       if (preset.customization.backgroundMode) {
         setBranchBgMode(preset.customization.backgroundMode);
+      }
+    } else if (targetMode === 'lowerthird') {
+      const safeLtId = resolveLowerThirdStyleId(
+        preset.ltStyleId ||
+          preset.customization.ltStyleId ||
+          (preset.customization.styleId.startsWith('lt_') ? preset.customization.styleId : 'lt_bar')
+      );
+      setLtStyleId(safeLtId);
+      setLtBgMode(preset.customization.backgroundMode || 'green');
+    } else if (targetMode === 'quiz') {
+      const safeQuizId = resolveQuizStyleId(
+        preset.quizStyleId ||
+          preset.customization.quizStyleId ||
+          (preset.customization.styleId.startsWith('quiz_') ? preset.customization.styleId : 'quiz_stage')
+      );
+      setQuizStyleId(safeQuizId);
+      if (preset.customization.backgroundMode) {
+        setQuizBgMode(preset.customization.backgroundMode);
       }
     } else if (targetMode === 'points') {
       if (preset.customization.pointsStyleId) {
@@ -3343,6 +3922,9 @@ export default function App() {
         'dark',
       ptsFlyerLayout: resolvePointsFlyerLayout(
         preset.ptsFlyerLayout || preset.customization.ptsFlyerLayout
+      ),
+      pointsRankingTheme: resolvePointsRankingTheme(
+        preset.pointsRankingTheme || preset.customization.pointsRankingTheme
       ),
       styleTheme:
         preset.styleTheme ||
@@ -3612,6 +4194,8 @@ export default function App() {
       branchTreeTheme: loadedTreeTheme,
       branchLeafPalette: loadedTreeTheme,
       branchMetroPalette: loadedMetroPalette,
+      branchMetroTrainPulse:
+        preset.branchMetroTrainPulse ?? preset.customization.branchMetroTrainPulse ?? true,
       branchData:
         preset.branchData ||
         preset.customization.branchData ||
@@ -3620,6 +4204,68 @@ export default function App() {
         preset.branchTiming ||
         preset.customization.branchTiming ||
         DEFAULT_BRANCH_TIMING,
+      statsStyleId: resolveStatsStyleId(
+        preset.statsStyleId ||
+          preset.customization.statsStyleId ||
+          (preset.customization.styleId.startsWith('num_') ? preset.customization.styleId : 'num_counter')
+      ),
+      statsTitle: preset.statsTitle ?? preset.customization.statsTitle ?? DEFAULT_STATS_TITLE,
+      statsSource: preset.statsSource ?? preset.customization.statsSource ?? DEFAULT_STATS_SOURCE,
+      statsRows: preset.statsRows || preset.customization.statsRows || DEFAULT_STATS_ROWS,
+      statsFormat: preset.statsFormat || preset.customization.statsFormat || DEFAULT_STATS_FORMAT,
+      statsTiming: preset.statsTiming || preset.customization.statsTiming || DEFAULT_STATS_TIMING,
+      statsPalette: preset.statsPalette || preset.customization.statsPalette || 'aurora',
+      statsCounterLayout:
+        preset.statsCounterLayout || preset.customization.statsCounterLayout || 'sequence',
+      statsRingsConcentric: Boolean(
+        preset.statsRingsConcentric ?? preset.customization.statsRingsConcentric
+      ),
+      statsBarsSortDesc: Boolean(
+        preset.statsBarsSortDesc ?? preset.customization.statsBarsSortDesc
+      ),
+      statsLineFlipAxis: Boolean(
+        preset.statsLineFlipAxis ?? preset.customization.statsLineFlipAxis
+      ),
+      ltStyleId: resolveLowerThirdStyleId(
+        preset.ltStyleId ||
+          preset.customization.ltStyleId ||
+          (preset.customization.styleId.startsWith('lt_') ? preset.customization.styleId : 'lt_bar')
+      ),
+      ltType: preset.ltType || preset.customization.ltType || 'name_role',
+      ltMainText: preset.ltMainText ?? preset.customization.ltMainText ?? DEFAULT_LT_MAIN_TEXT,
+      ltSecondaryText:
+        preset.ltSecondaryText ?? preset.customization.ltSecondaryText ?? DEFAULT_LT_SECONDARY_TEXT,
+      ltTagText: preset.ltTagText ?? preset.customization.ltTagText ?? DEFAULT_LT_TAG_TEXT,
+      ltChapterNumber:
+        preset.ltChapterNumber ?? preset.customization.ltChapterNumber ?? DEFAULT_LT_CHAPTER,
+      ltAnchor: preset.ltAnchor || preset.customization.ltAnchor || 'bottom-right',
+      ltBox: preset.ltBox || preset.customization.ltBox || DEFAULT_LT_BOX_16_9,
+      ltMirror: Boolean(preset.ltMirror ?? preset.customization.ltMirror),
+      ltAllowOutOfMargin: Boolean(
+        preset.ltAllowOutOfMargin ?? preset.customization.ltAllowOutOfMargin
+      ),
+      ltAspectLock: Boolean(preset.ltAspectLock ?? preset.customization.ltAspectLock),
+      ltAvatarEnabled: (preset.ltAvatarEnabled ?? preset.customization.ltAvatarEnabled) !== false,
+      ltAvatarShape: preset.ltAvatarShape || preset.customization.ltAvatarShape || 'circle',
+      ltTiming: preset.ltTiming || preset.customization.ltTiming || DEFAULT_LT_TIMING,
+      ltSecondaryColor:
+        preset.ltSecondaryColor || preset.customization.ltSecondaryColor || '#0F172A',
+      quizStyleId: resolveQuizStyleId(
+        preset.quizStyleId ||
+          preset.customization.quizStyleId ||
+          (preset.customization.styleId.startsWith('quiz_') ? preset.customization.styleId : 'quiz_stage')
+      ),
+      quizQuestions:
+        preset.quizQuestions || preset.customization.quizQuestions || DEFAULT_QUIZ_QUESTIONS,
+      quizTiming: preset.quizTiming || preset.customization.quizTiming || DEFAULT_QUIZ_TIMING,
+      quizMarkerType:
+        preset.quizMarkerType || preset.customization.quizMarkerType || 'arabic-letters',
+      quizShowProgress:
+        (preset.quizShowProgress ?? preset.customization.quizShowProgress) !== false,
+      quizCorrectColor:
+        preset.quizCorrectColor || preset.customization.quizCorrectColor || '#22C55E',
+      quizWrongColor:
+        preset.quizWrongColor || preset.customization.quizWrongColor || '#EF4444',
     });
     setExportSettings((prev) => ({
       ...prev,
@@ -3743,8 +4389,43 @@ export default function App() {
       branchTreeTheme: resolveBranchTreeTheme(customization),
       branchLeafPalette: resolveBranchTreeTheme(customization),
       branchMetroPalette: resolveBranchMetroPalette(customization),
+      branchMetroTrainPulse: resolveBranchMetroTrainPulse(customization),
+      pointsRankingTheme: resolvePointsRankingTheme(customization),
       branchData: customization.branchData || DEFAULT_BRANCH_DATA,
       branchTiming: customization.branchTiming || DEFAULT_BRANCH_TIMING,
+      statsStyleId: resolveStatsStyleId(customization.statsStyleId || statsStyleId),
+      statsTitle: customization.statsTitle ?? DEFAULT_STATS_TITLE,
+      statsSource: customization.statsSource ?? DEFAULT_STATS_SOURCE,
+      statsRows: customization.statsRows || DEFAULT_STATS_ROWS,
+      statsFormat: customization.statsFormat || DEFAULT_STATS_FORMAT,
+      statsTiming: customization.statsTiming || DEFAULT_STATS_TIMING,
+      statsPalette: customization.statsPalette || 'aurora',
+      statsCounterLayout: customization.statsCounterLayout || 'sequence',
+      statsRingsConcentric: Boolean(customization.statsRingsConcentric),
+      statsBarsSortDesc: Boolean(customization.statsBarsSortDesc),
+      statsLineFlipAxis: Boolean(customization.statsLineFlipAxis),
+      ltStyleId: resolveLowerThirdStyleId(customization.ltStyleId || ltStyleId),
+      ltType: customization.ltType || 'name_role',
+      ltMainText: customization.ltMainText ?? DEFAULT_LT_MAIN_TEXT,
+      ltSecondaryText: customization.ltSecondaryText ?? DEFAULT_LT_SECONDARY_TEXT,
+      ltTagText: customization.ltTagText ?? DEFAULT_LT_TAG_TEXT,
+      ltChapterNumber: customization.ltChapterNumber ?? DEFAULT_LT_CHAPTER,
+      ltAnchor: customization.ltAnchor || 'bottom-right',
+      ltBox: customization.ltBox || DEFAULT_LT_BOX_16_9,
+      ltMirror: Boolean(customization.ltMirror),
+      ltAllowOutOfMargin: Boolean(customization.ltAllowOutOfMargin),
+      ltAspectLock: Boolean(customization.ltAspectLock),
+      ltAvatarEnabled: customization.ltAvatarEnabled !== false,
+      ltAvatarShape: customization.ltAvatarShape || 'circle',
+      ltTiming: customization.ltTiming || DEFAULT_LT_TIMING,
+      ltSecondaryColor: customization.ltSecondaryColor || '#0F172A',
+      quizStyleId: resolveQuizStyleId(customization.quizStyleId || quizStyleId),
+      quizQuestions: customization.quizQuestions || DEFAULT_QUIZ_QUESTIONS,
+      quizTiming: customization.quizTiming || DEFAULT_QUIZ_TIMING,
+      quizMarkerType: customization.quizMarkerType || 'arabic-letters',
+      quizShowProgress: customization.quizShowProgress !== false,
+      quizCorrectColor: customization.quizCorrectColor || '#22C55E',
+      quizWrongColor: customization.quizWrongColor || '#EF4444',
       timeline: activeTimeline,
       customization: {
         ...customization,
@@ -3784,8 +4465,42 @@ export default function App() {
         branchTreeTheme: resolveBranchTreeTheme(customization),
         branchLeafPalette: resolveBranchTreeTheme(customization),
         branchMetroPalette: resolveBranchMetroPalette(customization),
+        branchMetroTrainPulse: resolveBranchMetroTrainPulse(customization),
         branchData: customization.branchData || DEFAULT_BRANCH_DATA,
         branchTiming: customization.branchTiming || DEFAULT_BRANCH_TIMING,
+        statsStyleId: resolveStatsStyleId(customization.statsStyleId || statsStyleId),
+        statsTitle: customization.statsTitle ?? DEFAULT_STATS_TITLE,
+        statsSource: customization.statsSource ?? DEFAULT_STATS_SOURCE,
+        statsRows: customization.statsRows || DEFAULT_STATS_ROWS,
+        statsFormat: customization.statsFormat || DEFAULT_STATS_FORMAT,
+        statsTiming: customization.statsTiming || DEFAULT_STATS_TIMING,
+        statsPalette: customization.statsPalette || 'aurora',
+        statsCounterLayout: customization.statsCounterLayout || 'sequence',
+        statsRingsConcentric: Boolean(customization.statsRingsConcentric),
+        statsBarsSortDesc: Boolean(customization.statsBarsSortDesc),
+        statsLineFlipAxis: Boolean(customization.statsLineFlipAxis),
+        ltStyleId: resolveLowerThirdStyleId(customization.ltStyleId || ltStyleId),
+        ltType: customization.ltType || 'name_role',
+        ltMainText: customization.ltMainText ?? DEFAULT_LT_MAIN_TEXT,
+        ltSecondaryText: customization.ltSecondaryText ?? DEFAULT_LT_SECONDARY_TEXT,
+        ltTagText: customization.ltTagText ?? DEFAULT_LT_TAG_TEXT,
+        ltChapterNumber: customization.ltChapterNumber ?? DEFAULT_LT_CHAPTER,
+        ltAnchor: customization.ltAnchor || 'bottom-right',
+        ltBox: customization.ltBox || DEFAULT_LT_BOX_16_9,
+        ltMirror: Boolean(customization.ltMirror),
+        ltAllowOutOfMargin: Boolean(customization.ltAllowOutOfMargin),
+        ltAspectLock: Boolean(customization.ltAspectLock),
+        ltAvatarEnabled: customization.ltAvatarEnabled !== false,
+        ltAvatarShape: customization.ltAvatarShape || 'circle',
+        ltTiming: customization.ltTiming || DEFAULT_LT_TIMING,
+        ltSecondaryColor: customization.ltSecondaryColor || '#0F172A',
+        quizStyleId: resolveQuizStyleId(customization.quizStyleId || quizStyleId),
+        quizQuestions: customization.quizQuestions || DEFAULT_QUIZ_QUESTIONS,
+        quizTiming: customization.quizTiming || DEFAULT_QUIZ_TIMING,
+        quizMarkerType: customization.quizMarkerType || 'arabic-letters',
+        quizShowProgress: customization.quizShowProgress !== false,
+        quizCorrectColor: customization.quizCorrectColor || '#22C55E',
+        quizWrongColor: customization.quizWrongColor || '#EF4444',
         flyerCreature: resolveFlyerCreature(customization.flyerCreature),
         flyerFlightSpeed: isCalmFlyerStyle(customization)
           ? resolveCalmFlyerSpeed(customization)
@@ -3796,6 +4511,7 @@ export default function App() {
         timelineTheme: resolveTimelineTheme(customization),
         flyerTheme: resolveFlyerTheme(customization),
         ptsFlyerLayout: resolvePointsFlyerLayout(customization),
+        pointsRankingTheme: resolvePointsRankingTheme(customization),
       },
       exportSettings: serializableExport,
       quotationMarks,
@@ -3969,12 +4685,39 @@ export default function App() {
         ? countChatTotalWords(customization.chatMessages || DEFAULT_CHAT_MESSAGES)
         : countWords(activeRawText);
   const currentBgMode = resolveBackgroundMode(customization);
-  const supportedBgs = activeStyleMeta.supportedBackgrounds || ['style', 'green', 'black'];
+  const isQuizCompactPos =
+    studioMode === 'quiz' && (customization.position || 'fullscreen') !== 'fullscreen';
+  const supportedBgs = (activeStyleMeta.supportedBackgrounds || ['style', 'green', 'black']).filter(
+    (bg) => !(isQuizCompactPos && bg === 'style')
+  );
+
+  const quizGreenInfo =
+    studioMode === 'quiz' && currentBgMode === 'green'
+      ? hasQuizGreenColorClash({
+          correctColor: customization.quizCorrectColor,
+          wrongColor: customization.quizWrongColor,
+          accentColor: customization.accentColor,
+          keywordColor: customization.keywordColor || activeStyleMeta.defaultKeywordColor,
+        })
+      : null;
 
   const hasGreenColorClash =
-    (currentBgMode === 'green' || isFlyerStyleId(activeStyleId)) &&
-    (isGreenishColor(customization.accentColor) ||
-      isGreenishColor(customization.keywordColor || activeStyleMeta.defaultKeywordColor || ''));
+    studioMode === 'quiz'
+      ? Boolean(quizGreenInfo?.hasOtherGreenClash)
+      : studioMode === 'lowerthird'
+        ? currentBgMode === 'green' &&
+          hasLowerThirdGreenColorClash({
+            accentColor: customization.accentColor,
+            secondaryColor: customization.ltSecondaryColor,
+            keywordColor: customization.keywordColor || activeStyleMeta.defaultKeywordColor,
+          }).hasClash
+        : studioMode === 'stats'
+          ? hasStatsGreenColorClash(customization)
+          : (currentBgMode === 'green' || isFlyerStyleId(activeStyleId)) &&
+            (isGreenishColor(customization.accentColor) ||
+              isGreenishColor(
+                customization.keywordColor || activeStyleMeta.defaultKeywordColor || ''
+              ));
 
   const imageGreenPixelRatio = useMemo(() => {
     if (studioMode !== 'image' || galleryActive) return 0;
@@ -4179,6 +4922,48 @@ export default function App() {
             >
               تفرّع
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={studioMode === 'stats'}
+              data-testid="tab-mode-stats"
+              onClick={() => handleModeChange('stats')}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
+                studioMode === 'stats'
+                  ? 'bg-sky-400 text-slate-950 shadow-sm'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              أرقام
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={studioMode === 'lowerthird'}
+              data-testid="tab-mode-lowerthird"
+              onClick={() => handleModeChange('lowerthird')}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
+                studioMode === 'lowerthird'
+                  ? 'bg-sky-400 text-slate-950 shadow-sm'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              شرائط العناوين
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={studioMode === 'quiz'}
+              data-testid="tab-mode-quiz"
+              onClick={() => handleModeChange('quiz')}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
+                studioMode === 'quiz'
+                  ? 'bg-sky-400 text-slate-950 shadow-sm'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              سؤال واختيارات
+            </button>
           </div>
         </div>
 
@@ -4213,19 +4998,25 @@ export default function App() {
               <span className="text-sm font-bold text-white">
                 {galleryActive
                   ? '1. عناصر متعددة (صور وفيديوهات)'
-                  : studioMode === 'branch'
-                    ? '1. التفرّع'
-                    : studioMode === 'video'
-                      ? '1. مقطع الفيديو والتعليق'
-                      : studioMode === 'image'
-                        ? '1. الصورة والتعليق'
-                        : studioMode === 'points'
-                          ? '1. النقاط'
-                          : studioMode === 'chat'
-                            ? '1. الرسائل'
-                            : studioMode === 'phrase'
-                              ? '1. نص الجملة المحورية'
-                              : '1. المحتوى والاقتباس'}
+                  : studioMode === 'quiz'
+                    ? '1. الأسئلة والاختيارات'
+                    : studioMode === 'lowerthird'
+                      ? '1. بيانات شريط العنوان'
+                      : studioMode === 'stats'
+                        ? '1. البيانات'
+                        : studioMode === 'branch'
+                          ? '1. التفرّع'
+                          : studioMode === 'video'
+                            ? '1. مقطع الفيديو والتعليق'
+                            : studioMode === 'image'
+                              ? '1. الصورة والتعليق'
+                              : studioMode === 'points'
+                                ? '1. النقاط'
+                                : studioMode === 'chat'
+                                  ? '1. الرسائل'
+                                  : studioMode === 'phrase'
+                                    ? '1. نص الجملة المحورية'
+                                    : '1. المحتوى والاقتباس'}
               </span>
               {openSections.content ? (
                 <ChevronUp className="w-4 h-4 text-slate-400" />
@@ -4280,6 +5071,45 @@ export default function App() {
                     onUpdateItem={handleGalleryUpdateItem}
                     onDeleteItem={handleGalleryDeleteItem}
                     onReorderItems={handleGalleryReorderItems}
+                  />
+                ) : studioMode === 'quiz' ? (
+                  <QuizInputSection
+                    customization={customization}
+                    quizMedia={quizMediaMap}
+                    onChange={(patch) => setCustomization((c) => ({ ...c, ...patch }))}
+                    onQuizMediaChange={(qId, img, newId) =>
+                      setQuizMediaMap((prev) => {
+                        if (!img) {
+                          const next = { ...prev };
+                          delete next[qId];
+                          return next;
+                        }
+                        return { ...prev, [qId]: { source: img, id: newId } };
+                      })
+                    }
+                  />
+                ) : studioMode === 'lowerthird' ? (
+                  <LowerThirdInputSection
+                    customization={customization}
+                    activeStyleId={resolveLowerThirdStyleId(activeStyleId)}
+                    avatarSource={ltAvatarSource}
+                    avatarId={ltAvatarId}
+                    avatarCrop={ltAvatarCrop}
+                    onChange={(patch) => setCustomization((c) => ({ ...c, ...patch }))}
+                    onAvatarChange={(img, newId) => {
+                      setLtAvatarSource(img);
+                      setLtAvatarId(newId);
+                    }}
+                    onAvatarCropChange={(nextCrop) => {
+                      setLtAvatarCrop(nextCrop);
+                      setCustomization((c) => ({ ...c, ltAvatarCrop: nextCrop }));
+                    }}
+                  />
+                ) : studioMode === 'stats' ? (
+                  <StatsInputSection
+                    customization={customization}
+                    activeStyleId={resolveStatsStyleId(activeStyleId)}
+                    onChange={(patch) => setCustomization((c) => ({ ...c, ...patch }))}
                   />
                 ) : studioMode === 'branch' ? (
                   <BranchingInputSection
@@ -5111,19 +5941,25 @@ export default function App() {
                 <div className="grid grid-cols-2 gap-2.5">
                   {(galleryActive
                     ? GALLERY_STYLES_LIST
-                    : studioMode === 'branch'
-                      ? BRANCH_STYLES_LIST
-                      : studioMode === 'video'
-                        ? VIDEO_STYLES_LIST
-                        : studioMode === 'image'
-                          ? IMAGE_STYLES_LIST
-                          : studioMode === 'points'
-                            ? POINTS_STYLES_LIST
-                            : studioMode === 'chat'
-                              ? CHAT_STYLES_LIST
-                              : studioMode === 'phrase'
-                                ? PHRASE_STYLES_LIST
-                                : QUOTE_STYLES_LIST
+                    : studioMode === 'quiz'
+                      ? QUIZ_STYLES_LIST
+                      : studioMode === 'lowerthird'
+                        ? LOWERTHIRD_STYLES_LIST
+                        : studioMode === 'stats'
+                          ? STATS_STYLES_LIST
+                          : studioMode === 'branch'
+                            ? BRANCH_STYLES_LIST
+                            : studioMode === 'video'
+                              ? VIDEO_STYLES_LIST
+                              : studioMode === 'image'
+                                ? IMAGE_STYLES_LIST
+                                : studioMode === 'points'
+                                  ? POINTS_STYLES_LIST
+                                  : studioMode === 'chat'
+                                    ? CHAT_STYLES_LIST
+                                    : studioMode === 'phrase'
+                                      ? PHRASE_STYLES_LIST
+                                      : QUOTE_STYLES_LIST
                   ).map((st) => (
                     <StyleThumbnailCard
                       key={st.id}
@@ -5138,6 +5974,15 @@ export default function App() {
                   ))}
                 </div>
 
+                {/* Stats ("أرقام") Style-Specific Controls */}
+                {studioMode === 'stats' && (
+                  <StatsStyleControls
+                    activeStyleId={resolveStatsStyleId(activeStyleId)}
+                    customization={customization}
+                    onChange={(patch) => setCustomization((c) => ({ ...c, ...patch }))}
+                  />
+                )}
+
                 {/* Branching Points ("تفرّع") Style-Specific Controls */}
                 {studioMode === 'branch' && (
                   <BranchingStyleControls
@@ -5150,6 +5995,7 @@ export default function App() {
                     branchHighlightCurrent={customization.branchHighlightCurrent !== false}
                     branchTreeTheme={resolveBranchTreeTheme(customization)}
                     branchMetroPalette={resolveBranchMetroPalette(customization)}
+                    branchMetroTrainPulse={resolveBranchMetroTrainPulse(customization)}
                     branchTiming={customization.branchTiming || DEFAULT_BRANCH_TIMING}
                     onChangeLayout={(branchLayout) =>
                       setCustomization((c) => ({ ...c, branchLayout }))
@@ -5172,6 +6018,9 @@ export default function App() {
                     }
                     onChangeMetroPalette={(branchMetroPalette) =>
                       setCustomization((c) => ({ ...c, branchMetroPalette }))
+                    }
+                    onChangeMetroTrainPulse={(branchMetroTrainPulse) =>
+                      setCustomization((c) => ({ ...c, branchMetroTrainPulse }))
                     }
                     onChangeTiming={(branchTiming) =>
                       setCustomization((c) => ({ ...c, branchTiming }))
@@ -5360,6 +6209,53 @@ export default function App() {
                         })}
                       </div>
                     </div>
+
+                    {/* Editorial Theme Selector for pts_ranking ("ثيم الترتيب التنازلي") */}
+                    {activeStyleId === 'pts_ranking' && (
+                      <div
+                        className="space-y-1.5"
+                        data-testid="points-ranking-theme-selector"
+                      >
+                        <span className="block text-xs font-semibold text-slate-300">
+                          النمط اللوني للخلفية التحريرية
+                        </span>
+                        <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-950 border border-slate-800 rounded-xl">
+                          {(
+                            [
+                              { id: 'obsidian' as PointsRankingTheme, labelAr: 'داكن تحريري', dot: '#0F172A' },
+                              { id: 'ivory' as PointsRankingTheme, labelAr: 'ورقي فاتح', dot: '#F4EFE6' },
+                            ]
+                          ).map((tOpt) => {
+                            const isSel =
+                              resolvePointsRankingTheme(customization) === tOpt.id;
+                            return (
+                              <button
+                                key={tOpt.id}
+                                type="button"
+                                data-testid={`points-ranking-theme-${tOpt.id}`}
+                                onClick={() =>
+                                  setCustomization((c) => ({
+                                    ...c,
+                                    pointsRankingTheme: tOpt.id,
+                                  }))
+                                }
+                                className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg text-xs font-semibold transition-colors ${
+                                  isSel
+                                    ? 'bg-sky-500/20 text-sky-300 border border-sky-500/40 font-bold'
+                                    : 'text-slate-400 hover:text-white hover:bg-slate-900'
+                                }`}
+                              >
+                                <span
+                                  className="w-2.5 h-2.5 rounded-full border border-slate-500/50 shrink-0"
+                                  style={{ backgroundColor: tOpt.dot }}
+                                />
+                                {tOpt.labelAr}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
 
                     {/* Highlight Current Item Toggle ("تمييز النقطة الحالية") */}
                     {activeStyleId !== 'pts_ranking' && (
@@ -6482,23 +7378,39 @@ export default function App() {
 
             {openSections.positionBg && (
               <div className="mt-4 space-y-4">
-                {/* Position Selector (Key Phrase, Chat, Points, Image, and Branch modes) */}
+                {/* Lower Thirds ("شرائط العناوين") 9-Point Anchor, Safe Zones Toggle & Free Box */}
+                {studioMode === 'lowerthird' && (
+                  <LowerThirdLayoutControls
+                    customization={customization}
+                    showYoutubeSafeZones={showYoutubeSafeZones}
+                    onToggleYoutubeSafeZones={setShowYoutubeSafeZones}
+                    onChange={(patch) => setCustomization((c) => ({ ...c, ...patch }))}
+                  />
+                )}
+
+                {/* Position Selector (Key Phrase, Chat, Points, Image, Branch, Stats, and Quiz modes) */}
                 {(studioMode === 'phrase' ||
                   studioMode === 'chat' ||
                   studioMode === 'points' ||
                   (studioMode === 'image' && !galleryActive) ||
-                  studioMode === 'branch') && (
+                  studioMode === 'branch' ||
+                  studioMode === 'stats' ||
+                  studioMode === 'quiz') && (
                   <div className="space-y-1.5">
                     <span className="block text-xs font-semibold text-slate-300">
-                      {studioMode === 'branch'
-                        ? 'موضع شجرة التفرّع على الشاشة (Position)'
-                        : studioMode === 'image'
-                          ? 'موضع الصورة على الشاشة (Position)'
-                          : studioMode === 'points'
-                            ? 'موضع قائمة النقاط على الشاشة (Position)'
-                            : studioMode === 'chat'
-                              ? 'موضع نافذة المحادثة على الشاشة (Position)'
-                              : 'موضع الجملة على الشاشة (Position)'}
+                      {studioMode === 'quiz'
+                        ? 'موضع بطاقة السؤال على الشاشة (Position)'
+                        : studioMode === 'stats'
+                          ? 'موضع الإحصائيات على الشاشة (Position)'
+                          : studioMode === 'branch'
+                            ? 'موضع شجرة التفرّع على الشاشة (Position)'
+                            : studioMode === 'image'
+                              ? 'موضع الصورة على الشاشة (Position)'
+                              : studioMode === 'points'
+                                ? 'موضع قائمة النقاط على الشاشة (Position)'
+                                : studioMode === 'chat'
+                                  ? 'موضع نافذة المحادثة على الشاشة (Position)'
+                                  : 'موضع الجملة على الشاشة (Position)'}
                     </span>
                     <div
                       className={`grid ${
@@ -6510,18 +7422,26 @@ export default function App() {
                           : 'grid-cols-3'
                       } gap-1.5 p-1.5 bg-slate-950 border border-slate-800 rounded-xl`}
                     >
-                      {(studioMode === 'image'
-                        ? IMAGE_POSITIONS
-                        : studioMode === 'points' || studioMode === 'branch'
-                          ? POINTS_POSITIONS
-                          : studioMode === 'chat'
-                            ? CHAT_POSITIONS
-                            : PHRASE_POSITIONS
+                      {(studioMode === 'quiz'
+                        ? QUIZ_POSITIONS
+                        : studioMode === 'stats'
+                          ? STATS_POSITIONS
+                          : studioMode === 'image'
+                            ? IMAGE_POSITIONS
+                            : studioMode === 'points' || studioMode === 'branch'
+                              ? POINTS_POSITIONS
+                              : studioMode === 'chat'
+                                ? CHAT_POSITIONS
+                                : PHRASE_POSITIONS
                       ).map((posOpt) => {
                         const isDisabledInVertical =
                           customization.format === '9:16' &&
                           (posOpt.id === 'left' || posOpt.id === 'right');
-                        const isSelected = (customization.position || 'center') === posOpt.id;
+                        const currentQuizPos =
+                          studioMode === 'quiz'
+                            ? customization.position || 'fullscreen'
+                            : customization.position || 'center';
+                        const isSelected = currentQuizPos === posOpt.id;
                         return (
                           <button
                             key={posOpt.id}
@@ -6547,6 +7467,11 @@ export default function App() {
                         );
                       })}
                     </div>
+                    {isQuizCompactPos && (
+                      <p data-testid="quiz-compact-pos-note" className="text-[11px] text-sky-300/90">
+                        الوضع المدمج: يعمل على خلفية خضراء (Chroma Key) أو سوداء (Screen) فقط للدمج فوق الفيديو، وتُعطّل خلفية الستايل تلقائياً.
+                      </p>
+                    )}
                     {customization.format === '9:16' && (
                       <p data-testid="pos-vertical-note" className="text-[11px] text-amber-300/90">
                         ملاحظة: موضعا (يمين) و(يسار) معطّلان في الأبعاد الطولية 9:16 لضمان وضوح القراءة.
@@ -6628,11 +7553,13 @@ export default function App() {
                       const isSelected = currentBgMode === bgOpt.id;
 
                       const tooltipAr = !isStyleSupported
-                        ? bgOpt.id === 'black'
-                          ? studioMode === 'video'
-                            ? 'وضع Screen غير متاح في وضع الفيديو لأن المناطق الداكنة في المقطع ستصبح شفافة عند الدمج — استخدم خلفية الستايل أو أخضر Chroma Key'
-                            : 'غير مدعوم لهذا الستايل لأن الحبر الداكن والورق يختفيان في وضع Screen — استخدم خلفية الستايل أو أخضر Chroma Key'
-                          : 'غير مدعوم لهذا الستايل بسبب التوهج الضوئي المتدرج — استخدم خلفية الستايل أو أسود Screen'
+                        ? bgOpt.id === 'style' && isQuizCompactPos
+                          ? 'خلفية الستايل متاحة فقط في وضع (ملء الشاشة) — المواضع المدمجة مخصصة للتركيب فوق الفيديو'
+                          : bgOpt.id === 'black'
+                            ? studioMode === 'video'
+                              ? 'وضع Screen غير متاح في وضع الفيديو لأن المناطق الداكنة في المقطع ستصبح شفافة عند الدمج — استخدم خلفية الستايل أو أخضر Chroma Key'
+                              : 'غير مدعوم لهذا الستايل لأن الحبر الداكن والورق يختفيان في وضع Screen — استخدم خلفية الستايل أو أخضر Chroma Key'
+                            : 'غير مدعوم لهذا الستايل بسبب التوهج الضوئي المتدرج — استخدم خلفية الستايل أو أسود Screen'
                         : bgOpt.subLabelAr;
 
                       return (
@@ -6659,6 +7586,18 @@ export default function App() {
                       );
                     })}
                   </div>
+
+                  {quizGreenInfo?.correctSwappedToBlue && (
+                    <div
+                      data-testid="quiz-green-swap-note"
+                      className="flex items-center gap-1.5 text-[11px] text-sky-200 bg-sky-500/10 border border-sky-500/35 rounded-lg px-2.5 py-2"
+                    >
+                      <AlertTriangle className="w-4 h-4 shrink-0 text-sky-400" />
+                      <span>
+                        أمان الكروما الخضراء: تم استبدال تمييز الإجابة الصحيحة تلقائياً إلى الأزرق الواضح (#2F6BFF) مع علامة ✓، وتمييز الخاطئة بالتعتيم و✕ حتى لا يتداخل التمييز الأخضر مع الخلفية عند المونتاج.
+                      </span>
+                    </div>
+                  )}
 
                   {hasGreenColorClash && (
                     <div
@@ -6725,6 +7664,28 @@ export default function App() {
                     customization={customization}
                     setCustomization={setCustomization}
                     itemCount={getEffectiveGalleryItems(undefined, customization).length}
+                  />
+                ) : studioMode === 'quiz' ? (
+                  <QuizTimingControls
+                    customization={customization}
+                    activeStyleId={resolveQuizStyleId(activeStyleId)}
+                    onChange={(patch) => setCustomization((c) => ({ ...c, ...patch }))}
+                  />
+                ) : studioMode === 'lowerthird' ? (
+                  <LowerThirdTimingControls
+                    customization={customization}
+                    activeStyleId={resolveLowerThirdStyleId(activeStyleId)}
+                    onChangeTiming={(nextTiming) =>
+                      setCustomization((c) => ({ ...c, ltTiming: nextTiming }))
+                    }
+                  />
+                ) : studioMode === 'stats' ? (
+                  <StatsTimingControls
+                    customization={customization}
+                    activeStyleId={resolveStatsStyleId(activeStyleId)}
+                    onChangeTiming={(nextTiming) =>
+                      setCustomization((c) => ({ ...c, statsTiming: nextTiming }))
+                    }
                   />
                 ) : studioMode === 'branch' ? (
                   (() => {
@@ -7317,6 +8278,169 @@ export default function App() {
                   )}
                 </div>
 
+                {/* Quiz Correct & Wrong Color Pickers */}
+                {studioMode === 'quiz' && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <label
+                          htmlFor="quiz-correct-color-input"
+                          className="text-xs font-semibold text-slate-300"
+                        >
+                          لون الإجابة الصحيحة
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCustomization((c) => ({ ...c, quizCorrectColor: '#22C55E' }))
+                          }
+                          className="text-[11px] text-slate-400 hover:text-sky-400"
+                        >
+                          افتراضي (#22C55E)
+                        </button>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <input
+                          id="quiz-correct-color-input"
+                          data-testid="quiz-correct-color-input"
+                          type="color"
+                          value={customization.quizCorrectColor || '#22C55E'}
+                          onChange={(e) =>
+                            setCustomization((c) => ({ ...c, quizCorrectColor: e.target.value }))
+                          }
+                          className="w-8 h-8 rounded-lg border border-slate-700 bg-slate-950 cursor-pointer p-0.5 shrink-0"
+                        />
+                        <div className="flex flex-wrap gap-1">
+                          {['#22C55E', '#10B981', '#2F6BFF', '#06B6D4', '#F59E0B'].map((hex) => (
+                            <button
+                              key={hex}
+                              type="button"
+                              onClick={() =>
+                                setCustomization((c) => ({ ...c, quizCorrectColor: hex }))
+                              }
+                              aria-label={`لون الإجابة الصحيحة ${hex}`}
+                              className={`w-5 h-5 rounded-md border ${
+                                (customization.quizCorrectColor || '#22C55E').toLowerCase() ===
+                                hex.toLowerCase()
+                                  ? 'border-sky-400 scale-110'
+                                  : 'border-white/20'
+                              }`}
+                              style={{ backgroundColor: hex }}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <label
+                          htmlFor="quiz-wrong-color-input"
+                          className="text-xs font-semibold text-slate-300"
+                        >
+                          لون الإجابة الخاطئة
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCustomization((c) => ({ ...c, quizWrongColor: '#EF4444' }))
+                          }
+                          className="text-[11px] text-slate-400 hover:text-sky-400"
+                        >
+                          افتراضي (#EF4444)
+                        </button>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <input
+                          id="quiz-wrong-color-input"
+                          data-testid="quiz-wrong-color-input"
+                          type="color"
+                          value={customization.quizWrongColor || '#EF4444'}
+                          onChange={(e) =>
+                            setCustomization((c) => ({ ...c, quizWrongColor: e.target.value }))
+                          }
+                          className="w-8 h-8 rounded-lg border border-slate-700 bg-slate-950 cursor-pointer p-0.5 shrink-0"
+                        />
+                        <div className="flex flex-wrap gap-1">
+                          {['#EF4444', '#F43F5E', '#DC2626', '#F97316', '#94A3B8'].map((hex) => (
+                            <button
+                              key={hex}
+                              type="button"
+                              onClick={() =>
+                                setCustomization((c) => ({ ...c, quizWrongColor: hex }))
+                              }
+                              aria-label={`لون الإجابة الخاطئة ${hex}`}
+                              className={`w-5 h-5 rounded-md border ${
+                                (customization.quizWrongColor || '#EF4444').toLowerCase() ===
+                                hex.toLowerCase()
+                                  ? 'border-sky-400 scale-110'
+                                  : 'border-white/20'
+                              }`}
+                              style={{ backgroundColor: hex }}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Lower Third Secondary Color Picker */}
+                {studioMode === 'lowerthird' && (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <label
+                        htmlFor="lt-secondary-color-input"
+                        className="text-xs font-semibold text-slate-300"
+                      >
+                        اللون الثانوي / الخلفية (Secondary Color)
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCustomization((c) => ({ ...c, ltSecondaryColor: '#0F172A' }))
+                        }
+                        className="text-[11px] text-slate-400 hover:text-sky-400"
+                      >
+                        افتراضي (#0F172A)
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        id="lt-secondary-color-input"
+                        data-testid="lt-secondary-color-input"
+                        type="color"
+                        value={customization.ltSecondaryColor || '#0F172A'}
+                        onChange={(e) =>
+                          setCustomization((c) => ({ ...c, ltSecondaryColor: e.target.value }))
+                        }
+                        className="w-9 h-9 rounded-lg border border-slate-700 bg-slate-950 cursor-pointer p-0.5 shrink-0"
+                      />
+                      <div className="flex flex-wrap gap-1.5">
+                        {['#0F172A', '#1E1B4B', '#18181B', '#1C1917', '#F8FAFC', '#FFFBF2'].map(
+                          (hex) => (
+                            <button
+                              key={hex}
+                              type="button"
+                              onClick={() =>
+                                setCustomization((c) => ({ ...c, ltSecondaryColor: hex }))
+                              }
+                              aria-label={`اللون الثانوي ${hex}`}
+                              className={`w-6 h-6 rounded-md border transition-transform ${
+                                (customization.ltSecondaryColor || '#0F172A').toLowerCase() ===
+                                hex.toLowerCase()
+                                  ? 'border-sky-400 scale-110'
+                                  : 'border-white/20 hover:scale-105'
+                              }`}
+                              style={{ backgroundColor: hex }}
+                            />
+                          )
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 {/* Keyword Color Picker ("لون الكلمة المفتاحية") */}
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
@@ -7386,15 +8510,19 @@ export default function App() {
                       htmlFor="quote-font-select"
                       className="block text-xs font-semibold text-slate-300"
                     >
-                      {studioMode === 'video' || studioMode === 'image'
-                        ? 'خط التعليق والمصدر'
-                        : studioMode === 'points'
-                          ? 'خط النقاط والعنوان'
-                          : studioMode === 'chat'
-                            ? 'خط رسائل المحادثة'
-                            : studioMode === 'phrase'
-                              ? 'خط الجملة المحورية'
-                              : 'خط نص الاقتباس'}
+                      {studioMode === 'quiz'
+                        ? 'خط الأسئلة والاختيارات'
+                        : studioMode === 'lowerthird'
+                          ? 'خط العنوان الرئيسي'
+                          : studioMode === 'video' || studioMode === 'image'
+                            ? 'خط التعليق والمصدر'
+                            : studioMode === 'points'
+                              ? 'خط النقاط والعنوان'
+                              : studioMode === 'chat'
+                                ? 'خط رسائل المحادثة'
+                                : studioMode === 'phrase'
+                                  ? 'خط الجملة المحورية'
+                                  : 'خط نص الاقتباس'}
                     </label>
                     <select
                       id="quote-font-select"
@@ -7835,6 +8963,90 @@ export default function App() {
                       />
                       <span>نقرة عند كل عقدة (تفرّع: Soft Pop / Chime / نقرات تيرمينال)</span>
                     </label>
+
+                    {/* Per-Stat Hit Checkbox for Stats Mode ("صوت عند كل رقم") */}
+                    <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer pt-1">
+                      <input
+                        type="checkbox"
+                        data-testid="sfx-stat-hit-checkbox"
+                        checked={Boolean(sfxSettings.statHit)}
+                        onChange={(e) =>
+                          setSfxSettings((s) => ({ ...s, statHit: e.target.checked }))
+                        }
+                        className="rounded accent-sky-400"
+                      />
+                      <span>صوت عند كل رقم (أرقام: نبض العدّاد مع كل إحصائية)</span>
+                    </label>
+
+                    {/* Tag Chip Soft Tick Checkbox for Lower Thirds ("تكة خفيفة عند الشارة") */}
+                    <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer pt-1">
+                      <input
+                        type="checkbox"
+                        data-testid="sfx-tag-hit-checkbox"
+                        checked={Boolean(sfxSettings.tagHit)}
+                        onChange={(e) =>
+                          setSfxSettings((s) => ({ ...s, tagHit: e.target.checked }))
+                        }
+                        className="rounded accent-sky-400"
+                      />
+                      <span>تكة خفيفة عند الشارة (شرائط العناوين)</span>
+                    </label>
+
+                    {(studioMode === 'quiz' || sfxSettings.type === 'quiz') && (
+                      <div className="space-y-1.5 pt-2 border-t border-slate-800/80">
+                        <span className="block text-[11px] font-semibold text-sky-300">
+                          مؤثرات المسابقة (سؤال واختيارات):
+                        </span>
+                        <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            data-testid="sfx-quiz-tick-checkbox"
+                            checked={sfxSettings.quizTickHit !== false}
+                            onChange={(e) =>
+                              setSfxSettings((s) => ({ ...s, quizTickHit: e.target.checked }))
+                            }
+                            className="rounded accent-sky-400"
+                          />
+                          <span>تكات العد التنازلي (تتسارع وتعلو في آخر ٣ ثوانٍ)</span>
+                        </label>
+                        <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            data-testid="sfx-quiz-whoosh-checkbox"
+                            checked={sfxSettings.quizOptionWhoosh !== false}
+                            onChange={(e) =>
+                              setSfxSettings((s) => ({ ...s, quizOptionWhoosh: e.target.checked }))
+                            }
+                            className="rounded accent-sky-400"
+                          />
+                          <span>سحب خفيف مع ظهور كل خيار</span>
+                        </label>
+                        <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            data-testid="sfx-quiz-suspense-checkbox"
+                            checked={sfxSettings.quizSuspenseSwell !== false}
+                            onChange={(e) =>
+                              setSfxSettings((s) => ({ ...s, quizSuspenseSwell: e.target.checked }))
+                            }
+                            className="rounded accent-sky-400"
+                          />
+                          <span>وقفة الترقّب قبل الكشف</span>
+                        </label>
+                        <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            data-testid="sfx-quiz-reveal-checkbox"
+                            checked={sfxSettings.quizRevealChime !== false}
+                            onChange={(e) =>
+                              setSfxSettings((s) => ({ ...s, quizRevealChime: e.target.checked }))
+                            }
+                            className="rounded accent-sky-400"
+                          />
+                          <span>نغمة كشف الإجابة الصحيحة + تعتيم الخاطئة</span>
+                        </label>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -7945,6 +9157,18 @@ export default function App() {
                     />
                     <span>إضافة هامش 0.4 ثانية في نهاية المقطع لسهولة الدمج في المونتاج</span>
                   </label>
+                  {studioMode === 'quiz' && (
+                    <label className="flex items-center gap-2 cursor-pointer text-sky-200">
+                      <input
+                        type="checkbox"
+                        data-testid="quiz-separate-mp4-checkbox"
+                        checked={quizSeparateMp4}
+                        onChange={(e) => setQuizSeparateMp4(e.target.checked)}
+                        className="rounded accent-sky-400"
+                      />
+                      <span>تصدير كل سؤال كملف MP4 منفصل</span>
+                    </label>
+                  )}
                 </div>
 
                 {!mp4Supported && (
@@ -8012,6 +9236,42 @@ export default function App() {
                   const nx = clamp(drag.startCrop.offsetX - dxPct / 35, -1, 1);
                   const ny = clamp(drag.startCrop.offsetY - dyPct / 35, -1, 1);
                   setVideoCrop((prev) => ({ ...prev, offsetX: nx, offsetY: ny }));
+                  return;
+                }
+
+                if (studioMode === 'lowerthird') {
+                  const allowOut = Boolean(customization.ltAllowOutOfMargin);
+                  if (drag.kind === 'move') {
+                    const rawNext: VideoLayoutBox = {
+                      ...drag.startBox,
+                      x: drag.startBox.x + dxPct,
+                      y: drag.startBox.y + dyPct,
+                    };
+                    const snapped = snapLowerThirdBoxToGuides(rawNext, allowOut, 1.35);
+                    setVideoDragGuideState({
+                      active: true,
+                      centerX: snapped.snappedCenterX,
+                      centerY: snapped.snappedCenterY,
+                      safeLeft: snapped.snappedSafeLeft,
+                      safeRight: snapped.snappedSafeRight,
+                      safeTop: snapped.snappedSafeTop,
+                      safeBottom: snapped.snappedSafeBottom,
+                    });
+                    setCustomization((c) => ({ ...c, ltAnchor: 'custom', ltBox: snapped.box }));
+                    return;
+                  }
+
+                  const aspectLock = Boolean(customization.ltAspectLock);
+                  const resized = resizeLowerThirdBoxFromCorner(
+                    drag.startBox,
+                    drag.kind as VideoCornerHandle,
+                    dxPct,
+                    dyPct,
+                    aspectLock,
+                    allowOut
+                  );
+                  setVideoDragGuideState((g) => ({ ...g, active: true }));
+                  setCustomization((c) => ({ ...c, ltAnchor: 'custom', ltBox: resized }));
                   return;
                 }
 
@@ -8097,13 +9357,22 @@ export default function App() {
                 }`}
               />
 
-              {/* Interactive Layout Box Overlay (Video Mode & Multiple Items Gallery Mode) */}
-              {(studioMode === 'video' || galleryActive) && (() => {
-                const activeBox = clampVideoBoxToSafeMargin(
-                  customization.videoBox || DEFAULT_VIDEO_BOX,
-                  Boolean(customization.videoAllowOutOfMargin)
-                );
+              {/* Interactive Layout Box Overlay (Video Mode, Gallery Mode, & Lower Thirds Mode) */}
+              {(studioMode === 'video' || galleryActive || studioMode === 'lowerthird') && (() => {
+                const isLt = studioMode === 'lowerthird';
+                const ltDefaultBox =
+                  customization.format === '9:16' ? DEFAULT_LT_BOX_9_16 : DEFAULT_LT_BOX_16_9;
+                const activeBox = isLt
+                  ? clampLowerThirdBox(
+                      customization.ltBox || ltDefaultBox,
+                      Boolean(customization.ltAllowOutOfMargin)
+                    )
+                  : clampVideoBoxToSafeMargin(
+                      customization.videoBox || DEFAULT_VIDEO_BOX,
+                      Boolean(customization.videoAllowOutOfMargin)
+                    );
                 const isFillPanAvailable =
+                  !isLt &&
                   !galleryActive &&
                   ((customization.videoFit || 'contain') === 'cover' || videoCrop.zoom > 1.01);
 
@@ -8133,6 +9402,43 @@ export default function App() {
 
                 return (
                   <div className="absolute inset-0 pointer-events-none select-none">
+                    {/* YouTube / Shorts Safe Zones Overlay (Preview ONLY, never baked into canvas exports) */}
+                    {isLt && showYoutubeSafeZones && (
+                      <div
+                        data-testid="lt-youtube-safezones-overlay"
+                        className="absolute inset-0 pointer-events-none select-none"
+                      >
+                        <div className="absolute inset-[6%] border border-dashed border-amber-400/50 rounded-sm" />
+                        {customization.format === '16:9' ? (
+                          <>
+                            <div className="absolute inset-x-0 bottom-0 h-[12%] bg-rose-500/18 border-t border-rose-400/60 flex items-center justify-center">
+                              <span className="text-[10px] font-bold text-rose-200 bg-slate-950/75 px-2 py-0.5 rounded">
+                                منطقة شريط تحكم يوتيوب (يُفضّل تجنّبها)
+                              </span>
+                            </div>
+                            <div className="absolute top-[6%] right-[4%] w-[20%] h-[10%] bg-amber-500/15 border border-amber-400/50 rounded flex items-center justify-center">
+                              <span className="text-[9px] font-semibold text-amber-200">
+                                بطاقات يوتيوب
+                              </span>
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            <div className="absolute right-[2%] bottom-[16%] w-[16%] h-[42%] bg-rose-500/18 border border-rose-400/60 rounded flex items-center justify-center">
+                              <span className="text-[9px] font-bold text-rose-200 text-center px-1">
+                                أزرار شورتس
+                              </span>
+                            </div>
+                            <div className="absolute inset-x-0 bottom-0 h-[18%] bg-rose-500/18 border-t border-rose-400/60 flex items-center justify-center">
+                              <span className="text-[10px] font-bold text-rose-200 bg-slate-950/75 px-2 py-0.5 rounded">
+                                منطقة وصف شورتس / ريلز
+                              </span>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    )}
+
                     {/* Snap & 6% Safe Area Guides (shown when actively dragging) */}
                     {videoDragGuideState.active && (
                       <>
@@ -8160,7 +9466,7 @@ export default function App() {
 
                     {/* Interactive Percentage Box */}
                     <div
-                      data-testid="video-preview-box-overlay"
+                      data-testid={isLt ? 'lt-preview-box-overlay' : 'video-preview-box-overlay'}
                       onPointerDown={(e) =>
                         startVideoDrag(isFillPanAvailable ? 'crop' : 'move', e)
                       }
@@ -8182,18 +9488,18 @@ export default function App() {
                       {/* Top Border Grip Bar (always moves the whole box, essential in Fill/Cover mode) */}
                       <button
                         type="button"
-                        aria-label="تحريك صندوق الفيديو"
+                        aria-label={isLt ? 'تحريك شريط العنوان' : 'تحريك صندوق الفيديو'}
                         onPointerDown={(e) => startVideoDrag('move', e)}
                         className="absolute -top-3 left-1/2 -translate-x-1/2 px-2.5 py-0.5 rounded-full bg-slate-900/90 border border-sky-400/70 text-[10px] font-bold text-sky-300 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity cursor-move shadow"
                       >
-                        تحريك الصندوق
+                        {isLt ? 'تحريك الشريط' : 'تحريك الصندوق'}
                       </button>
 
                       {/* Corner Resize Handles */}
                       {corners.map((c) => (
                         <div
                           key={c.id}
-                          data-testid={`video-box-handle-${c.id}`}
+                          data-testid={`${isLt ? 'lt' : 'video'}-box-handle-${c.id}`}
                           onPointerDown={(e) => startVideoDrag(c.id, e)}
                           className={`absolute w-3.5 h-3.5 rounded-full bg-white border-2 border-sky-400 shadow opacity-75 group-hover:opacity-100 transition-opacity ${c.posClass} ${c.cursorClass}`}
                         />

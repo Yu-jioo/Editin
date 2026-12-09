@@ -1,4 +1,4 @@
-export type StudioMode = 'quote' | 'phrase' | 'chat' | 'points' | 'branch' | 'image' | 'video';
+export type StudioMode = 'quote' | 'phrase' | 'chat' | 'points' | 'branch' | 'image' | 'video' | 'stats' | 'lowerthird' | 'quiz';
 
 export type QuoteStyleId =
   | 'midnight-blue'
@@ -139,6 +139,103 @@ export interface BranchTimingConfig {
   endHold: number; // 1.0 - 6.0s (default 2.0s)
 }
 
+export type StatsStyleId =
+  | 'num_counter'
+  | 'num_rings'
+  | 'num_bars'
+  | 'num_line'
+  | 'num_donut'
+  | 'num_kpi';
+
+export type StatsDigitMode = 'western' | 'arabic-indic';
+export type StatsPaletteId = 'accent' | 'aurora' | 'editorial' | 'sunset';
+export type StatsCounterLayoutMode = 'sequence' | 'grid';
+export type StatsUnitPosition = 'auto' | 'prefix' | 'suffix';
+
+export interface StatsRowItem {
+  id: string;
+  label: string;
+  value: number;
+  color?: string;
+  delta?: string;
+}
+
+export interface StatsNumberFormatConfig {
+  unit: string;
+  unitPosition?: StatsUnitPosition;
+  decimals: 0 | 1 | 2;
+  digits: StatsDigitMode;
+  thousandsSeparator: boolean;
+  compact: boolean;
+  maxValue?: number | null;
+}
+
+export interface StatsTimingConfig {
+  countDuration: number; // 0.8 - 3.0s (default 1.8)
+  rowStagger: number; // 0.0 - 0.6s (default 0.25)
+  endHold: number; // 1.0 - 6.0s (default 2.5)
+}
+
+export type LowerThirdStyleId =
+  | 'lt_bar'
+  | 'lt_glass'
+  | 'lt_blocks'
+  | 'lt_minimal'
+  | 'lt_news'
+  | 'lt_ink';
+
+export type LowerThirdType = 'name_role' | 'chapter' | 'opening' | 'info';
+
+export type LowerThirdAnchor =
+  | 'top-right'
+  | 'top-center'
+  | 'top-left'
+  | 'middle-right'
+  | 'middle-center'
+  | 'middle-left'
+  | 'bottom-right'
+  | 'bottom-center'
+  | 'bottom-left'
+  | 'custom';
+
+export type LowerThirdAvatarShape = 'circle' | 'rounded';
+
+export interface LowerThirdTimingConfig {
+  enterDuration: number; // default 0.7s (0.4 - 1.5s)
+  holdDuration: number; // default 4.0s (1.5 - 12.0s)
+  exitDuration: number; // default 0.6s (0.3 - 1.5s)
+  autoHold: boolean; // ~0.3s per word, min 2.5s
+  customDurationEnabled?: boolean; // override total clip duration
+  customDuration?: number; // 2.0 - 20.0s
+}
+
+export type QuizStyleId =
+  | 'quiz_stage'
+  | 'quiz_cards'
+  | 'quiz_blocks'
+  | 'quiz_paper'
+  | 'quiz_cinema';
+
+export type QuizMarkerType = 'arabic-letters' | 'latin-letters' | 'numbers';
+
+export interface QuizQuestionItem {
+  id: string;
+  questionText: string; // supports *word*
+  options: string[]; // 2..4 options
+  correctIndex: number; // 0..options.length - 1
+  explanation?: string;
+  category?: string;
+  imageCrop?: CropState;
+}
+
+export interface QuizTimingConfig {
+  countdownDuration: number; // 3 - 20s (default 8)
+  optionStagger: number; // 0.3 - 0.8s (default 0.5)
+  suspenseDuration: number; // 0.6 - 1.5s (default 0.9)
+  revealHold: number; // 2.0 - 6.0s (default 3.0)
+  questionTransition: number; // fixed 0.6s
+}
+
 export type StyleId =
   | QuoteStyleId
   | PhraseStyleId
@@ -147,7 +244,10 @@ export type StyleId =
   | BranchStyleId
   | ImageStyleId
   | VideoStyleId
-  | GalleryStyleId;
+  | GalleryStyleId
+  | StatsStyleId
+  | LowerThirdStyleId
+  | QuizStyleId;
 
 export type VideoEndBehavior = 'freeze' | 'loop';
 export type VideoPipShape = 'circle' | 'rounded-rect';
@@ -202,6 +302,8 @@ export type TimelineOrientation = 'auto' | 'horizontal' | 'vertical';
 
 export type TimelineVerticalSide = 'auto' | 'alternating' | 'left' | 'right';
 
+export type PointsRankingTheme = 'obsidian' | 'ivory';
+
 export interface PointsItem {
   id: string;
   text: string;
@@ -255,7 +357,10 @@ export type SfxType =
   | 'key-clicks'
   | 'message-pop'
   | 'play-click'
-  | 'glitch';
+  | 'glitch'
+  | 'tick-count'
+  | 'swipe'
+  | 'quiz';
 
 export interface SfxSettings {
   enabled: boolean;
@@ -265,6 +370,12 @@ export interface SfxSettings {
   keywordHit: boolean;
   itemHit?: boolean; // "نقرة عند كل نقطة" in Points mode
   nodeHit?: boolean; // "نقرة عند كل عقدة" in Branching Points mode
+  statHit?: boolean; // "صوت عند كل رقم" in Stats mode
+  tagHit?: boolean; // "تكة خفيفة عند الشارة" in Lower Thirds mode
+  quizTickHit?: boolean; // "تكة العدّاد" in Quiz mode
+  quizOptionWhoosh?: boolean; // "ظهور الخيارات" in Quiz mode
+  quizSuspenseSwell?: boolean; // "تشويق قبل الكشف" in Quiz mode
+  quizRevealChime?: boolean; // "نغمة الكشف" in Quiz mode
 }
 
 export interface SceneEventTimes {
@@ -274,6 +385,16 @@ export interface SceneEventTimes {
   keywordTimes: number[];
   annotationTimes?: number[];
   itemTimes?: number[];
+  rowTimes?: number[];
+  countEnd?: number[];
+  textTimes?: number[];
+  tagTime?: number;
+  questionTimes?: number[];
+  optionTimes?: number[][];
+  tickTimes?: number[][];
+  countdownFinal3Flags?: boolean[][];
+  suspenseTimes?: number[];
+  revealTimes?: number[];
   rootTime?: number;
   branchTimes?: number[];
   subTimes?: number[][];
@@ -399,6 +520,23 @@ export interface QuoteContent {
   videoSourceLine?: string;
   galleryItems?: GalleryItemConfig[];
   galleryMedia?: Record<string, GalleryRuntimeMediaEntry>;
+  statsTitle?: string;
+  statsSource?: string;
+  statsRows?: StatsRowItem[];
+  statsFormat?: StatsNumberFormatConfig;
+  statsTiming?: StatsTimingConfig;
+  ltType?: LowerThirdType;
+  ltMainText?: string;
+  ltSecondaryText?: string;
+  ltTagText?: string;
+  ltChapterNumber?: string;
+  ltAvatarEnabled?: boolean;
+  ltAvatarShape?: LowerThirdAvatarShape;
+  ltAvatarSource?: HTMLImageElement | HTMLCanvasElement | null;
+  ltAvatarId?: string;
+  ltAvatarCrop?: CropState;
+  quizQuestions?: QuizQuestionItem[];
+  quizMedia?: Record<string, { source: HTMLImageElement | HTMLCanvasElement | null; id?: string; crop?: CropState }>;
 }
 
 export interface TimelineConfig {
@@ -426,6 +564,40 @@ export interface StyleCustomization {
   branchStyleId?: BranchStyleId;
   imageStyleId?: ImageStyleId;
   videoStyleId?: VideoStyleId;
+  statsStyleId?: StatsStyleId;
+  statsTitle?: string;
+  statsSource?: string;
+  statsRows?: StatsRowItem[];
+  statsFormat?: StatsNumberFormatConfig;
+  statsTiming?: StatsTimingConfig;
+  statsPalette?: StatsPaletteId;
+  statsCounterLayout?: StatsCounterLayoutMode;
+  statsRingsConcentric?: boolean;
+  statsBarsSortDesc?: boolean;
+  statsLineFlipAxis?: boolean;
+  ltStyleId?: LowerThirdStyleId;
+  ltType?: LowerThirdType;
+  ltMainText?: string;
+  ltSecondaryText?: string;
+  ltTagText?: string;
+  ltChapterNumber?: string;
+  ltAnchor?: LowerThirdAnchor;
+  ltBox?: VideoLayoutBox;
+  ltAllowOutOfMargin?: boolean;
+  ltAspectLock?: boolean;
+  ltMirror?: boolean;
+  ltSecondaryColor?: string;
+  ltAvatarEnabled?: boolean;
+  ltAvatarShape?: LowerThirdAvatarShape;
+  ltAvatarCrop?: CropState;
+  ltTiming?: LowerThirdTimingConfig;
+  quizStyleId?: QuizStyleId;
+  quizQuestions?: QuizQuestionItem[];
+  quizTiming?: QuizTimingConfig;
+  quizMarkerType?: QuizMarkerType;
+  quizShowProgress?: boolean;
+  quizCorrectColor?: string;
+  quizWrongColor?: string;
   galleryEnabled?: boolean;
   galleryStyleId?: GalleryStyleId;
   galleryAppearance?: GalleryAppearanceMode;
@@ -472,6 +644,7 @@ export interface StyleCustomization {
   chatTiming?: ChatTimingConfig;
   pointsMarkerType?: PointsMarkerType; // 'western' | 'arabic-indic' | 'bullets' | 'checks' | 'none'
   pointsHighlightCurrent?: boolean; // default true
+  pointsRankingTheme?: PointsRankingTheme; // 'obsidian' (default dark editorial) | 'ivory' (warm paper editorial)
   pointsCamera?: PointsCameraMode; // 'off' (default) | 'follow' | 'auto'
   pointsCameraZoom?: number; // 1.1 to 1.6 (default 1.3)
   timelineShape?: TimelinePathShape; // 'straight' | 'wave' | 'zigzag' | 'circle' | 'stepped'
@@ -494,6 +667,7 @@ export interface StyleCustomization {
   branchTreeTheme?: BranchTreeTheme; // 'spring' | 'autumn' | 'night' | 'night-spring' for br_tree
   branchLeafPalette?: BranchTreeLeafPalette; // legacy alias for branchTreeTheme
   branchMetroPalette?: BranchMetroPalette; // 'neon' | 'pastel' | 'duotone' for br_metro
+  branchMetroTrainPulse?: boolean; // default true: luminous express train pulses moving along br_metro rails
   imageFit?: ImageFitMode; // 'cover' | 'contain'
   imageScale?: number; // 0.6 to 1.2 (60-120% of the region, default 1.0)
   imagePushIn?: boolean; // slow push-in (1.0 -> 1.08)
@@ -591,6 +765,7 @@ export interface StudioPreset {
   pointsTiming?: PointsTimingConfig;
   pointsMarkerType?: PointsMarkerType;
   pointsHighlightCurrent?: boolean;
+  pointsRankingTheme?: PointsRankingTheme;
   pointsCamera?: PointsCameraMode;
   pointsCameraZoom?: number;
   branchStyleId?: BranchStyleId;
@@ -603,6 +778,7 @@ export interface StudioPreset {
   branchTreeTheme?: BranchTreeTheme;
   branchLeafPalette?: BranchTreeLeafPalette;
   branchMetroPalette?: BranchMetroPalette;
+  branchMetroTrainPulse?: boolean;
   timelineShape?: TimelinePathShape;
   timelineOrientation?: TimelineOrientation;
   timelineVerticalSide?: TimelineVerticalSide;
@@ -667,6 +843,40 @@ export interface StudioPreset {
   galleryCircleRingThickness?: number;
   galleryCircleDoubleOrbit?: boolean;
   galleryCircleHubTitle?: string;
+  statsStyleId?: StatsStyleId;
+  statsTitle?: string;
+  statsSource?: string;
+  statsRows?: StatsRowItem[];
+  statsFormat?: StatsNumberFormatConfig;
+  statsTiming?: StatsTimingConfig;
+  statsPalette?: StatsPaletteId;
+  statsCounterLayout?: StatsCounterLayoutMode;
+  statsRingsConcentric?: boolean;
+  statsBarsSortDesc?: boolean;
+  statsLineFlipAxis?: boolean;
+  ltStyleId?: LowerThirdStyleId;
+  ltType?: LowerThirdType;
+  ltMainText?: string;
+  ltSecondaryText?: string;
+  ltTagText?: string;
+  ltChapterNumber?: string;
+  ltAnchor?: LowerThirdAnchor;
+  ltBox?: VideoLayoutBox;
+  ltAllowOutOfMargin?: boolean;
+  ltAspectLock?: boolean;
+  ltMirror?: boolean;
+  ltSecondaryColor?: string;
+  ltAvatarEnabled?: boolean;
+  ltAvatarShape?: LowerThirdAvatarShape;
+  ltAvatarCrop?: CropState;
+  ltTiming?: LowerThirdTimingConfig;
+  quizStyleId?: QuizStyleId;
+  quizQuestions?: QuizQuestionItem[];
+  quizTiming?: QuizTimingConfig;
+  quizMarkerType?: QuizMarkerType;
+  quizShowProgress?: boolean;
+  quizCorrectColor?: string;
+  quizWrongColor?: string;
   timeline: TimelineConfig;
   customization: StyleCustomization;
   exportSettings: Omit<ExportSettings, 'audioFile'>;

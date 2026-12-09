@@ -5,15 +5,22 @@ import {
   ChatStyleId,
   GalleryStyleId,
   ImageStyleId,
+  LowerThirdStyleId,
   PhraseStyleId,
   PointsStyleId,
+  QuizStyleId,
   QuoteContent,
+  StatsStyleId,
   StyleCustomization,
   StyleMetadata,
   TimelineConfig,
   VideoStyleId,
 } from '../types';
-import { getEffectiveTimeline, getTypingConfigForCustomization } from '../utils/math';
+import {
+  computeQuizSchedule,
+  getEffectiveTimeline,
+  getTypingConfigForCustomization,
+} from '../utils/math';
 
 interface StyleThumbnailCardProps {
   styleMeta: StyleMetadata;
@@ -61,6 +68,18 @@ export const StyleThumbnailCard: React.FC<StyleThumbnailCardProps> = ({
       imageStyleId: !isGalleryCard && cardMode === 'image' ? (styleMeta.id as ImageStyleId) : custom.imageStyleId,
       videoStyleId: !isGalleryCard && cardMode === 'video' ? (styleMeta.id as VideoStyleId) : custom.videoStyleId,
       branchStyleId: cardMode === 'branch' ? (styleMeta.id as BranchStyleId) : custom.branchStyleId,
+      statsStyleId: cardMode === 'stats' ? (styleMeta.id as StatsStyleId) : custom.statsStyleId,
+      statsCounterLayout: cardMode === 'stats' ? 'grid' : custom.statsCounterLayout,
+      ltStyleId: cardMode === 'lowerthird' ? (styleMeta.id as LowerThirdStyleId) : custom.ltStyleId,
+      ltAnchor: cardMode === 'lowerthird' ? 'middle-center' : custom.ltAnchor,
+      ltBox: cardMode === 'lowerthird' ? { x: 7, y: 20, w: 86, h: 60 } : custom.ltBox,
+      ltSecondaryColor:
+        cardMode === 'lowerthird'
+          ? isSelected
+            ? custom.ltSecondaryColor
+            : undefined
+          : custom.ltSecondaryColor,
+      quizStyleId: cardMode === 'quiz' ? (styleMeta.id as QuizStyleId) : custom.quizStyleId,
       videoBox: isGalleryCard
         ? { x: 6, y: 6, w: 88, h: 88 }
         : cardMode === 'video'
@@ -74,7 +93,9 @@ export const StyleThumbnailCard: React.FC<StyleThumbnailCardProps> = ({
         cardMode === 'points' ||
         cardMode === 'image' ||
         cardMode === 'video' ||
-        cardMode === 'branch'
+        cardMode === 'branch' ||
+        cardMode === 'stats' ||
+        cardMode === 'quiz'
           ? 'fullscreen'
           : custom.position,
       backgroundMode: 'style',
@@ -96,11 +117,26 @@ export const StyleThumbnailCard: React.FC<StyleThumbnailCardProps> = ({
       getTypingConfigForCustomization(previewCustom)
     );
     const sampleT =
-      isGalleryCard || cardMode === 'chat' || cardMode === 'points' || cardMode === 'branch'
-        ? Math.max(effective.enter + 0.25, effective.exitStart - 0.5)
-        : cardMode === 'image' || cardMode === 'video'
-          ? effective.enter + effective.hold * 0.45
-          : effective.enter + effective.hold * 0.42;
+      cardMode === 'quiz'
+        ? (() => {
+            const sched = computeQuizSchedule(
+              content.quizQuestions ?? previewCustom.quizQuestions,
+              previewCustom.quizTiming
+            );
+            const firstQ = sched.questions[0];
+            return firstQ
+              ? Math.min(firstQ.revealHoldEnd - 0.1, firstQ.revealTime + 0.55)
+              : effective.enter + effective.hold * 0.5;
+          })()
+        : isGalleryCard ||
+            cardMode === 'chat' ||
+            cardMode === 'points' ||
+            cardMode === 'branch' ||
+            cardMode === 'stats'
+          ? Math.max(effective.enter + 0.25, effective.exitStart - 0.5)
+          : cardMode === 'image' || cardMode === 'video'
+            ? effective.enter + effective.hold * 0.45
+            : effective.enter + effective.hold * 0.42;
 
     const thumbContent: QuoteContent = isGalleryCard
       ? {

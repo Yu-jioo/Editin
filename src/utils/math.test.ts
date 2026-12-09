@@ -62,6 +62,44 @@ import {
   snapVideoBoxToGuides,
   toArabicIndicDigits,
   videoBoxToPixels,
+  STATS_INTRO_DURATION,
+  STATS_EXIT_DURATION,
+  STATS_MIN_VISIBILITY_AFTER_COUNT,
+  DEFAULT_STATS_TITLE,
+  DEFAULT_STATS_SOURCE,
+  DEFAULT_STATS_ROWS,
+  DEFAULT_STATS_FORMAT,
+  DEFAULT_STATS_TIMING,
+  parseStatsNumberValue,
+  sanitizeStatsRows,
+  parseQuickPasteStatsRows,
+  computeStatsSchedule,
+  getStatsPositionBox,
+  DEFAULT_LT_MAIN_TEXT,
+  DEFAULT_LT_SECONDARY_TEXT,
+  DEFAULT_LT_TAG_TEXT,
+  DEFAULT_LT_CHAPTER,
+  DEFAULT_LT_TIMING,
+  DEFAULT_LT_BOX_16_9,
+  DEFAULT_LT_BOX_9_16,
+  getLowerThirdBoxForAnchor,
+  clampLowerThirdBox,
+  snapLowerThirdBoxToGuides,
+  resizeLowerThirdBoxFromCorner,
+  computeLowerThirdAutoHold,
+  computeLowerThirdSchedule,
+  hasLowerThirdGreenColorClash,
+  DEFAULT_QUIZ_QUESTIONS,
+  DEFAULT_QUIZ_TIMING,
+  QUIZ_QUESTION_TRANSITION_SEC,
+  MAX_QUIZ_QUESTIONS,
+  sanitizeQuizQuestions,
+  parseQuickPasteQuizText,
+  formatQuizMarker,
+  getQuizPositionBox,
+  computeQuizSchedule,
+  hasQuizGreenColorClash,
+  resolveQuizGreenSafeCorrectColor,
 } from './math';
 import { mulberry32, combineSeed, deterministicWave } from './random';
 import {
@@ -122,6 +160,11 @@ import {
   resolvePointsCameraMode,
   resolvePointsCameraZoom,
   resolvePointsFlyerLayout,
+  resolvePointsRankingTheme,
+  resolveBranchMetroTrainPulse,
+  buildMetroRoutePoints,
+  buildRoundedMetroPolyline,
+  sampleMetroTrainPulsePhase,
   resolveTimelineTheme,
   sampleGalleryItemMotion,
   samplePointsCamera,
@@ -141,7 +184,27 @@ import {
   computeCircleGalleryGeometry,
   sampleCircleGalleryState,
   getFocusAngleRad,
+  STATS_STYLES_LIST,
+  resolveStatsStyleId,
+  LOWERTHIRD_STYLES_LIST,
+  resolveLowerThirdStyleId,
+  QUIZ_STYLES_LIST,
+  resolveQuizStyleId,
 } from '../styles';
+import {
+  evaluateQuizFrameAtTime,
+  getQuizEventTimes,
+} from '../styles/quizCore';
+import {
+  STATS_PALETTES,
+  formatStatsValueParts,
+  hasStatsGreenColorClash,
+  resolveStatRowColor,
+  drawOdometerValue,
+  computeOdometerEase,
+  computeOdometerDigitSlot,
+  getStatsEventTimes,
+} from '../styles/statsCore';
 import {
   buildBranchTreeLayout,
   resolveEffectiveBranchLayout,
@@ -188,15 +251,28 @@ import {
   FlyerCreatureId,
   FlyerCricketPresetId,
   ImageStyleId,
+  LowerThirdAnchor,
+  LowerThirdStyleId,
+  LowerThirdType,
   PhrasePosition,
   PointsItem,
   PointsStyleId,
   QuoteContent,
+  QuizStyleId,
+  QuizQuestionItem,
+  QuizMarkerType,
+  StatsRowItem,
+  StatsStyleId,
   StyleCustomization,
   TimelineConfig,
   VideoStyleId,
 } from '../types';
-import { getCachedPtsTimelineBackdrop, getImageGreenPixelRatio } from './assetCache';
+import {
+  getCachedLtBlurredLineSprites,
+  getCachedLtTickerStrip,
+  getCachedPtsTimelineBackdrop,
+  getImageGreenPixelRatio,
+} from './assetCache';
 import {
   buildFlyerCricketGraph,
   buildSfxGraph,
@@ -1879,8 +1955,8 @@ test('Almarai Regular, Bold, and ExtraBold 800 are available in all 25 styles pr
   assert.ok(!AUTHOR_ARABIC_FONTS_LIST.some((f) => f.family === 'Almarai Bold'));
   assert.ok(!AUTHOR_ARABIC_FONTS_LIST.some((f) => f.family === 'Almarai ExtraBold'));
 
-  // 3) Every single style in ALL_STYLES_LIST (all 40 styles across modes + 6 gallery styles) allows all 3 Almarai variants
-  assert.equal(ALL_STYLES_LIST.length, 40);
+  // 3) Every single style in ALL_STYLES_LIST (57 styles across all modes) allows all 3 Almarai variants
+  assert.equal(ALL_STYLES_LIST.length, 57);
   for (const st of ALL_STYLES_LIST) {
     if (st.allowedFonts && st.allowedFonts.length > 0) {
       for (const variant of almaraiVariants) {
@@ -2006,7 +2082,7 @@ test('KOMission Black, Zain Rounded instance mob, and 29LT Azahar Display AL TN 
     'old_typewriter',
     'chat_terminal',
   ]);
-  assert.equal(ALL_STYLES_LIST.length, 40);
+  assert.equal(ALL_STYLES_LIST.length, 57);
 
   let includedCount = 0;
   let excludedCount = 0;
@@ -2035,7 +2111,7 @@ test('KOMission Black, Zain Rounded instance mob, and 29LT Azahar Display AL TN 
       }
     }
   }
-  assert.equal(includedCount, 37);
+  assert.equal(includedCount, 54);
   assert.equal(excludedCount, 3);
 
   // 3) Calibration profiles & preferred weights prevent faux-bolding and match fallbacks
@@ -7569,8 +7645,8 @@ test('Lifta Swash Fixed Regular and Palestine Regular are registered with Arabic
     assert.equal(authorEntry!.labelAr, labelAr);
   }
 
-  // 2) Included in all 40 styles without exception (including terminal/typewriter styles)
-  assert.equal(ALL_STYLES_LIST.length, 40);
+  // 2) Included in all 57 styles without exception (including terminal/typewriter styles)
+  assert.equal(ALL_STYLES_LIST.length, 57);
   for (const st of ALL_STYLES_LIST) {
     if (st.allowedFonts && st.allowedFonts.length > 0) {
       for (const { family } of expectedEntries) {
@@ -8324,10 +8400,2188 @@ test('Gallery 6th style "دائرة دوّارة" (gal_circle): look, circular g
   }
 });
 
+test('pts_ranking Editorial Watermark redesign: obsidian & ivory themes, watermark numerals, Arabic diacritics & keywords, green solid sharp-shadow mode, and preset persistence', () => {
+  // 1) Default & explicit theme resolution
+  assert.equal(resolvePointsRankingTheme(undefined), 'obsidian');
+  assert.equal(resolvePointsRankingTheme({} as StyleCustomization), 'obsidian');
+  assert.equal(
+    resolvePointsRankingTheme({ pointsRankingTheme: 'ivory' } as StyleCustomization),
+    'ivory'
+  );
+  assert.equal(
+    resolvePointsRankingTheme({ pointsRankingTheme: 'obsidian' } as StyleCustomization),
+    'obsidian'
+  );
 
+  const items: PointsItem[] = [
+    { id: 'r1', text: 'التَّخطِيطُ *الِاسْتِرَاتِيجِيُّ* الـمُتَقَدِّمُ فِي بِـنَاءِ الـمَشَارِيعِ' },
+    { id: 'r2', text: 'تَرْتِيبُ الأَوْلَوِيَّاتِ الْيَوْمِيَّةِ وَالِالْتِزَامُ بِهَا' },
+    { id: 'r3', text: 'بِنَاءُ عَادَاتٍ *مُسْتَمِرَّةٍ* قَابِلَةٍ لِلْقِيَاسِ' },
+    { id: 'r4', text: 'المُرَاجَعَةُ الدَّوْرِيَّةُ وَالتَّطْوِيرُ الـمُسْتَمِرُّ' },
+    { id: 'r5', text: 'الِاسْتِمْرَارُ رَغْمَ التَّحَدِّيَاتِ حَتَّى الوُصُولِ' },
+  ];
 
+  const baseTimeline: TimelineConfig = {
+    enterDuration: 0.7,
+    holdDuration: 2.0,
+    exitDuration: 0.7,
+    autoHold: false,
+  };
+  const contentObj: QuoteContent = {
+    quoteText: '',
+    authorName: '',
+    subtitle: '',
+    photoSource: null,
+    photoId: 'default',
+    crop: { zoom: 1, offsetX: 0, offsetY: 0 },
+    quotationMarks: 'none',
+    pointsTitle: 'أَهَمُّ *خَمْسِ* قَوَاعِدَ لِلنَّجَاحِ',
+    pointsItems: items,
+    pointsTiming: DEFAULT_POINTS_TIMING,
+  };
 
+  for (const theme of ['obsidian', 'ivory'] as const) {
+    for (const bg of ['style', 'green', 'black'] as BackgroundMode[]) {
+      for (const fmt of ['16:9', '9:16'] as const) {
+        const size = getRenderSize(fmt, '1080p');
+        const positions: PhrasePosition[] =
+          fmt === '16:9' ? ['center', 'right', 'left', 'fullscreen'] : ['center', 'fullscreen'];
+        for (const pos of positions) {
+          const fillTexts: string[] = [];
+          const strokeTexts: string[] = [];
+          const fillStyles: string[] = [];
+          const scalesUsed: [number, number][] = [];
+          let arcCount = 0;
+          let maxBlur = 0;
 
+          const ctx = createMockCanvasContextForChat();
+          const origFillText = ctx.fillText.bind(ctx);
+          const origStrokeText = ctx.strokeText.bind(ctx);
+          const origScale = ctx.scale.bind(ctx);
+          const origArc = ctx.arc.bind(ctx);
+          let curBlur = 0;
+          let curFill: unknown = '';
+          Object.defineProperty(ctx, 'shadowBlur', {
+            get: () => curBlur,
+            set: (v: number) => {
+              curBlur = v;
+              if (v > maxBlur) maxBlur = v;
+            },
+            configurable: true,
+          });
+          Object.defineProperty(ctx, 'fillStyle', {
+            get: () => curFill,
+            set: (v: unknown) => {
+              curFill = v;
+              if (typeof v === 'string') fillStyles.push(v);
+            },
+            configurable: true,
+          });
+          ctx.fillText = (text: string, x: number, y: number, maxWidth?: number) => {
+            fillTexts.push(String(text));
+            return origFillText(text, x, y, maxWidth);
+          };
+          ctx.strokeText = (text: string, x: number, y: number, maxWidth?: number) => {
+            strokeTexts.push(String(text));
+            return origStrokeText(text, x, y, maxWidth);
+          };
+          ctx.scale = (sx: number, sy: number) => {
+            scalesUsed.push([sx, sy]);
+            return origScale(sx, sy);
+          };
+          ctx.arc = (x: number, y: number, r: number, sa: number, ea: number, ccw?: boolean) => {
+            arcCount++;
+            return origArc(x, y, r, sa, ea, ccw);
+          };
+
+          const custom: StyleCustomization = {
+            mode: 'points',
+            styleId: 'pts_ranking',
+            pointsStyleId: 'pts_ranking',
+            accentColor: bg === 'green' ? '#22C55E' : '#38BDF8',
+            keywordColor: bg === 'green' ? '#10B981' : '#FDE047',
+            quoteFontOverride: '',
+            authorFontOverride: '',
+            fontSizeMultiplier: 1,
+            format: fmt,
+            position: pos,
+            greenScreen: bg === 'green',
+            backgroundMode: bg,
+            seed: 42,
+            minimalShape: 'arch',
+            pointsRankingTheme: theme,
+            pointsMarkerType: pos === 'left' ? 'western' : 'arabic-indic',
+            pointsHighlightCurrent: true,
+            pointsCamera: 'off',
+            pointsTitle: contentObj.pointsTitle,
+            pointsItems: items,
+            pointsTiming: DEFAULT_POINTS_TIMING,
+          };
+
+          const events = getSceneEventTimes(ctx, contentObj, baseTimeline, custom, size);
+          assert.equal(events.itemTimes?.length, 5);
+          const baseItemT = events.itemTimes?.[2] ?? 3.5;
+          // Test both early masked shutter reveal and mid-hold gradual push-in zoom
+          renderQuoteFrame(ctx, baseItemT + 0.16, contentObj, baseTimeline, custom, size);
+          renderQuoteFrame(ctx, baseItemT + 0.85, contentObj, baseTimeline, custom, size);
+
+          // Countdown numeral watermark, gradual push-in zoom, and rank lockup must render cleanly
+          assert.ok(
+            fillTexts.some((t) => t.includes('المرتبة')),
+            `Expected Arabic rank lockup on ${theme}/${bg}/${fmt}/${pos}`
+          );
+          assert.ok(
+            strokeTexts.length > 0,
+            'Editorial giant watermark numeral outline stroke must be drawn'
+          );
+          assert.ok(
+            scalesUsed.some(([sx]) => sx > 1.005 && sx < 1.06),
+            'pts_ranking must apply gradual cinematic push-in zoom'
+          );
+          if (bg !== 'green') {
+            assert.ok(
+              arcCount >= 20,
+              `Expected theatrical dust motes + chapter rail indicator in ${theme}/${bg} (got ${arcCount} arcs)`
+            );
+          }
+
+          // Arabic letters in words must remain intact (ignore standalone 1-char Arabic-Indic numeral glyph '٣' vs words)
+          for (const txt of fillTexts) {
+            if (/[\u0621-\u064A]/.test(txt)) {
+              assert.ok(
+                txt.trim().length > 1,
+                `pts_ranking Arabic words must stay connected (got "${txt}")`
+              );
+            }
+          }
+
+          if (bg === 'green') {
+            assert.equal(
+              maxBlur,
+              0,
+              `pts_ranking green mode must have shadowBlur === 0 (got ${maxBlur})`
+            );
+            assert.ok(
+              fillStyles.some((s) => s.toUpperCase() === '#00FF00'),
+              'pts_ranking green mode must fill #00FF00 background'
+            );
+          }
+        }
+      }
+    }
+  }
+
+  // Preset & JSON round-trip preserves pointsRankingTheme
+  const rankingPreset = {
+    mode: 'points' as const,
+    pointsStyleId: 'pts_ranking' as const,
+    pointsRankingTheme: 'ivory' as const,
+  };
+  const roundTripped = JSON.parse(JSON.stringify(rankingPreset)) as typeof rankingPreset;
+  assert.deepEqual(roundTripped, rankingPreset);
+  assert.equal(resolvePointsRankingTheme(roundTripped), 'ivory');
+});
+
+test('br_metro Illuminated Transit Network redesign: rounded 45-degree rails, deterministic train pulses, toggle ON/OFF, solid green sharp-shadow cards, and preset persistence', () => {
+  // 1) Train pulse defaults & deterministic phase sampling
+  assert.equal(resolveBranchMetroTrainPulse(undefined), true);
+  assert.equal(resolveBranchMetroTrainPulse({} as StyleCustomization), true);
+  assert.equal(
+    resolveBranchMetroTrainPulse({ branchMetroTrainPulse: false } as StyleCustomization),
+    false
+  );
+  assert.equal(
+    resolveBranchMetroTrainPulse({ branchMetroTrainPulse: true } as StyleCustomization),
+    true
+  );
+
+  // Route polyline chamfering & rounding invariance
+  const routePts = buildMetroRoutePoints(
+    { x: 500, y: 500 },
+    { x: 760, y: 660 }
+  );
+  assert.ok(routePts.length >= 2);
+  const roundedPts = buildRoundedMetroPolyline(routePts, 18);
+  assert.ok(roundedPts.length >= routePts.length);
+
+  // Train pulse phase returns null before reveal, valid [0,1] during travel, null in dwell pause, and is deterministic
+  assert.equal(sampleMetroTrainPulsePhase(0.5, 1.2, 0, -1, 'branch'), null);
+  const pA = sampleMetroTrainPulsePhase(1.65, 1.2, 0, -1, 'branch');
+  const pB = sampleMetroTrainPulsePhase(1.65, 1.2, 0, -1, 'branch');
+  assert.equal(pA, pB);
+  assert.ok(pA !== null && pA >= 0 && pA <= 1);
+  assert.equal(sampleMetroTrainPulsePhase(2.85, 1.2, 0, -1, 'branch'), null);
+
+  const tree: BranchTreeData = {
+    root: 'خَرِيطَةُ *الِابْتِكَارِ* الحَدِيثَةُ',
+    branches: [
+      {
+        id: 'm1',
+        text: 'البَحْثُ *وَالِاسْتِكْشَافُ*',
+        subs: [
+          { id: 'm1s1', text: 'تَحْلِيلُ حَاجَةِ الـمُسْتَخْدِمِ' },
+          { id: 'm1s2', text: 'قِيَاسُ *الفُجْوَةِ* السُّوقِيَّةِ' },
+        ],
+      },
+      {
+        id: 'm2',
+        text: 'التَّصْمِيمُ الهَنْدَسِيُّ',
+        subs: [
+          { id: 'm2s1', text: 'نَمْذَجَةٌ تَفَاعُلِيَّةٌ سَرِيعَةٌ' },
+        ],
+      },
+      {
+        id: 'm3',
+        text: 'الإِطْلَاقُ وَالتَّوَسُّعُ',
+        subs: [
+          { id: 'm3s1', text: 'اخْتِبَارُ الأَدَاءِ الـمُسْتَمِرُّ' },
+          { id: 'm3s2', text: 'تَحْسِينُ تَجْرِبَةِ العَمِيلِ' },
+        ],
+      },
+    ],
+  };
+
+  const baseTimeline: TimelineConfig = {
+    enterDuration: 0.6,
+    holdDuration: 2.0,
+    exitDuration: 0.6,
+    autoHold: false,
+  };
+  const contentObj: QuoteContent = {
+    quoteText: '',
+    authorName: '',
+    subtitle: '',
+    photoSource: null,
+    photoId: 'default',
+    crop: { zoom: 1, offsetX: 0, offsetY: 0 },
+    quotationMarks: 'none',
+    branchData: tree,
+    branchTiming: DEFAULT_BRANCH_TIMING,
+  };
+
+  const sz16 = getRenderSize('16:9', '1080p');
+  const sz9 = getRenderSize('9:16', '1080p');
+
+  for (const pulseEnabled of [true, false]) {
+    for (const layout of ['radial', 'horizontal', 'vertical'] as const) {
+      for (const palette of ['neon', 'pastel', 'duotone'] as const) {
+        for (const bg of ['style', 'green', 'black'] as BackgroundMode[]) {
+          const sz = layout === 'vertical' ? sz9 : sz16;
+          const ctx = createMockCanvasContextForChat();
+          const fillStyles: string[] = [];
+          const fillTexts: string[] = [];
+          let arcCount = 0;
+          let maxBlur = 0;
+          let curBlur = 0;
+          let curFill: unknown = '';
+          const origFillText = ctx.fillText.bind(ctx);
+          const origArc = ctx.arc.bind(ctx);
+          Object.defineProperty(ctx, 'shadowBlur', {
+            get: () => curBlur,
+            set: (v: number) => {
+              curBlur = v;
+              if (v > maxBlur) maxBlur = v;
+            },
+            configurable: true,
+          });
+          Object.defineProperty(ctx, 'fillStyle', {
+            get: () => curFill,
+            set: (v: unknown) => {
+              curFill = v;
+              if (typeof v === 'string') fillStyles.push(v);
+            },
+            configurable: true,
+          });
+          ctx.fillText = (text: string, x: number, y: number, maxWidth?: number) => {
+            fillTexts.push(String(text));
+            return origFillText(text, x, y, maxWidth);
+          };
+          ctx.arc = (x: number, y: number, r: number, sa: number, ea: number, ccw?: boolean) => {
+            arcCount++;
+            return origArc(x, y, r, sa, ea, ccw);
+          };
+
+          for (const camMode of ['off', 'follow'] as const) {
+            const iterCtx = camMode === 'off' ? ctx : createMockCanvasContextForChat();
+            const custom: StyleCustomization = {
+              mode: 'branch',
+              styleId: 'br_metro',
+              branchStyleId: 'br_metro',
+              accentColor: bg === 'green' ? '#22C55E' : '#22D3EE',
+              keywordColor: '#FDE047',
+              quoteFontOverride: '',
+              authorFontOverride: '',
+              fontSizeMultiplier: 1,
+              format: layout === 'vertical' ? '9:16' : '16:9',
+              position: 'center',
+              greenScreen: bg === 'green',
+              backgroundMode: bg,
+              seed: 55,
+              minimalShape: 'arch',
+              branchData: tree,
+              branchTiming: DEFAULT_BRANCH_TIMING,
+              branchLayout: layout,
+              branchHighlightCurrent: true,
+              branchCamera: camMode,
+              branchCameraZoom: 1.4,
+              branchMetroPalette: palette,
+              branchMetroTrainPulse: pulseEnabled,
+            };
+
+            const events = getSceneEventTimes(iterCtx, contentObj, baseTimeline, custom, sz);
+            assert.ok(events.branchTimes && events.branchTimes.length >= 3);
+            const branchBaseT = events.branchTimes?.[1] ?? 2.2;
+            // Sample both activation sonar + glass sheen window and mid-travel express train window
+            renderQuoteFrame(iterCtx, branchBaseT + 0.18, contentObj, baseTimeline, custom, sz);
+            renderQuoteFrame(iterCtx, branchBaseT + 0.55, contentObj, baseTimeline, custom, sz);
+          }
+
+          if (bg !== 'green') {
+            assert.ok(
+              arcCount >= 12,
+              `Expected radar sweep + range rings + station shockwaves in ${bg} (got ${arcCount} arcs)`
+            );
+          }
+
+          for (const txt of fillTexts) {
+            if (/[\u0621-\u064A]/.test(txt)) {
+              assert.ok(
+                txt.trim().length > 1,
+                `br_metro Arabic words must never split into single characters (got "${txt}")`
+              );
+            }
+          }
+
+          if (bg === 'green') {
+            assert.equal(
+              maxBlur,
+              0,
+              `br_metro green mode must have shadowBlur === 0 (got ${maxBlur})`
+            );
+            assert.ok(
+              fillStyles.some((s) => s.toUpperCase() === '#00FF00'),
+              'br_metro green mode must fill flat #00FF00 background'
+            );
+          }
+        }
+      }
+    }
+  }
+
+  // Preset & JSON round-trip preserves branchMetroTrainPulse
+  const metroPreset = {
+    mode: 'branch' as const,
+    branchStyleId: 'br_metro' as const,
+    branchMetroPalette: 'duotone' as const,
+    branchMetroTrainPulse: false,
+  };
+  const roundTripped = JSON.parse(JSON.stringify(metroPreset)) as typeof metroPreset;
+  assert.deepEqual(roundTripped, metroPreset);
+  assert.equal(resolveBranchMetroTrainPulse(roundTripped), false);
+});
+
+test('Stats ("أرقام") mode: number parsing, quick-paste parser, regions, scheduling, hold extension, format/odometer anti-jitter, and export filename', () => {
+  // 1) Parsing Arabic-Indic, Latin, commas, negative, decimals, compact words
+  assert.equal(parseStatsNumberValue('1,250.5'), 1250.5);
+  assert.equal(parseStatsNumberValue('١٬٢٥٠٫٥'), 1250.5);
+  assert.equal(parseStatsNumberValue('-42.8%'), -42.8);
+  assert.equal(parseStatsNumberValue('  2.5 مليون  '), 2500000);
+  assert.equal(parseStatsNumberValue('12 ألف'), 12000);
+
+  // 2) Quick-paste parser: tab & comma & Arabic comma, empty lines ignored, max 8 vs 12 for num_line
+  const rawPaste = `
+    المبيعات\t١٬٥٠٠\t+12%
+    
+    الإيرادات, 2400.75, -3.5%
+    العملاء، 840
+    
+  `;
+  const parsedStd = parseQuickPasteStatsRows(rawPaste, 8);
+  assert.equal(parsedStd.length, 3);
+  assert.equal(parsedStd[0].label, 'المبيعات');
+  assert.equal(parsedStd[0].value, 1500);
+  assert.equal(parsedStd[0].delta, '+12%');
+  assert.equal(parsedStd[1].value, 2400.75);
+  assert.equal(parsedStd[1].delta, '-3.5%');
+  assert.equal(parsedStd[2].value, 840);
+
+  const manyLines = Array.from({ length: 14 }, (_, i) => `بند ${i + 1}, ${(i + 1) * 10}`).join('\n');
+  assert.equal(parseQuickPasteStatsRows(manyLines, 8).length, 8);
+  assert.equal(parseQuickPasteStatsRows(manyLines, 12).length, 12);
+
+  // 3) Position boxes (16:9 and 9:16, left/right fallback in 9:16)
+  const center16 = getStatsPositionBox('center', '16:9', 1920, 1080);
+  assert.equal(Math.round((center16.boxWidth / 1920) * 100), 80);
+  assert.equal(Math.round((center16.boxHeight / 1080) * 100), 80);
+
+  const top16 = getStatsPositionBox('top', '16:9', 1920, 1080);
+  assert.equal(Math.round((top16.boxHeight / 1080) * 100), 30);
+
+  const bottom16 = getStatsPositionBox('bottom', '16:9', 1920, 1080);
+  assert.equal(Math.round((bottom16.boxHeight / 1080) * 100), 30);
+  assert.ok(bottom16.boxY > top16.boxY);
+
+  const right16 = getStatsPositionBox('right', '16:9', 1920, 1080);
+  const left16 = getStatsPositionBox('left', '16:9', 1920, 1080);
+  assert.equal(Math.round((right16.boxWidth / 1920) * 100), 44);
+  assert.equal(Math.round((right16.boxHeight / 1080) * 100), 84);
+  assert.ok(left16.boxX < right16.boxX);
+
+  const full16 = getStatsPositionBox('fullscreen', '16:9', 1920, 1080);
+  assert.equal(Math.round((full16.boxX / 1920) * 100), 6);
+  assert.equal(Math.round((full16.boxWidth / 1920) * 100), 88);
+
+  const right916 = getStatsPositionBox('right', '9:16', 1080, 1920);
+  const center916 = getStatsPositionBox('center', '9:16', 1080, 1920);
+  assert.equal(right916.boxX, center916.boxX);
+  assert.equal(right916.boxWidth, center916.boxWidth);
+
+  // 4) Schedule, fixed intro/exit (0.6s/0.6s), and minimum >=0.8s visibility hold extension
+  const schedDefault = computeStatsSchedule(
+    DEFAULT_STATS_ROWS,
+    DEFAULT_STATS_TIMING,
+    'num_bars'
+  );
+  assert.equal(schedDefault.introDuration, STATS_INTRO_DURATION);
+  assert.equal(schedDefault.exitDuration, STATS_EXIT_DURATION);
+  assert.equal(schedDefault.rowTimes.length, DEFAULT_STATS_ROWS.length);
+  assert.equal(schedDefault.countEnd.length, DEFAULT_STATS_ROWS.length);
+  assert.ok(
+    schedDefault.exitStart - schedDefault.lastCountEnd >= STATS_MIN_VISIBILITY_AFTER_COUNT - 1e-6
+  );
+
+  // Sequence mode spaces counters out sequentially
+  const schedSeq = computeStatsSchedule(
+    DEFAULT_STATS_ROWS,
+    { countDuration: 1.5, rowStagger: 0.25, endHold: 2.0 },
+    'num_counter',
+    'sequence'
+  );
+  assert.ok(schedSeq.rowTimes[1] > schedSeq.countEnd[0]);
+  assert.ok(schedSeq.rowTimes[2] > schedSeq.countEnd[1]);
+
+  // Tiny hold triggers >=0.8s auto-extension with Arabic explanation
+  const schedExtended = computeStatsSchedule(
+    DEFAULT_STATS_ROWS,
+    { countDuration: 1.8, rowStagger: 0.25, endHold: 0.2 },
+    'num_bars'
+  );
+  assert.ok(schedExtended.holdExtended);
+  assert.ok(schedExtended.extendedReasonAr && schedExtended.extendedReasonAr.length > 0);
+  assert.ok(
+    schedExtended.exitStart - schedExtended.lastCountEnd >= STATS_MIN_VISIBILITY_AFTER_COUNT - 1e-6
+  );
+
+  // Effective timeline aligns with computeStatsSchedule
+  const effStats = getEffectiveTimeline(
+    { enterDuration: 0.8, holdDuration: 2.5, exitDuration: 0.6, autoHold: false },
+    '',
+    'stats',
+    0.35,
+    getTypingConfigForCustomization({
+      mode: 'stats',
+      styleId: 'num_bars',
+      statsStyleId: 'num_bars',
+      accentColor: '#38BDF8',
+      quoteFontOverride: '',
+      authorFontOverride: '',
+      fontSizeMultiplier: 1,
+      format: '16:9',
+      position: 'center',
+      greenScreen: true,
+      backgroundMode: 'green',
+      seed: 1,
+      minimalShape: 'arch',
+      statsRows: DEFAULT_STATS_ROWS,
+      statsTiming: DEFAULT_STATS_TIMING,
+    })
+  );
+  assert.equal(effStats.enter, STATS_INTRO_DURATION);
+  assert.equal(effStats.exit, STATS_EXIT_DURATION);
+  assert.ok(Math.abs(effStats.total - schedDefault.totalDuration) < 1e-4);
+
+  // 5) Formatting & compact scale lock + odometer slot box invariant (zero horizontal width jitter)
+  const fmtCompact = {
+    unit: 'ريال',
+    unitPosition: 'suffix' as const,
+    decimals: 1 as const,
+    digits: 'western' as const,
+    thousandsSeparator: true,
+    compact: true,
+  };
+  const midParts = formatStatsValueParts(125000, fmtCompact, 2500000);
+  const finalParts = formatStatsValueParts(2500000, fmtCompact, 2500000);
+  // Locked to مليون throughout count (targetValue = 2.5M)
+  assert.equal(midParts.compactSuffix, 'مليون');
+  assert.equal(finalParts.compactSuffix, 'مليون');
+  assert.equal(finalParts.digitsStr, '2.5');
+
+  const arabParts = formatStatsValueParts(12450, {
+    ...DEFAULT_STATS_FORMAT,
+    digits: 'arabic-indic',
+    decimals: 2,
+    thousandsSeparator: true,
+  });
+  assert.ok(/[٠-٩]/.test(arabParts.digitsStr));
+  assert.ok(!/[0-9]/.test(arabParts.digitsStr));
+
+  // Measure horizontal box width across odometer progress 0 -> 1
+  const odoWidths: number[] = [];
+  for (const p of [0, 0.15, 0.45, 0.82, 1.0]) {
+    const odoCtx = createMockCanvasContextForChat();
+    const res = drawOdometerValue(
+      odoCtx,
+      987654,
+      p,
+      {
+        unit: '%',
+        unitPosition: 'suffix',
+        decimals: 0,
+        digits: 'western',
+        thousandsSeparator: true,
+        compact: false,
+      },
+      {
+        x: 960,
+        y: 540,
+        fontSize: 64,
+        fontFamily: 'Cairo',
+        color: '#FFFFFF',
+        bgMode: 'style',
+        alpha: 1,
+      }
+    );
+    odoWidths.push(Number(res.totalWidth.toFixed(2)));
+  }
+  assert.equal(new Set(odoWidths).size, 1, `Odometer slot box width must stay invariant (got ${odoWidths.join(', ')})`);
+
+  // Verify drawOdometerValue only draws single chars for digits/punct and never splits Arabic unit words
+  const odoTextCtx = createMockCanvasContextForChat();
+  const odoDrawn: string[] = [];
+  const origOdoFill = odoTextCtx.fillText.bind(odoTextCtx);
+  odoTextCtx.fillText = (text: string, x: number, y: number, mw?: number) => {
+    odoDrawn.push(String(text));
+    return origOdoFill(text, x, y, mw);
+  };
+  drawOdometerValue(
+    odoTextCtx,
+    4500000,
+    0.63,
+    fmtCompact,
+    {
+      x: 960,
+      y: 540,
+      fontSize: 54,
+      fontFamily: 'Cairo',
+      color: '#FFFFFF',
+      bgMode: 'style',
+      alpha: 1,
+    }
+  );
+  assert.ok(odoDrawn.some((t) => t === 'مليون'), 'Compact Arabic word must be drawn whole');
+  assert.ok(odoDrawn.some((t) => t === 'ريال'), 'Arabic unit must be drawn whole');
+  for (const txt of odoDrawn) {
+    if (/[\u0621-\u064A]/.test(txt)) {
+      assert.ok(txt.trim().length > 1, `Odometer must never split Arabic letters (got "${txt}")`);
+    }
+  }
+
+  // 6) Export filename & green clash detection
+  const fnStats = buildExportFileName(
+    {
+      mode: 'stats',
+      styleId: 'num_donut',
+      statsStyleId: 'num_donut',
+      format: '16:9',
+      position: 'bottom',
+      backgroundMode: 'green',
+      greenScreen: true,
+      accentColor: '#38BDF8',
+      quoteFontOverride: '',
+      authorFontOverride: '',
+      fontSizeMultiplier: 1,
+      seed: 12,
+      minimalShape: 'arch',
+    },
+    '1080p',
+    'mp4'
+  );
+  assert.equal(fnStats, 'stats-num_donut-green-bottom-1080p.mp4');
+
+  const greenClashCustom: StyleCustomization = {
+    mode: 'stats',
+    styleId: 'num_bars',
+    statsStyleId: 'num_bars',
+    accentColor: '#22C55E',
+    keywordColor: '#FACC15',
+    quoteFontOverride: '',
+    authorFontOverride: '',
+    fontSizeMultiplier: 1,
+    format: '16:9',
+    position: 'center',
+    greenScreen: true,
+    backgroundMode: 'green',
+    seed: 1,
+    minimalShape: 'arch',
+    statsRows: [{ id: 'g1', label: 'أ', value: 10, color: '#10B981' }],
+  };
+  assert.equal(hasStatsGreenColorClash(greenClashCustom), true);
+  assert.equal(
+    resolveStatRowColor({ id: 'g1', label: 'أ', value: 10, color: '#22C55E' }, 0, greenClashCustom, 'green').toUpperCase() !== '#22C55E',
+    true
+  );
+});
+
+test('Stats ("أرقام") mode: all 6 styles, both formats, positions, all 3 backgrounds, edge datasets, SFX tick-count/statHit, and preset persistence', () => {
+  assert.equal(STATS_STYLES_LIST.length, 6);
+  const expectedIds: StatsStyleId[] = [
+    'num_counter',
+    'num_rings',
+    'num_bars',
+    'num_line',
+    'num_donut',
+    'num_kpi',
+  ];
+  assert.deepEqual(
+    STATS_STYLES_LIST.map((s) => s.id),
+    expectedIds
+  );
+
+  // Edge datasets: 1 row, 3 rows with diacritics + 2-line keyword title, 8 rows, 12 rows (num_line), huge numbers + decimals + negative deltas
+  const datasets: { name: string; title: string; source: string; rows: StatsRowItem[]; compact?: boolean; decimals?: 0 | 1 | 2; digits?: 'western' | 'arabic-indic' }[] = [
+    {
+      name: '1 row single KPI',
+      title: 'مُؤَشِّرُ *الأَدَاءِ* الرَّئِيسِيِّ',
+      source: 'المصدر: التقرير المالي ٢٠٢٥',
+      rows: [{ id: 'one', label: 'مُعَدَّلُ الإِنْجَازِ', value: 94.5, delta: '+8.2%' }],
+      decimals: 1,
+    },
+    {
+      name: '3 rows Arabic diacritics & multi-line keyword',
+      title: 'نَتَائِجُ *التَّحَوُّلِ الرَّقْمِيِّ الشَّامِلِ وَالمُسْتَدَامِ* خِلَالَ العَامِ',
+      source: 'المصدر: إِحْصَاءَاتُ القِطَاعِ',
+      rows: [
+        { id: 'd1', label: 'نُمُوُّ المَبِيعَاتِ', value: 2450000, delta: '+24%' },
+        { id: 'd2', label: 'الِاحْتِفَاظُ بِالعُمَلَاءِ', value: 89.25, delta: '+5%' },
+        { id: 'd3', label: 'كَلْفَةُ الِاسْتِحْوَاذِ', value: 142000, delta: '-11%' },
+      ],
+      compact: true,
+      decimals: 2,
+      digits: 'arabic-indic',
+    },
+    {
+      name: '8 rows dense breakdown',
+      title: 'توزيع *الإيرادات* حسب القطاعات',
+      source: 'بيانات الربع الرابع',
+      rows: Array.from({ length: 8 }, (_, idx) => ({
+        id: `r8-${idx}`,
+        label: `القطاع رقم ${idx + 1}`,
+        value: (8 - idx) * 145 + 90,
+        delta: idx % 2 === 0 ? `+${idx + 3}%` : `-${idx + 1}%`,
+      })),
+    },
+  ];
+
+  const twelvePoints: StatsRowItem[] = Array.from({ length: 12 }, (_, idx) => ({
+    id: `m-${idx + 1}`,
+    label: `ش${idx + 1}`,
+    value: 120 + Math.round(Math.sin(idx * 0.7) * 55 + idx * 18),
+    delta: idx === 11 ? '+32%' : undefined,
+  }));
+
+  const formats: ('16:9' | '9:16')[] = ['16:9', '9:16'];
+  const timelineCfg: TimelineConfig = { enterDuration: 0.6, holdDuration: 2.5, exitDuration: 0.6, autoHold: false };
+
+  for (const styleId of expectedIds) {
+    const meta = getStyleMetadata(styleId);
+    assert.deepEqual(meta.supportedBackgrounds, ['style', 'green', 'black']);
+    assert.equal(meta.recommendedBackground, 'style');
+    assert.ok(meta.lightPalette?.textPrimary && meta.lightPalette?.accent);
+
+    const testRowsSets =
+      styleId === 'num_line'
+        ? [...datasets, { name: '12 points line chart', title: 'تطور *الأداء* الشهري', source: '١٢ شهراً', rows: twelvePoints }]
+        : datasets;
+
+    for (const fmt of formats) {
+      const size = getRenderSize(fmt, '1080p');
+      const positions: PhrasePosition[] =
+        fmt === '16:9'
+          ? ['fullscreen', 'center', 'top', 'bottom', 'right', 'left']
+          : ['fullscreen', 'center', 'top', 'bottom'];
+
+      for (const pos of positions) {
+        for (const bg of ['style', 'green', 'black'] as BackgroundMode[]) {
+          // Non-fullscreen style check only matters for UI; pure renderer supports all combinations cleanly
+          for (const ds of testRowsSets) {
+            const fillTexts: string[] = [];
+            const fillStyles: string[] = [];
+            let maxBlur = 0;
+            let curBlur = 0;
+            let curFill: unknown = '';
+            const ctx = createMockCanvasContextForChat();
+            const origFillText = ctx.fillText.bind(ctx);
+            ctx.fillText = (text: string, x: number, y: number, mw?: number) => {
+              fillTexts.push(String(text));
+              return origFillText(text, x, y, mw);
+            };
+            Object.defineProperty(ctx, 'shadowBlur', {
+              get: () => curBlur,
+              set: (v: number) => {
+                curBlur = v;
+                if (v > maxBlur) maxBlur = v;
+              },
+              configurable: true,
+            });
+            Object.defineProperty(ctx, 'fillStyle', {
+              get: () => curFill,
+              set: (v: unknown) => {
+                curFill = v;
+                if (typeof v === 'string') fillStyles.push(v);
+              },
+              configurable: true,
+            });
+
+            const custom: StyleCustomization = {
+              mode: 'stats',
+              styleId,
+              statsStyleId: styleId,
+              accentColor: '#38BDF8',
+              keywordColor: '#FDE047',
+              quoteFontOverride: '',
+              authorFontOverride: '',
+              fontSizeMultiplier: 1,
+              format: fmt,
+              position: pos,
+              greenScreen: bg === 'green',
+              backgroundMode: bg,
+              seed: 2025,
+              minimalShape: 'arch',
+              statsTitle: ds.title,
+              statsSource: ds.source,
+              statsRows: ds.rows,
+              statsFormat: {
+                ...DEFAULT_STATS_FORMAT,
+                compact: Boolean(ds.compact),
+                decimals: ds.decimals ?? 0,
+                digits: ds.digits ?? 'western',
+              },
+              statsTiming: DEFAULT_STATS_TIMING,
+              statsPalette: STATS_PALETTES[1].id,
+              statsCounterLayout: ds.rows.length > 1 ? 'grid' : 'sequence',
+              statsRingsConcentric: ds.rows.length <= 4,
+              statsBarsSortDesc: styleId === 'num_bars',
+              statsLineFlipAxis: false,
+            };
+
+            const contentObj: QuoteContent = {
+              quoteText: '',
+              authorName: '',
+              subtitle: '',
+              photoSource: null,
+              photoId: 'default',
+              crop: { zoom: 1, offsetX: 0, offsetY: 0 },
+              quotationMarks: 'none',
+              statsTitle: ds.title,
+              statsSource: ds.source,
+              statsRows: ds.rows,
+              statsFormat: custom.statsFormat,
+              statsTiming: custom.statsTiming,
+            };
+
+            const events = getStatsEventTimes(ctx, contentObj, custom, size, styleId);
+            assert.equal(events.enterStart, 0.05);
+            assert.equal(events.rowTimes?.length, ds.rows.length);
+            assert.equal(events.countEnd?.length, ds.rows.length);
+            assert.ok(Array.isArray(events.keywordTimes));
+
+            const globalEvents = getEventTimes({
+              ctx,
+              content: contentObj,
+              timeline: timelineCfg,
+              custom,
+              viewport: size,
+            });
+            assert.equal(globalEvents.rowTimes?.length, ds.rows.length);
+            assert.equal(globalEvents.countEnd?.length, ds.rows.length);
+
+            const sched = computeStatsSchedule(
+              ds.rows,
+              DEFAULT_STATS_TIMING,
+              styleId,
+              custom.statsCounterLayout
+            );
+            // Render intro, active count, settled hold, and exit
+            for (const sampleT of [
+              0.25,
+              sched.rowTimes[0] + 0.65,
+              sched.exitStart - 0.35,
+              sched.totalDuration - 0.15,
+            ]) {
+              renderQuoteFrame(ctx, sampleT, contentObj, timelineCfg, custom, size);
+            }
+
+            if (bg === 'green') {
+              assert.equal(
+                maxBlur,
+                0,
+                `${styleId} (${fmt}/${pos}) green mode must enforce shadowBlur === 0 (got ${maxBlur})`
+              );
+              assert.ok(
+                fillStyles.some((s) => s.toUpperCase() === '#00FF00'),
+                `${styleId} green mode must paint flat #00FF00`
+              );
+            } else if (bg === 'black') {
+              assert.ok(
+                fillStyles.some((s) => s.toUpperCase() === '#000000'),
+                `${styleId} black mode must paint flat #000000`
+              );
+            }
+
+            for (const txt of fillTexts) {
+              if (/[\u0621-\u064A]/.test(txt)) {
+                assert.ok(
+                  txt.trim().length > 1,
+                  `${styleId} Arabic text must never split into single characters (got "${txt}")`
+                );
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Verify resolveStatsStyleId fallback and SFX tick-count + statHit graph scheduling
+  assert.equal(resolveStatsStyleId('invalid_id'), 'num_counter');
+  assert.equal(resolveStatsStyleId('num_kpi'), 'num_kpi');
+
+  let statsOscCount = 0;
+  const mockAudioCtxForStats = {
+    sampleRate: 48000,
+    currentTime: 0,
+    destination: {} as AudioDestinationNode,
+    createGain: () => ({
+      gain: { value: 1, setValueAtTime: () => {}, exponentialRampToValueAtTime: () => {}, linearRampToValueAtTime: () => {} },
+      connect: () => {},
+      disconnect: () => {},
+    }),
+    createOscillator: () => {
+      statsOscCount++;
+      return {
+        type: 'sine',
+        frequency: { value: 440, setValueAtTime: () => {}, exponentialRampToValueAtTime: () => {} },
+        connect: () => {},
+        disconnect: () => {},
+        start: () => {},
+        stop: () => {},
+      };
+    },
+    createBiquadFilter: () => ({
+      type: 'bandpass',
+      frequency: { value: 1000, setValueAtTime: () => {}, exponentialRampToValueAtTime: () => {}, linearRampToValueAtTime: () => {} },
+      Q: { value: 1, setValueAtTime: () => {}, exponentialRampToValueAtTime: () => {}, linearRampToValueAtTime: () => {} },
+      connect: () => {},
+      disconnect: () => {},
+    }),
+    createBuffer: (_c: number, len: number) => ({
+      getChannelData: () => new Float32Array(len),
+    }),
+    createBufferSource: () => ({
+      buffer: null,
+      connect: () => {},
+      disconnect: () => {},
+      start: () => {},
+      stop: () => {},
+    }),
+    createConvolver: () => ({
+      buffer: null,
+      normalize: true,
+      connect: () => {},
+      disconnect: () => {},
+    }),
+    createWaveShaper: () => ({
+      curve: null,
+      connect: () => {},
+      disconnect: () => {},
+    }),
+  } as unknown as AudioContext;
+
+  const statsEvents = {
+    enterStart: 0.6,
+    keywordTimes: [0.6],
+    rowTimes: [0.6, 0.85, 1.1],
+    countEnd: [2.4, 2.65, 2.9],
+  };
+
+  const tickGraph = buildSfxGraph(
+    mockAudioCtxForStats,
+    {
+      enabled: true,
+      type: 'tick-count',
+      volume: 0.7,
+      offset: 0,
+      keywordHit: true,
+      itemHit: false,
+      statHit: false,
+    },
+    statsEvents,
+    42,
+    0
+  );
+  assert.equal(typeof tickGraph.stop, 'function');
+  assert.ok(statsOscCount > 5, `Expected tick-count oscillators > 5, got ${statsOscCount}`);
+  tickGraph.stop();
+
+  const beforeStatHitOsc = statsOscCount;
+  const statHitGraph = buildSfxGraph(
+    mockAudioCtxForStats,
+    {
+      enabled: true,
+      type: 'whoosh',
+      volume: 0.7,
+      offset: 0,
+      keywordHit: false,
+      itemHit: false,
+      statHit: true,
+    },
+    statsEvents,
+    42,
+    0
+  );
+  assert.ok(statsOscCount > beforeStatHitOsc, 'statHit toggle must schedule per-row oscillators');
+  statHitGraph.stop();
+
+  // Preset & JSON round-trip preserves all Stats fields
+  const statsPreset = {
+    mode: 'stats' as const,
+    statsStyleId: 'num_line' as StatsStyleId,
+    statsTitle: DEFAULT_STATS_TITLE,
+    statsSource: DEFAULT_STATS_SOURCE,
+    statsRows: twelvePoints.slice(0, 5).map(({ id, label, value }) => ({ id, label, value })),
+    statsFormat: { ...DEFAULT_STATS_FORMAT, unit: '$', unitPosition: 'prefix' as const, decimals: 2 as const, compact: true },
+    statsTiming: { countDuration: 2.2, rowStagger: 0.3, endHold: 3.0 },
+    statsPalette: 'sunset' as const,
+    statsCounterLayout: 'grid' as const,
+    statsRingsConcentric: true,
+    statsBarsSortDesc: true,
+    statsLineFlipAxis: true,
+  };
+  const roundTripped = JSON.parse(JSON.stringify(statsPreset)) as typeof statsPreset;
+  assert.deepEqual(roundTripped, statsPreset);
+});
+
+test('Stats ("أرقام") mode: scale invariance across thumbnail (0.15), preview (2/3), 1080p (1), and 4K (2)', () => {
+  const styles: StatsStyleId[] = [
+    'num_counter',
+    'num_rings',
+    'num_bars',
+    'num_line',
+    'num_donut',
+    'num_kpi',
+  ];
+  const timelineCfg: TimelineConfig = { enterDuration: 0.6, holdDuration: 2.5, exitDuration: 0.6, autoHold: false };
+
+  const captureDrawSignature = (styleId: StatsStyleId, format: '16:9' | '9:16', size: {
+    width: number;
+    height: number;
+    baseWidth: number;
+    baseHeight: number;
+    scale: number;
+  }) => {
+    const ctx = createMockCanvasContextForChat();
+    const scales: [number, number][] = [];
+    const fillRects: [number, number, number, number][] = [];
+    const textCalls: { text: string; x: number; y: number }[] = [];
+
+    const origScale = ctx.scale.bind(ctx);
+    ctx.scale = (sx: number, sy: number) => {
+      scales.push([Number(sx.toFixed(4)), Number(sy.toFixed(4))]);
+      return origScale(sx, sy);
+    };
+    const origFillRect = ctx.fillRect.bind(ctx);
+    ctx.fillRect = (x: number, y: number, w: number, h: number) => {
+      fillRects.push([Math.round(x), Math.round(y), Math.round(w), Math.round(h)]);
+      return origFillRect(x, y, w, h);
+    };
+    const origFillText = ctx.fillText.bind(ctx);
+    ctx.fillText = (text: string, x: number, y: number, mw?: number) => {
+      textCalls.push({ text: String(text), x: Math.round(x), y: Math.round(y) });
+      return origFillText(text, x, y, mw);
+    };
+
+    const custom: StyleCustomization = {
+      mode: 'stats',
+      styleId,
+      statsStyleId: styleId,
+      accentColor: '#38BDF8',
+      keywordColor: '#FDE047',
+      quoteFontOverride: '',
+      authorFontOverride: '',
+      fontSizeMultiplier: 1,
+      format,
+      position: 'fullscreen',
+      greenScreen: false,
+      backgroundMode: 'style',
+      seed: 42,
+      minimalShape: 'arch',
+      statsTitle: DEFAULT_STATS_TITLE,
+      statsSource: DEFAULT_STATS_SOURCE,
+      statsRows: DEFAULT_STATS_ROWS,
+      statsFormat: DEFAULT_STATS_FORMAT,
+      statsTiming: DEFAULT_STATS_TIMING,
+      statsPalette: 'aurora',
+      statsCounterLayout: 'grid',
+      statsRingsConcentric: false,
+      statsBarsSortDesc: false,
+      statsLineFlipAxis: false,
+    };
+
+    const contentObj: QuoteContent = {
+      quoteText: '',
+      authorName: '',
+      subtitle: '',
+      photoSource: null,
+      photoId: 'default',
+      crop: { zoom: 1, offsetX: 0, offsetY: 0 },
+      quotationMarks: 'none',
+      statsTitle: DEFAULT_STATS_TITLE,
+      statsSource: DEFAULT_STATS_SOURCE,
+      statsRows: DEFAULT_STATS_ROWS,
+      statsFormat: DEFAULT_STATS_FORMAT,
+      statsTiming: DEFAULT_STATS_TIMING,
+    };
+
+    const events = getStatsEventTimes(ctx, contentObj, custom, size, styleId);
+    renderQuoteFrame(ctx, 2.8, contentObj, timelineCfg, custom, size);
+
+    return { scales, fillRects, textCalls, events };
+  };
+
+  const size1080 = { width: 1920, height: 1080, baseWidth: 1920, baseHeight: 1080, scale: 1 };
+  const sizeThumb = { width: 288, height: 162, baseWidth: 1920, baseHeight: 1080, scale: 288 / 1920 };
+  const sizePreview = { width: 1280, height: 720, baseWidth: 1920, baseHeight: 1080, scale: 1280 / 1920 };
+  const size4k = { width: 3840, height: 2160, baseWidth: 1920, baseHeight: 1080, scale: 2 };
+
+  for (const styleId of styles) {
+    const ref = captureDrawSignature(styleId, '16:9', size1080);
+    for (const [label, testSize] of [
+      ['thumb', sizeThumb],
+      ['preview', sizePreview],
+      ['4k', size4k],
+    ] as const) {
+      const cur = captureDrawSignature(styleId, '16:9', testSize);
+      // Background fillRect must always cover full 1920x1080 logical canvas
+      assert.ok(
+        cur.fillRects.some(([x, y, w, h]) => x === 0 && y === 0 && w === 1920 && h === 1080),
+        `${styleId} (${label}) background fillRect must cover full 1920x1080 base canvas (got ${JSON.stringify(cur.fillRects)})`
+      );
+      // Master renderQuoteFrame applies ctx.scale(size.scale, size.scale) once
+      assert.deepEqual(
+        cur.scales[0],
+        [Number(testSize.scale.toFixed(4)), Number(testSize.scale.toFixed(4))],
+        `${styleId} (${label}) must scale ctx once by ${testSize.scale}`
+      );
+      // Every text draw coordinate & event timestamp must be identical in logical base space
+      assert.deepEqual(cur.textCalls, ref.textCalls, `${styleId} (${label}) text coordinates must stay scale-invariant`);
+      assert.deepEqual(cur.events, ref.events, `${styleId} (${label}) event timings must stay scale-invariant`);
+    }
+
+    // 9:16 preview (540x960) vs 1080x1920
+    const refVert = captureDrawSignature(styleId, '9:16', {
+      width: 1080,
+      height: 1920,
+      baseWidth: 1080,
+      baseHeight: 1920,
+      scale: 1,
+    });
+    const prevVert = captureDrawSignature(styleId, '9:16', {
+      width: 540,
+      height: 960,
+      baseWidth: 1080,
+      baseHeight: 1920,
+      scale: 0.5,
+    });
+    assert.ok(
+      prevVert.fillRects.some(([x, y, w, h]) => x === 0 && y === 0 && w === 1080 && h === 1920),
+      `${styleId} (9:16 preview) background fillRect must cover 1080x1920`
+    );
+    assert.deepEqual(prevVert.textCalls, refVert.textCalls, `${styleId} (9:16 preview) must match 1080x1920 text coordinates`);
+  }
+});
+
+test('Stats ("أرقام") odometer reel: smooth higher-digit waterfall transitions, zero hanging, and smooth tail to final value', () => {
+  // 1) Balanced ease-out curve reaches 1.0 smoothly without tail cliff
+  assert.equal(computeOdometerEase(0), 0);
+  assert.equal(computeOdometerEase(1), 1);
+  let prevEase = 0;
+  for (let i = 1; i <= 100; i++) {
+    const cur = computeOdometerEase(i / 100);
+    assert.ok(cur >= prevEase && cur <= 1, `Ease must be monotonic in [0,1] (step ${i})`);
+    prevEase = cur;
+  }
+
+  // 2) For target=84: tens digit (p=1) rolls smoothly across [0..0.9] and rests at '8' (frac=0) by u=0.90
+  const tensMid = computeOdometerDigitSlot(84, 0.35, 1, 0);
+  assert.ok(tensMid.wholeQ >= 1 && tensMid.wholeQ <= 7);
+  assert.ok(tensMid.frac > 0 && tensMid.frac < 1, 'Tens digit should roll smoothly mid-count rather than teleporting');
+
+  const tensSettled = computeOdometerDigitSlot(84, 0.9, 1, 0);
+  assert.equal(tensSettled.glyphDigitA, 8);
+  assert.equal(tensSettled.glyphDigitB, null);
+  assert.equal(tensSettled.frac, 0);
+
+  // 3) For target=1250: thousands digit (p=3) glides smoothly from empty (null -> 1) instead of popping in 1 frame
+  const thouEarly = computeOdometerDigitSlot(1250, 0.2, 3, 0);
+  assert.equal(thouEarly.glyphDigitA, null);
+  assert.equal(thouEarly.glyphDigitB, 1);
+  assert.ok(thouEarly.frac > 0.1 && thouEarly.frac < 0.95);
+
+  const thouDone = computeOdometerDigitSlot(1250, 0.76, 3, 0);
+  assert.equal(thouDone.glyphDigitA, 1);
+  assert.equal(thouDone.glyphDigitB, null);
+  assert.equal(thouDone.frac, 0);
+
+  // 4) Smoothness check across 60fps frames for 195 (hundreds & tens never jump >1 digit cleanly without rolling)
+  for (const p of [1, 2]) {
+    let prevTotal = 0;
+    for (let f = 1; f <= 108; f++) {
+      const u = f / 108;
+      const st = computeOdometerDigitSlot(195, u, p, 0);
+      const pos = st.wholeQ + st.frac;
+      assert.ok(pos >= prevTotal - 1e-6, `Reel p=${p} must advance monotonically (frame ${f})`);
+      assert.ok(pos - prevTotal < 0.85, `Reel p=${p} must not teleport multiple digits in one frame (delta=${pos - prevTotal})`);
+      prevTotal = pos;
+    }
+  }
+
+  // 5) Draw calls for target=75.4 (displayed 75) across late tail u=[0.90..1.0] keep tens digit '7' rock-solid at y=540
+  for (const u of [0.9, 0.95, 0.98, 0.995, 1.0]) {
+    const odoCtx = createMockCanvasContextForChat();
+    const drawn: { text: string; y: number }[] = [];
+    const origFill = odoCtx.fillText.bind(odoCtx);
+    odoCtx.fillText = (text: string, x: number, y: number, mw?: number) => {
+      drawn.push({ text: String(text), y: Number(y.toFixed(2)) });
+      return origFill(text, x, y, mw);
+    };
+    drawOdometerValue(
+      odoCtx,
+      75.4,
+      u,
+      { ...DEFAULT_STATS_FORMAT, unit: '%', decimals: 0 },
+      { x: 960, y: 540, fontSize: 100, fontFamily: 'Cairo', color: '#FFFFFF', bgMode: 'style' }
+    );
+    const sevenCall = drawn.find((d) => d.text === '7');
+    assert.ok(sevenCall, `Expected tens digit '7' at u=${u}`);
+    assert.equal(sevenCall!.y, 540, `Tens digit '7' must stay centered at u=${u} (got y=${sevenCall!.y})`);
+    assert.ok(!drawn.some((d) => d.text === '6'), `Must never overshoot to '6' via toFixed mismatch (u=${u})`);
+  }
+});
+
+test('Lower Thirds ("شرائط العناوين"): schedule, anchors, safe boxes, caching, SFX, green clash, and export filename', () => {
+  // 1) All 6 Lower Third styles are registered with valid configs
+  assert.equal(LOWERTHIRD_STYLES_LIST.length, 6);
+  const expectedLtIds: LowerThirdStyleId[] = [
+    'lt_bar',
+    'lt_glass',
+    'lt_blocks',
+    'lt_minimal',
+    'lt_news',
+    'lt_ink',
+  ];
+  assert.deepEqual(
+    LOWERTHIRD_STYLES_LIST.map((s) => s.id),
+    expectedLtIds
+  );
+  assert.equal(resolveLowerThirdStyleId('nonexistent_lt'), 'lt_bar');
+  assert.equal(resolveLowerThirdStyleId('lt_news'), 'lt_news');
+
+  for (const id of expectedLtIds) {
+    const meta = getStyleMetadata(id);
+    assert.equal(meta.mode, 'lowerthird');
+    assert.equal(meta.recommendedBackground, 'green');
+    assert.ok(meta.lightPalette?.textPrimary && meta.lightPalette?.accent);
+    if (id === 'lt_ink') {
+      assert.deepEqual(meta.supportedBackgrounds, ['style', 'green']);
+    } else {
+      assert.deepEqual(meta.supportedBackgrounds, ['style', 'green', 'black']);
+    }
+  }
+
+  // 2) Default schedule (Enter 0.7s, Hold 4.0s, Exit 0.6s -> 5.3s) & staggered order
+  const defaultSched = computeLowerThirdSchedule(
+    DEFAULT_LT_MAIN_TEXT,
+    DEFAULT_LT_SECONDARY_TEXT,
+    DEFAULT_LT_TAG_TEXT,
+    DEFAULT_LT_TIMING,
+    'lt_bar'
+  );
+  assert.equal(defaultSched.enterDuration, 0.7);
+  assert.equal(defaultSched.holdDuration, 4.0);
+  assert.equal(defaultSched.exitDuration, 0.6);
+  assert.equal(defaultSched.totalDuration, 5.3);
+  assert.ok(defaultSched.shapeStart < defaultSched.avatarStart);
+  assert.ok(defaultSched.avatarStart < defaultSched.tagStart);
+  assert.ok(defaultSched.tagStart < defaultSched.mainTextStart);
+  assert.ok(defaultSched.mainTextStart < defaultSched.secondaryTextStart);
+
+  // 3) Auto hold (~0.3s per word, min 2.5s) & custom total duration override
+  assert.equal(computeLowerThirdAutoHold('أحمد', 'مخرج', ''), 2.5);
+  assert.ok(
+    computeLowerThirdAutoHold(
+      'كلمات كثيرة جداً لاختبار حساب الثبات التلقائي',
+      'مع سطر وصف طويل يضم عدة كلمات إضافية لضمان تجاوز الحد الأدنى',
+      'شارة'
+    ) > 3.5
+  );
+  const autoSched = computeLowerThirdSchedule(
+    'عنوان طويل يحوي سبع كلمات عربية جميلة',
+    'وصف إضافي يمتد لسبع كلمات أخرى واضحة',
+    'معلومة',
+    { ...DEFAULT_LT_TIMING, autoHold: true },
+    'lt_glass'
+  );
+  assert.ok(autoSched.holdDuration >= 2.5);
+
+  const customTotalSched = computeLowerThirdSchedule(
+    DEFAULT_LT_MAIN_TEXT,
+    DEFAULT_LT_SECONDARY_TEXT,
+    DEFAULT_LT_TAG_TEXT,
+    { ...DEFAULT_LT_TIMING, customDurationEnabled: true, customDuration: 8.5 },
+    'lt_blocks'
+  );
+  assert.equal(customTotalSched.totalDuration, 8.5);
+  assert.equal(customTotalSched.holdDuration, 7.2);
+
+  // 4) getEffectiveTimeline & getTypingConfigForCustomization respect lowerthird mode
+  const ltCustom: StyleCustomization = {
+    mode: 'lowerthird',
+    styleId: 'lt_news',
+    ltStyleId: 'lt_news',
+    ltType: 'info',
+    ltAnchor: 'bottom-right',
+    ltBox: DEFAULT_LT_BOX_16_9,
+    ltMainText: 'تغطية *خاصة*',
+    ltSecondaryText: 'بث مباشر لمتابعة أحدث التطورات التقنية والاقتصادية',
+    ltTagText: 'عاجل',
+    ltChapterNumber: DEFAULT_LT_CHAPTER,
+    ltTiming: { ...DEFAULT_LT_TIMING, customDurationEnabled: true, customDuration: 7.0 },
+    format: '16:9',
+    position: 'center',
+    backgroundMode: 'green',
+    greenScreen: true,
+    accentColor: '#EF4444',
+    ltSecondaryColor: '#0F172A',
+    keywordColor: '#FDE047',
+    quoteFontOverride: '',
+    authorFontOverride: '',
+    fontSizeMultiplier: 1,
+    seed: 101,
+    minimalShape: 'arch',
+  };
+  const effLt = getEffectiveTimeline(
+    { enterDuration: 0.7, holdDuration: 4.0, exitDuration: 0.6, autoHold: false },
+    '',
+    'lowerthird',
+    0,
+    getTypingConfigForCustomization(ltCustom)
+  );
+  assert.equal(effLt.total, 7.0);
+
+  // 5) 9-point anchors & clamp/snap/resize stay strictly inside 6%-94% safe margins
+  const anchors: Exclude<LowerThirdAnchor, 'custom'>[] = [
+    'top-right',
+    'top-center',
+    'top-left',
+    'middle-right',
+    'middle-center',
+    'middle-left',
+    'bottom-right',
+    'bottom-center',
+    'bottom-left',
+  ];
+  const ltTypes: LowerThirdType[] = ['name_role', 'chapter', 'opening', 'info'];
+  for (const fmt of ['16:9', '9:16'] as const) {
+    for (const tp of ltTypes) {
+      for (const anchor of anchors) {
+        const box = getLowerThirdBoxForAnchor(anchor, fmt, tp);
+        assert.ok(box.x >= 6 && box.y >= 6, `${fmt}/${tp}/${anchor} must stay >= 6%`);
+        assert.ok(
+          box.x + box.w <= 94.01 && box.y + box.h <= 94.01,
+          `${fmt}/${tp}/${anchor} must stay <= 94%`
+        );
+      }
+    }
+  }
+  const snappedBox = snapLowerThirdBoxToGuides({ x: 6.5, y: 74, w: 46, h: 18 }, false, 1.0);
+  assert.equal(snappedBox.snappedSafeLeft, true);
+  assert.equal(snappedBox.box.x, 6);
+  const resizedBox = resizeLowerThirdBoxFromCorner(DEFAULT_LT_BOX_16_9, 'nw', -10, -4, false, false);
+  assert.ok(resizedBox.w > DEFAULT_LT_BOX_16_9.w && resizedBox.x >= 6);
+
+  // 6) Green screen color clash & export filename format
+  assert.equal(
+    hasLowerThirdGreenColorClash({
+      accentColor: '#22C55E',
+      secondaryColor: '#0F172A',
+      keywordColor: '#FDE047',
+    }).hasClash,
+    true
+  );
+  assert.equal(
+    hasLowerThirdGreenColorClash({
+      accentColor: '#38BDF8',
+      secondaryColor: '#10B981',
+      keywordColor: '#FDE047',
+    }).hasClash,
+    true
+  );
+  assert.equal(
+    hasLowerThirdGreenColorClash({
+      accentColor: '#38BDF8',
+      secondaryColor: '#0F172A',
+      keywordColor: '#FDE047',
+    }).hasClash,
+    false
+  );
+
+  const fnLt = buildExportFileName(ltCustom, '1080p', 'mp4');
+  assert.equal(fnLt, 'lowerthird-lt_news-info-green-bottom-right-1080p.mp4');
+
+  // 7) Offscreen cache helpers: lt_minimal blurred sprites & lt_news ticker strip
+  const blurSprites = getCachedLtBlurredLineSprites({
+    text: 'طارق المنصور',
+    lineWidth: 260,
+    lineRightX: 860,
+    lineLeftX: 600,
+    words: [
+      { text: 'طارق', isKeyword: false, x: 860, width: 110, fontSize: 42 },
+      { text: 'المنصور', isKeyword: true, x: 730, width: 140, fontSize: 42 },
+    ],
+    fontFamily: 'Cairo',
+    fontWeight: 700,
+    fontSize: 42,
+    direction: 'rtl',
+    textColor: '#F8FAFC',
+    keywordColor: '#FDE047',
+  });
+  assert.equal(blurSprites.canvases.length, 6);
+  assert.equal(blurSprites.radii[0], 0);
+
+  const tickerStrip = getCachedLtTickerStrip({
+    text: 'شريط معلومة إخباري طويل يتحرك بسلاسة من اليمين إلى اليسار',
+    fontFamily: 'Cairo',
+    fontWeight: 700,
+    fontSize: 24,
+    textColor: '#F8FAFC',
+    keywordColor: '#FDE047',
+    separatorColor: '#EF4444',
+    direction: 'rtl',
+  });
+  assert.ok(tickerStrip.stripWidth > 0 && tickerStrip.stripHeight > 0);
+
+  // 8) SFX 'swipe' + optional tagHit graph scheduling
+  let ltOscCount = 0;
+  const mockAudioCtxForLt = {
+    sampleRate: 48000,
+    currentTime: 0,
+    destination: {} as AudioDestinationNode,
+    createGain: () => ({
+      gain: { value: 1, setValueAtTime: () => {}, exponentialRampToValueAtTime: () => {}, linearRampToValueAtTime: () => {} },
+      connect: () => {},
+      disconnect: () => {},
+    }),
+    createOscillator: () => {
+      ltOscCount++;
+      return {
+        type: 'sine',
+        frequency: { value: 440, setValueAtTime: () => {}, exponentialRampToValueAtTime: () => {} },
+        connect: () => {},
+        disconnect: () => {},
+        start: () => {},
+        stop: () => {},
+      };
+    },
+    createBiquadFilter: () => ({
+      type: 'bandpass',
+      frequency: { value: 1000, setValueAtTime: () => {}, exponentialRampToValueAtTime: () => {}, linearRampToValueAtTime: () => {} },
+      Q: { value: 1, setValueAtTime: () => {}, exponentialRampToValueAtTime: () => {}, linearRampToValueAtTime: () => {} },
+      connect: () => {},
+      disconnect: () => {},
+    }),
+    createBuffer: (_c: number, len: number) => ({
+      getChannelData: () => new Float32Array(len),
+    }),
+    createBufferSource: () => ({
+      buffer: null,
+      connect: () => {},
+      disconnect: () => {},
+      start: () => {},
+      stop: () => {},
+    }),
+    createConvolver: () => ({
+      buffer: null,
+      normalize: true,
+      connect: () => {},
+      disconnect: () => {},
+    }),
+    createWaveShaper: () => ({
+      curve: null,
+      connect: () => {},
+      disconnect: () => {},
+    }),
+  } as unknown as AudioContext;
+
+  const ltGraph = buildSfxGraph(
+    mockAudioCtxForLt,
+    {
+      enabled: true,
+      type: 'swipe',
+      volume: 0.65,
+      offset: 0,
+      keywordHit: true,
+      itemHit: false,
+      tagHit: true,
+    },
+    { enterStart: 0.05, keywordTimes: [0.3], textTimes: [0.25, 0.38], tagTime: 0.19 },
+    77,
+    0
+  );
+  assert.ok(ltOscCount >= 2, `Expected swipe + tagHit/keywordHit oscillators >= 2 (got ${ltOscCount})`);
+  ltGraph.stop();
+});
+
+test('Lower Thirds ("شرائط العناوين"): all 6 styles x 4 types render cleanly without splitting Arabic, per-frame ctx.filter, or green-screen shadowBlur', () => {
+  const ltStyles: LowerThirdStyleId[] = [
+    'lt_bar',
+    'lt_glass',
+    'lt_blocks',
+    'lt_minimal',
+    'lt_news',
+    'lt_ink',
+  ];
+  const ltTypes: LowerThirdType[] = ['name_role', 'chapter', 'opening', 'info'];
+  const edgeScenarios = [
+    {
+      name: 'short 2 words, no tag/avatar',
+      main: 'أحمد *سالم*',
+      sec: 'مخرج سينمائي',
+      tag: '',
+      avatarEnabled: false,
+      mirror: false,
+    },
+    {
+      name: 'long tashkeel name & role',
+      main: 'د. عَبْدُ *الرَّحْمٰنِ* المَنْصُورِ الحُسَيْنِي',
+      sec: 'رَئِيسُ قِسْمِ الدِّرَاسَاتِ *الِاسْتِرَاتِيجِيَّةِ* وَالمُسْتَقْبَلِيَّةِ',
+      tag: 'ضيف',
+      avatarEnabled: true,
+      mirror: false,
+    },
+    {
+      name: 'mirrored long ticker/line',
+      main: 'التَّحَوُّلُ *الرَّقْمِيُّ*',
+      sec: 'تقرير متكامل يستعرض أبرز المؤشرات والنمو المتسارع في التقنيات الإبداعية الحديثة',
+      tag: 'معلومة',
+      avatarEnabled: true,
+      mirror: true,
+    },
+  ];
+
+  const baseTimeline: TimelineConfig = {
+    enterDuration: 0.7,
+    holdDuration: 4.0,
+    exitDuration: 0.6,
+    autoHold: false,
+  };
+
+  for (const styleId of ltStyles) {
+    const meta = getStyleMetadata(styleId);
+    const bgs = meta.supportedBackgrounds || ['style', 'green'];
+    for (const fmt of ['16:9', '9:16'] as const) {
+      const size = getRenderSize(fmt, '1080p');
+      for (const ltType of ltTypes) {
+        for (const bg of bgs) {
+          for (const sc of edgeScenarios) {
+            const fillTexts: string[] = [];
+            const fillStyles: string[] = [];
+            let maxBlur = 0;
+            let curBlur = 0;
+            let curFill: unknown = '';
+            let filterUsedInRender = false;
+            const ctx = createMockCanvasContextForChat();
+            const origFillText = ctx.fillText.bind(ctx);
+            ctx.fillText = (text: string, x: number, y: number, mw?: number) => {
+              fillTexts.push(String(text));
+              return origFillText(text, x, y, mw);
+            };
+            Object.defineProperty(ctx, 'shadowBlur', {
+              get: () => curBlur,
+              set: (v: number) => {
+                curBlur = v;
+                if (v > maxBlur) maxBlur = v;
+              },
+              configurable: true,
+            });
+            Object.defineProperty(ctx, 'fillStyle', {
+              get: () => curFill,
+              set: (v: unknown) => {
+                curFill = v;
+                if (typeof v === 'string') fillStyles.push(v);
+              },
+              configurable: true,
+            });
+            Object.defineProperty(ctx, 'filter', {
+              get: () => 'none',
+              set: (v: string) => {
+                if (v && v !== 'none') filterUsedInRender = true;
+              },
+              configurable: true,
+            });
+
+            const anchor: LowerThirdAnchor = ltType === 'opening' ? 'middle-center' : 'bottom-right';
+            const ltBox = getLowerThirdBoxForAnchor(anchor, fmt, ltType);
+            const custom: StyleCustomization = {
+              mode: 'lowerthird',
+              styleId,
+              ltStyleId: styleId,
+              ltType,
+              ltMainText: sc.main,
+              ltSecondaryText: sc.sec,
+              ltTagText: sc.tag,
+              ltChapterNumber: '٠٤',
+              ltAnchor: anchor,
+              ltBox,
+              ltMirror: sc.mirror,
+              ltAvatarEnabled: sc.avatarEnabled,
+              ltAvatarShape: 'rounded',
+              ltTiming: DEFAULT_LT_TIMING,
+              ltSecondaryColor: '#0F172A',
+              accentColor: meta.defaultAccent,
+              keywordColor: meta.defaultKeywordColor || '#FDE047',
+              quoteFontOverride: '',
+              authorFontOverride: '',
+              fontSizeMultiplier: 1.0,
+              format: fmt,
+              position: 'center',
+              backgroundMode: bg,
+              greenScreen: bg === 'green',
+              seed: 2026,
+              minimalShape: 'arch',
+            };
+            const content: QuoteContent = {
+              quoteText: '',
+              authorName: '',
+              subtitle: '',
+              photoSource: null,
+              photoId: 'default',
+              crop: { zoom: 1, offsetX: 0, offsetY: 0 },
+              quotationMarks: 'none',
+              ltType,
+              ltMainText: sc.main,
+              ltSecondaryText: sc.sec,
+              ltTagText: sc.tag,
+              ltChapterNumber: '٠٤',
+              ltAvatarEnabled: sc.avatarEnabled,
+              ltAvatarShape: 'rounded',
+            };
+
+            const ev = getSceneEventTimes(ctx, content, baseTimeline, custom, size);
+            assert.equal(ev.enterStart, 0.08);
+            assert.ok(Array.isArray(ev.textTimes) && ev.textTimes.length >= 1);
+            assert.ok(Array.isArray(ev.keywordTimes));
+
+            // Sample entrance, full visibility hold, and exit
+            for (const sampleT of [0.35, 2.2, 5.0]) {
+              renderQuoteFrame(ctx, sampleT, content, baseTimeline, custom, size);
+            }
+
+            if (styleId === 'lt_minimal') {
+              assert.equal(
+                filterUsedInRender,
+                false,
+                'lt_minimal must never invoke per-frame ctx.filter during render'
+              );
+            }
+            if (bg === 'green') {
+              assert.equal(maxBlur, 0, `${styleId} (${fmt}/${ltType}) green mode must have shadowBlur === 0`);
+              assert.ok(
+                fillStyles.some((s) => s.toUpperCase() === '#00FF00'),
+                `${styleId} green mode must fill #00FF00`
+              );
+            }
+            for (const txt of fillTexts) {
+              if (/[\u0621-\u064A]/.test(txt)) {
+                assert.ok(
+                  txt.trim().length > 1,
+                  `${styleId} (${sc.name}) must never split Arabic into characters (got "${txt}")`
+                );
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Scale invariance check: lt_bar at 1080p vs thumbnail vs 4K
+  const refSize = getRenderSize('16:9', '1080p');
+  const thumbSize = { width: 288, height: 162, baseWidth: 1920, baseHeight: 1080, scale: 288 / 1920 };
+  const sampleLtCustom: StyleCustomization = {
+    mode: 'lowerthird',
+    styleId: 'lt_bar',
+    ltStyleId: 'lt_bar',
+    ltType: 'name_role',
+    ltMainText: DEFAULT_LT_MAIN_TEXT,
+    ltSecondaryText: DEFAULT_LT_SECONDARY_TEXT,
+    ltTagText: DEFAULT_LT_TAG_TEXT,
+    ltAnchor: 'bottom-right',
+    ltBox: DEFAULT_LT_BOX_16_9,
+    format: '16:9',
+    position: 'center',
+    backgroundMode: 'green',
+    greenScreen: true,
+    accentColor: '#38BDF8',
+    ltSecondaryColor: '#0F172A',
+    keywordColor: '#FDE047',
+    quoteFontOverride: '',
+    authorFontOverride: '',
+    fontSizeMultiplier: 1,
+    seed: 1042,
+    minimalShape: 'arch',
+  };
+  const sampleLtContent: QuoteContent = {
+    quoteText: '',
+    authorName: '',
+    subtitle: '',
+    photoSource: null,
+    photoId: 'default',
+    crop: { zoom: 1, offsetX: 0, offsetY: 0 },
+    quotationMarks: 'none',
+    ltType: 'name_role',
+    ltMainText: DEFAULT_LT_MAIN_TEXT,
+    ltSecondaryText: DEFAULT_LT_SECONDARY_TEXT,
+    ltTagText: DEFAULT_LT_TAG_TEXT,
+  };
+  const captureCoords = (sz: typeof refSize) => {
+    const ctx = createMockCanvasContextForChat();
+    const coords: { t: string; x: number; y: number }[] = [];
+    const orig = ctx.fillText.bind(ctx);
+    ctx.fillText = (text: string, x: number, y: number, mw?: number) => {
+      coords.push({ t: String(text), x: Math.round(x), y: Math.round(y) });
+      return orig(text, x, y, mw);
+    };
+    renderQuoteFrame(ctx, 2.0, sampleLtContent, baseTimeline, sampleLtCustom, sz);
+    return coords;
+  };
+  assert.deepEqual(captureCoords(thumbSize), captureCoords(refSize));
+});
+
+test('Quiz ("سؤال واختيارات") mode: parser, markers, schedule, getQuizEventTimes, green-mode safety & blue swap, all 5 styles/positions/formats/scenarios, and SFX graph', () => {
+  // 1) Registry completeness & fallback
+  assert.equal(QUIZ_STYLES_LIST.length, 5);
+  const expectedQuizIds: QuizStyleId[] = [
+    'quiz_stage',
+    'quiz_cards',
+    'quiz_blocks',
+    'quiz_paper',
+    'quiz_cinema',
+  ];
+  for (const id of expectedQuizIds) {
+    assert.ok(QUIZ_STYLES_LIST.some((s) => s.id === id), `Missing quiz style ${id}`);
+    const meta = getStyleMetadata(id);
+    assert.equal(meta.mode, 'quiz');
+  }
+  assert.equal(resolveQuizStyleId('nonexistent_quiz'), 'quiz_stage');
+  assert.equal(resolveQuizStyleId('quiz_paper'), 'quiz_paper');
+  // Paper style excludes Black mode; all others support style/green/black
+  assert.deepEqual(getStyleMetadata('quiz_paper').supportedBackgrounds, ['style', 'green']);
+  assert.deepEqual(getStyleMetadata('quiz_stage').supportedBackgrounds, ['style', 'green', 'black']);
+
+  // 2) Quick-paste parser: * start & ✓ end, multi-question blocks, preserves *keyword* inside question
+  const quickPasteSingle = [
+    'ما هي *أسرع* طريقة لنقل البيانات؟',
+    'ألياف ضوئية ✓',
+    'شبكة سلكية عادية',
+    '*موجات راديو قصيرة',
+  ].join('\n');
+  const parsedOne = parseQuickPasteQuizText(quickPasteSingle);
+  assert.equal(parsedOne.length, 1);
+  assert.equal(parsedOne[0].questionText, 'ما هي *أسرع* طريقة لنقل البيانات؟');
+  assert.equal(parsedOne[0].options.length, 3);
+  assert.equal(parsedOne[0].options[0], 'ألياف ضوئية');
+  assert.equal(parsedOne[0].correctIndex, 0);
+
+  const quickPasteMulti = [
+    'السؤال الأول: عاصمة *الإمارات*؟',
+    'دبي',
+    '*أبوظبي',
+    'الشارقة',
+    '',
+    'السؤال الثاني: أكبر كوكب؟',
+    'الأرض',
+    'المريخ',
+    'المشتري ✓',
+    'زحل',
+  ].join('\n');
+  const parsedMulti = parseQuickPasteQuizText(quickPasteMulti);
+  assert.equal(parsedMulti.length, 2);
+  assert.equal(parsedMulti[0].correctIndex, 1);
+  assert.equal(parsedMulti[1].correctIndex, 2);
+  assert.equal(parsedMulti[1].options.length, 4);
+
+  // Max 5 questions clamping
+  const sixQuestions = Array.from({ length: 6 }, (_, i) => ({
+    ...DEFAULT_QUIZ_QUESTIONS[0],
+    id: `qq-${i}`,
+  }));
+  assert.equal(sanitizeQuizQuestions(sixQuestions).length, MAX_QUIZ_QUESTIONS);
+
+  // 3) Markers (arabic-letters / latin-letters / numbers)
+  assert.equal(formatQuizMarker(0, 'arabic-letters'), 'أ');
+  assert.equal(formatQuizMarker(3, 'arabic-letters'), 'د');
+  assert.equal(formatQuizMarker(0, 'latin-letters'), 'A');
+  assert.equal(formatQuizMarker(2, 'latin-letters'), 'C');
+  assert.equal(formatQuizMarker(0, 'numbers'), '1');
+  assert.equal(formatQuizMarker(3, 'numbers'), '4');
+
+  // 4) Position boxes: fullscreen vs compact (center/right/left/bottom) & 9:16 left/right fallback
+  const full16 = getQuizPositionBox('fullscreen', '16:9', 1920, 1080);
+  const center16 = getQuizPositionBox('center', '16:9', 1920, 1080);
+  const right16 = getQuizPositionBox('right', '16:9', 1920, 1080);
+  const left16 = getQuizPositionBox('left', '16:9', 1920, 1080);
+  const bottom16 = getQuizPositionBox('bottom', '16:9', 1920, 1080);
+  assert.ok(full16.boxWidth > center16.boxWidth);
+  assert.ok(right16.boxX > left16.boxX);
+  assert.ok(bottom16.boxY > center16.boxY);
+  const right916 = getQuizPositionBox('right', '9:16', 1080, 1920);
+  const center916 = getQuizPositionBox('center', '9:16', 1080, 1920);
+  assert.deepEqual(right916, center916);
+
+  // 5) Schedule, timeline, and event times (1 and 5 questions, countdown 3s..20s, suspense beat)
+  const fiveQuestions: QuizQuestionItem[] = Array.from({ length: 5 }, (_, i) => ({
+    id: `q-${i + 1}`,
+    questionText: `السؤال رقم ${i + 1}: ما هو *الجواب* الصحيح؟`,
+    options: ['الخيار الأول', 'الخيار الثاني', 'الخيار الثالث', 'الخيار الرابع'],
+    correctIndex: i % 4,
+    explanation: `توضيح مختصر للسؤال ${i + 1}.`,
+    category: 'ثقافة عامة',
+  }));
+  const sched5 = computeQuizSchedule(fiveQuestions, {
+    countdownDuration: 8,
+    suspenseDuration: 0.9,
+    revealHold: 3,
+    optionStagger: 0.5,
+  });
+  assert.equal(sched5.questions.length, 5);
+  assert.equal(sched5.questionTransition, QUIZ_QUESTION_TRANSITION_SEC);
+  for (let i = 1; i < sched5.questions.length; i++) {
+    assert.ok(
+      Math.abs(
+        sched5.questions[i].startTime -
+          (sched5.questions[i - 1].revealHoldEnd + QUIZ_QUESTION_TRANSITION_SEC * 0.5)
+      ) < 1e-6
+    );
+  }
+  const eff5 = getEffectiveTimeline(
+    { enterDuration: 0.6, holdDuration: 2, exitDuration: 0.6, autoHold: false },
+    '',
+    'quiz',
+    0.35,
+    { quizQuestions: fiveQuestions, quizTiming: DEFAULT_QUIZ_TIMING }
+  );
+  assert.ok(Math.abs(eff5.total - sched5.totalDuration) < 1e-4);
+
+  // Motion phases as a pure function of t
+  const sched1 = computeQuizSchedule([fiveQuestions[0]], DEFAULT_QUIZ_TIMING);
+  const q0 = sched1.questions[0];
+  const sampleCustom: StyleCustomization = {
+    mode: 'quiz',
+    styleId: 'quiz_stage',
+    quizStyleId: 'quiz_stage',
+    quizQuestions: [fiveQuestions[0]],
+    quizTiming: DEFAULT_QUIZ_TIMING,
+    quizMarkerType: 'arabic-letters',
+    quizShowProgress: true,
+    quizCorrectColor: '#22C55E',
+    quizWrongColor: '#EF4444',
+    format: '16:9',
+    position: 'fullscreen',
+    backgroundMode: 'style',
+    greenScreen: false,
+    accentColor: '#38BDF8',
+    keywordColor: '#FDE047',
+    quoteFontOverride: '',
+    authorFontOverride: '',
+    fontSizeMultiplier: 1,
+    minimalShape: 'arch',
+    seed: 55,
+  };
+  const countdownMidState = evaluateQuizFrameAtTime(q0.countdownEnd - 1.5, sampleCustom);
+  assert.equal(countdownMidState.isCountdownActive, true);
+  assert.equal(countdownMidState.isFinal3Sec, true);
+  assert.equal(countdownMidState.isSuspense, false);
+  assert.equal(countdownMidState.isRevealed, false);
+
+  const suspenseState = evaluateQuizFrameAtTime(q0.countdownEnd + 0.3, sampleCustom);
+  assert.equal(suspenseState.isSuspense, true);
+  assert.equal(suspenseState.isRevealed, false);
+  assert.ok(suspenseState.suspenseDimAlpha > 0);
+
+  const revealState = evaluateQuizFrameAtTime(q0.revealTime + 0.5, sampleCustom);
+  assert.equal(revealState.isRevealed, true);
+  assert.ok(revealState.confettiTimeSec >= 0.49);
+  assert.ok(revealState.explanationAlpha > 0);
+
+  // Export filename convention
+  const fnQuiz = buildExportFileName(
+    {
+      ...sampleCustom,
+      styleId: 'quiz_cards',
+      quizStyleId: 'quiz_cards',
+      position: 'right',
+      backgroundMode: 'green',
+      greenScreen: true,
+    },
+    '1080p',
+    'mp4',
+    'q2'
+  );
+  assert.equal(fnQuiz, 'quiz-quiz_cards-green-right-1080p-q2.mp4');
+
+  // 6) Green mode safety: #22C55E auto-swaps to #2F6BFF, non-green correct keeps color
+  assert.equal(resolveQuizGreenSafeCorrectColor('#22C55E', 'green'), '#2F6BFF');
+  assert.equal(resolveQuizGreenSafeCorrectColor('#F59E0B', 'green'), '#F59E0B');
+  assert.equal(resolveQuizGreenSafeCorrectColor('#22C55E', 'style'), '#22C55E');
+  const greenClashCheck = hasQuizGreenColorClash({
+    correctColor: '#22C55E',
+    wrongColor: '#EF4444',
+    accentColor: '#38BDF8',
+    keywordColor: '#FDE047',
+  });
+  assert.equal(greenClashCheck.correctSwappedToBlue, true);
+  assert.equal(greenClashCheck.hasOtherGreenClash, false);
+
+  // 7) Render all 5 styles x 2 formats x positions x allowed bgs x tricky scenarios
+  const createMockQuizImage = (w: number, h: number) => ({
+    width: w,
+    height: h,
+    getContext: () => createMockCanvasContextForChat(),
+  });
+
+  const quizScenarios: {
+    name: string;
+    questions: QuizQuestionItem[];
+    marker: QuizMarkerType;
+    withImage?: boolean;
+  }[] = [
+    {
+      name: 'default 4 options with Arabic question + explanation',
+      questions: DEFAULT_QUIZ_QUESTIONS.slice(0, 2),
+      marker: 'arabic-letters',
+    },
+    {
+      name: '2 options + latin markers',
+      questions: [
+        {
+          id: 'q-2opt',
+          questionText: 'هل *البرمجة* تحتاج ممارسة يومية؟',
+          options: ['نعم بالتأكيد', 'لا على الإطلاق'],
+          correctIndex: 0,
+          explanation: 'الممارسة المستمرة تصقل المهارة.',
+          category: 'سؤال سريع',
+        },
+      ],
+      marker: 'latin-letters',
+    },
+    {
+      name: 'long diacritics + mixed bidi Latin/digits + keyword split across lines',
+      questions: [
+        {
+          id: 'q-diac',
+          questionText:
+            'فِي التَّحَوُّلِ الرَّقْمِيِّ الحَدِيثِ، أَيُّ *مِعْيَارٍ هَنْدَسِيٍّ وَتَقْنِيٍّ مُتَكَامِلٍ* يُحَقِّقُ أَدَاءَ 60fps بِدَقَّةِ 4K؟',
+          options: [
+            'مُحَرِّكُ WebCodecs API المُسَرَّعُ عَتَادِيّاً 2026',
+            'التَّصْيِيرُ البَرْمَجِيُّ البَطِيءُ CPU Render',
+            'الْمِلَفَّاتُ غَيْرُ الْمَضْغُوطَةِ RAW 100%',
+            'تَعْطِيلُ المُزَامَنَةِ كُلِّيّاً',
+          ],
+          correctIndex: 0,
+          explanation: 'يدعم WebCodecs API ترميز H.264 بسلاسة وسرعة فائقة.',
+          category: 'هندسة الفيديو',
+        },
+      ],
+      marker: 'numbers',
+    },
+    {
+      name: 'question with optional image + no explanation + no category',
+      questions: [
+        {
+          id: 'q-img',
+          questionText: 'ما المعلم الظاهر في *الصورة* أعلاه؟',
+          options: ['قبة الصخرة', 'مكتبة الإسكندرية', 'برج خليفة'],
+          correctIndex: 1,
+          explanation: '',
+          category: '',
+        },
+      ],
+      marker: 'arabic-letters',
+      withImage: true,
+    },
+  ];
+
+  const quizPositions: PhrasePosition[] = ['fullscreen', 'center', 'right', 'left', 'bottom'];
+  const formats: ('16:9' | '9:16')[] = ['16:9', '9:16'];
+  const baseTl: TimelineConfig = { enterDuration: 0.6, holdDuration: 2, exitDuration: 0.6, autoHold: false };
+
+  for (const styleId of expectedQuizIds) {
+    const meta = getStyleMetadata(styleId);
+    const bgs = meta.supportedBackgrounds || ['style', 'green', 'black'];
+
+    for (const fmt of formats) {
+      const baseW = fmt === '16:9' ? 1920 : 1080;
+      const baseH = fmt === '16:9' ? 1080 : 1920;
+      const sz = { width: baseW, height: baseH, baseWidth: baseW, baseHeight: baseH, scale: 1 };
+
+      for (const pos of quizPositions) {
+        if (fmt === '9:16' && (pos === 'left' || pos === 'right')) continue;
+
+        for (const bg of bgs) {
+          if (pos !== 'fullscreen' && bg === 'style') continue;
+
+          for (const sc of quizScenarios) {
+            const ctx = createMockCanvasContextForChat();
+            const fillStyles: string[] = [];
+            const fillTexts: string[] = [];
+            let maxBlur = 0;
+
+            const origFillRect = ctx.fillRect.bind(ctx);
+            ctx.fillRect = (x: number, y: number, w: number, h: number) => {
+              if (typeof ctx.fillStyle === 'string') fillStyles.push(ctx.fillStyle);
+              return origFillRect(x, y, w, h);
+            };
+            const origFill = ctx.fill.bind(ctx);
+            ctx.fill = () => {
+              if (typeof ctx.fillStyle === 'string') fillStyles.push(ctx.fillStyle);
+              return origFill();
+            };
+            const origStroke = ctx.stroke.bind(ctx);
+            ctx.stroke = () => {
+              if (typeof ctx.strokeStyle === 'string') fillStyles.push(ctx.strokeStyle);
+              return origStroke();
+            };
+            const origFillText = ctx.fillText.bind(ctx);
+            ctx.fillText = (text: string, x: number, y: number, mw?: number) => {
+              fillTexts.push(String(text));
+              return origFillText(text, x, y, mw);
+            };
+            let blurVal = 0;
+            Object.defineProperty(ctx, 'shadowBlur', {
+              get: () => blurVal,
+              set: (v: number) => {
+                blurVal = v;
+                if (v > maxBlur) maxBlur = v;
+              },
+              configurable: true,
+            });
+
+            const quizTiming = {
+              countdownDuration: 4,
+              optionStagger: 0.35,
+              suspenseDuration: 0.7,
+              revealHold: 2.2,
+              questionTransition: 0.6,
+            };
+            const custom: StyleCustomization = {
+              mode: 'quiz',
+              styleId,
+              quizStyleId: styleId,
+              quizQuestions: sc.questions,
+              quizTiming,
+              quizMarkerType: sc.marker,
+              quizShowProgress: true,
+              quizCorrectColor: '#22C55E',
+              quizWrongColor: '#EF4444',
+              format: fmt,
+              position: pos,
+              backgroundMode: bg,
+              greenScreen: bg === 'green',
+              accentColor: meta.defaultAccent,
+              keywordColor: meta.defaultKeywordColor || '#FDE047',
+              quoteFontOverride: '',
+              authorFontOverride: '',
+              fontSizeMultiplier: 1,
+              minimalShape: 'arch',
+              seed: 919,
+            };
+
+            const q0Id = sc.questions[0].id;
+            const contentObj: QuoteContent = {
+              quoteText: '',
+              authorName: '',
+              subtitle: '',
+              photoSource: null,
+              photoId: 'default',
+              crop: { zoom: 1, offsetX: 0, offsetY: 0 },
+              quotationMarks: 'none',
+              quizQuestions: sc.questions,
+              quizMedia: sc.withImage
+                ? {
+                    [q0Id]: {
+                      source: createMockQuizImage(1200, 700) as unknown as HTMLCanvasElement,
+                      id: 'mock-quiz-img',
+                      crop: { zoom: 1, offsetX: 0, offsetY: 0 },
+                    },
+                  }
+                : undefined,
+            };
+
+            const sched = computeQuizSchedule(sc.questions, quizTiming);
+            const qEvents = getSceneEventTimes(ctx, contentObj, baseTl, custom, sz);
+            assert.equal(qEvents.questionTimes?.length, sc.questions.length);
+            assert.equal(qEvents.suspenseTimes?.length, sc.questions.length);
+            assert.equal(qEvents.revealTimes?.length, sc.questions.length);
+            assert.ok((qEvents.tickTimes?.[0]?.length ?? 0) >= 4);
+
+            // Sample countdown, suspense, and reveal frames
+            const qFirst = sched.questions[0];
+            for (const sampleT of [
+              qFirst.countdownStart + 0.5,
+              qFirst.countdownEnd + 0.2,
+              qFirst.revealTime + 0.45,
+            ]) {
+              renderQuoteFrame(ctx, sampleT, contentObj, baseTl, custom, sz);
+            }
+
+            if (bg === 'green') {
+              assert.equal(maxBlur, 0, `${styleId} (${fmt}/${pos}) green mode must have shadowBlur === 0`);
+              assert.ok(
+                fillStyles.some((s) => s.toUpperCase() === '#00FF00'),
+                `${styleId} green mode must paint #00FF00`
+              );
+              // Should have replaced #22C55E with royal blue #2F6BFF on reveal
+              assert.ok(
+                fillStyles.some((s) => s.toUpperCase() === '#2F6BFF'),
+                `${styleId} green mode must swap green correct highlight to #2F6BFF`
+              );
+            }
+
+            for (const txt of fillTexts) {
+              // Option markers may be single letter أ/ب/ج/د; words in questions/options must not split Arabic into single chars
+              if (/[\u0621-\u064A]/.test(txt) && !['أ', 'ب', 'ج', 'د', 'أ.', 'ب.', 'ج.', 'د.'].includes(txt.trim())) {
+                assert.ok(
+                  txt.trim().length > 1,
+                  `${styleId} (${sc.name}) must never split Arabic into single characters (got "${txt}")`
+                );
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // 8) SFX graph for Quiz schedules countdown ticks, option whoosh, suspense swell, and reveal chime
+  const mockAudioCtxForQuiz = (() => {
+    let createdOsc = 0;
+    let startedNodes = 0;
+    const makeParam = () => ({
+      setValueAtTime: () => {},
+      linearRampToValueAtTime: () => {},
+      exponentialRampToValueAtTime: () => {},
+    });
+    const makeGain = () => ({
+      gain: Object.assign(makeParam(), { value: 1 }),
+      connect: () => {},
+      disconnect: () => {},
+    });
+    return {
+      ctx: {
+        currentTime: 0,
+        sampleRate: 44100,
+        destination: {},
+        createGain: makeGain,
+        createOscillator: () => {
+          createdOsc++;
+          return {
+            type: 'sine',
+            frequency: makeParam(),
+            connect: () => {},
+            start: () => {
+              startedNodes++;
+            },
+            stop: () => {},
+          };
+        },
+        createBiquadFilter: () => ({
+          type: 'lowpass',
+          frequency: makeParam(),
+          Q: makeParam(),
+          connect: () => {},
+        }),
+        createConvolver: () => ({
+          buffer: null,
+          connect: () => {},
+        }),
+        createBuffer: (_ch: number, len: number) => ({
+          duration: len / 44100,
+          getChannelData: () => new Float32Array(len),
+        }),
+        createBufferSource: () => ({
+          buffer: null,
+          connect: () => {},
+          start: () => {
+            startedNodes++;
+          },
+          stop: () => {},
+        }),
+      } as unknown as BaseAudioContext,
+      stats: () => ({ createdOsc, startedNodes }),
+    };
+  })();
+
+  const quizEventsForSfx = getSceneEventTimes(
+    createMockCanvasContextForChat(),
+    {
+      quoteText: '',
+      authorName: '',
+      subtitle: '',
+      photoSource: null,
+      photoId: 'default',
+      crop: { zoom: 1, offsetX: 0, offsetY: 0 },
+      quotationMarks: 'none',
+      quizQuestions: DEFAULT_QUIZ_QUESTIONS,
+    },
+    baseTl,
+    {
+      ...sampleCustom,
+      quizQuestions: DEFAULT_QUIZ_QUESTIONS,
+    },
+    getRenderSize('16:9', '1080p')
+  );
+
+  buildSfxGraph(
+    mockAudioCtxForQuiz.ctx,
+    {
+      enabled: true,
+      type: 'quiz',
+      volume: 0.6,
+      offset: 0,
+      keywordHit: true,
+      quizTickHit: true,
+      quizOptionWhoosh: true,
+      quizSuspenseSwell: true,
+      quizRevealChime: true,
+    },
+    quizEventsForSfx,
+    42,
+    0
+  );
+  const sfxStats = mockAudioCtxForQuiz.stats();
+  assert.ok(sfxStats.createdOsc >= 10, `Expected Quiz SFX to schedule countdown ticks + chimes (got ${sfxStats.createdOsc})`);
+  assert.ok(sfxStats.startedNodes >= 10);
+});
 
 
 
