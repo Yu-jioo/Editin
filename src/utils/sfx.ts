@@ -1,14 +1,21 @@
 import { ALL_FORMATS, AudioBufferSink, BlobSource, Input } from 'mediabunny';
 import {
+  FlyerCreatureId,
   FlyerCricketPresetId,
-  SceneEventTimes,
-  SfxSettings,
-  SfxType,
+  SoundEvent,
+  SoundEventType,
+  SoundPrimitiveId,
+  SoundPrimitiveLayer,
+  SoundSettings,
+  SoundVariant,
   StyleCustomization,
+  StyleSfxEventSpec,
+  StyleSfxProfile,
   VideoEndBehavior,
 } from '../types';
-import { clamp } from './math';
+import { clamp, isPointsStaticRevealActive } from './math';
 import { combineSeed, mulberry32 } from './random';
+import { DEFAULT_SOUND_SETTINGS, getSoundEventCategory } from './soundProfiles';
 
 export interface FlyerCricketPresetMeta {
   id: FlyerCricketPresetId;
@@ -81,6 +88,7 @@ export function hasFlyerCricketAudio(
   custom?: Partial<StyleCustomization>
 ): boolean {
   if (!isFlyerAudioCustomization(custom)) return false;
+  if (isPointsStaticRevealActive(custom as StyleCustomization)) return false;
   if (!custom?.flyerCricketEnabled) return false;
   return resolveFlyerCricketVolume(custom.flyerCricketVolume) > 0.005;
 }
@@ -135,1253 +143,818 @@ function createSeededReverbImpulse(
 }
 
 /**
- * Schedules a single synthesized sound effect ('whoosh' | 'impact' | 'whoosh-impact' | 'pop')
- * into `destination` at `triggerTime` (relative to audioCtx.currentTime).
+ * -3 dBFS peak target ceiling (10^(-3/20)) to guarantee zero clipping.
  */
-function scheduleSingleSfxAtTime(
-  audioCtx: BaseAudioContext,
-  destination: AudioNode,
-  sfxType: SfxType,
-  triggerTime: number,
-  gainLevel: number,
-  noiseBuffer: AudioBuffer,
-  reverbBuffer: AudioBuffer,
-  activeNodes: AudioScheduledSourceNode[]
-) {
-  const t0 = Math.max(audioCtx.currentTime, triggerTime);
+export const SFX_PEAK_CEILING_LINEAR = Math.pow(10, -3 / 20); // ~0.707946
 
-  const scheduleWhoosh = (startT: number, vol: number) => {
-    const dur = 0.5;
-    const src = audioCtx.createBufferSource();
-    src.buffer = noiseBuffer;
+/**
+ * -4 dB music ducking gain multiplier (10^(-4/20)).
+ */
+export const MUSIC_DUCK_GAIN_LINEAR = Math.pow(10, -4 / 20); // ~0.630957
 
-    const filter = audioCtx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.Q.setValueAtTime(2.2, startT);
-    filter.frequency.setValueAtTime(300, startT);
-    filter.frequency.exponentialRampToValueAtTime(3000, startT + dur * 0.72);
-    filter.frequency.exponentialRampToValueAtTime(500, startT + dur);
+const PENTATONIC_RATIOS = [1, 9 / 8, 5 / 4, 3 / 2, 5 / 3, 2, 9 / 4, 5 / 2];
 
-    const env = audioCtx.createGain();
-    env.gain.setValueAtTime(0.0001, startT);
-    env.gain.linearRampToValueAtTime(vol * 0.85, startT + dur * 0.45);
-    env.gain.exponentialRampToValueAtTime(0.0001, startT + dur);
+const CLIP_AUDIO_ALLOWED_EVENT_TYPES = new Set<SoundEventType>([
+  'enter',
+  'exit',
+  'power',
+  'line',
+  'word',
+  'keyword',
+]);
 
-    src.connect(filter);
-    filter.connect(env);
-    env.connect(destination);
+export interface BuildSoundGraphParams {
+  settings: SoundSettings;
+  seed?: number;
+  playbackCursorSec?: number;
+  totalDurationSec?: number;
+  clipAudioSpans?: Array<{ start: number; end: number }>;
+  auditionOnly?: boolean;
+}
 
-    src.start(startT, 0, dur + 0.05);
-    src.stop(startT + dur + 0.05);
-    activeNodes.push(src);
-  };
+export interface SoundGraphHandle {
+  stop: () => void;
+  scheduledCount: number;
+}
 
-  const scheduleImpact = (startT: number, vol: number) => {
-    const dur = 0.8;
+interface SynthBusTargets {
+  dry: AudioNode;
+  reverb: AudioNode;
+  noiseBuffer: AudioBuffer;
+  activeNodes: AudioScheduledSourceNode[];
+}
 
-    // 1. Sub-bass sine thump (120 -> 40 Hz)
-    const osc = audioCtx.createOscillator();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(120, startT);
-    osc.frequency.exponentialRampToValueAtTime(40, startT + 0.28);
-
-    const oscGain = audioCtx.createGain();
-    oscGain.gain.setValueAtTime(0.001, startT);
-    oscGain.gain.linearRampToValueAtTime(vol * 0.95, startT + 0.012);
-    oscGain.gain.exponentialRampToValueAtTime(0.0001, startT + 0.55);
-
-    osc.connect(oscGain);
-    oscGain.connect(destination);
-
-    osc.start(startT);
-    osc.stop(startT + 0.58);
-    activeNodes.push(osc);
-
-    // 2. Low-passed noise burst + Convolver reverb tail (~0.8s)
-    const noiseSrc = audioCtx.createBufferSource();
-    noiseSrc.buffer = noiseBuffer;
-
-    const lp = audioCtx.createBiquadFilter();
-    lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(950, startT);
-    lp.frequency.exponentialRampToValueAtTime(140, startT + 0.4);
-
-    const burstGain = audioCtx.createGain();
-    burstGain.gain.setValueAtTime(0.001, startT);
-    burstGain.gain.linearRampToValueAtTime(vol * 0.65, startT + 0.01);
-    burstGain.gain.exponentialRampToValueAtTime(0.0001, startT + 0.35);
-
-    const convolver = audioCtx.createConvolver();
-    convolver.buffer = reverbBuffer;
-
-    const wetGain = audioCtx.createGain();
-    wetGain.gain.setValueAtTime(vol * 0.48, startT);
-    wetGain.gain.exponentialRampToValueAtTime(0.0001, startT + dur);
-
-    noiseSrc.connect(lp);
-    lp.connect(burstGain);
-    burstGain.connect(destination);
-    burstGain.connect(convolver);
-    convolver.connect(wetGain);
-    wetGain.connect(destination);
-
-    noiseSrc.start(startT, 0, dur);
-    noiseSrc.stop(startT + dur);
-    activeNodes.push(noiseSrc);
-  };
-
-  const schedulePop = (startT: number, vol: number) => {
-    const dur = 0.08; // ~80ms soft pop
-    const osc = audioCtx.createOscillator();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(600, startT);
-    osc.frequency.exponentialRampToValueAtTime(300, startT + dur);
-
-    const env = audioCtx.createGain();
-    env.gain.setValueAtTime(0.001, startT);
-    env.gain.linearRampToValueAtTime(vol * 0.75, startT + 0.008);
-    env.gain.exponentialRampToValueAtTime(0.0001, startT + dur);
-
-    osc.connect(env);
-    env.connect(destination);
-
-    osc.start(startT);
-    osc.stop(startT + dur + 0.01);
-    activeNodes.push(osc);
-  };
-
-  // Camera click ("Shutter"): two short seeded noise bursts + a low click
-  const scheduleShutter = (startT: number, vol: number) => {
-    const burstOffsets = [0, 0.048];
-    const burstFreqs = [2800, 3400];
-
-    for (let b = 0; b < burstOffsets.length; b++) {
-      const bStart = startT + burstOffsets[b];
-      const bDur = 0.024;
-      const noiseSrc = audioCtx.createBufferSource();
-      noiseSrc.buffer = noiseBuffer;
-
-      const bp = audioCtx.createBiquadFilter();
-      bp.type = 'bandpass';
-      bp.Q.setValueAtTime(3.2, bStart);
-      bp.frequency.setValueAtTime(burstFreqs[b], bStart);
-
-      const env = audioCtx.createGain();
-      env.gain.setValueAtTime(0.001, bStart);
-      env.gain.linearRampToValueAtTime(vol * (b === 0 ? 0.85 : 0.72), bStart + 0.002);
-      env.gain.exponentialRampToValueAtTime(0.0001, bStart + bDur);
-
-      noiseSrc.connect(bp);
-      bp.connect(env);
-      env.connect(destination);
-
-      noiseSrc.start(bStart, b * 0.15, bDur + 0.005);
-      noiseSrc.stop(bStart + bDur + 0.005);
-      activeNodes.push(noiseSrc);
-    }
-
-    // Low mechanical mirror click
-    const clickOsc = audioCtx.createOscillator();
-    clickOsc.type = 'triangle';
-    clickOsc.frequency.setValueAtTime(190, startT);
-    clickOsc.frequency.exponentialRampToValueAtTime(65, startT + 0.038);
-
-    const clickGain = audioCtx.createGain();
-    clickGain.gain.setValueAtTime(0.001, startT);
-    clickGain.gain.linearRampToValueAtTime(vol * 0.78, startT + 0.003);
-    clickGain.gain.exponentialRampToValueAtTime(0.0001, startT + 0.042);
-
-    clickOsc.connect(clickGain);
-    clickGain.connect(destination);
-
-    clickOsc.start(startT);
-    clickOsc.stop(startT + 0.045);
-    activeNodes.push(clickOsc);
-  };
-
-  // Paper/card slap ("Slap"): low-passed noise thud with a short thump
-  const scheduleSlap = (startT: number, vol: number) => {
-    const dur = 0.14;
-    const noiseSrc = audioCtx.createBufferSource();
-    noiseSrc.buffer = noiseBuffer;
-
-    const lp = audioCtx.createBiquadFilter();
-    lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(1150, startT);
-    lp.frequency.exponentialRampToValueAtTime(210, startT + dur);
-
-    const noiseEnv = audioCtx.createGain();
-    noiseEnv.gain.setValueAtTime(0.001, startT);
-    noiseEnv.gain.linearRampToValueAtTime(vol * 0.85, startT + 0.005);
-    noiseEnv.gain.exponentialRampToValueAtTime(0.0001, startT + dur);
-
-    noiseSrc.connect(lp);
-    lp.connect(noiseEnv);
-    noiseEnv.connect(destination);
-
-    noiseSrc.start(startT, 0.25, dur + 0.01);
-    noiseSrc.stop(startT + dur + 0.01);
-    activeNodes.push(noiseSrc);
-
-    // Short body thump
-    const thumpOsc = audioCtx.createOscillator();
-    thumpOsc.type = 'sine';
-    thumpOsc.frequency.setValueAtTime(145, startT);
-    thumpOsc.frequency.exponentialRampToValueAtTime(52, startT + 0.095);
-
-    const thumpGain = audioCtx.createGain();
-    thumpGain.gain.setValueAtTime(0.001, startT);
-    thumpGain.gain.linearRampToValueAtTime(vol * 0.88, startT + 0.006);
-    thumpGain.gain.exponentialRampToValueAtTime(0.0001, startT + 0.11);
-
-    thumpOsc.connect(thumpGain);
-    thumpGain.connect(destination);
-
-    thumpOsc.start(startT);
-    thumpOsc.stop(startT + 0.12);
-    activeNodes.push(thumpOsc);
-  };
-
-  // Play Click ("Play Click"): crisp tactile play-button double-transient + clean bright ping
-  const schedulePlayClick = (startT: number, vol: number) => {
-    const clickOsc = audioCtx.createOscillator();
-    clickOsc.type = 'triangle';
-    clickOsc.frequency.setValueAtTime(160, startT);
-    clickOsc.frequency.exponentialRampToValueAtTime(58, startT + 0.025);
-
-    const clickEnv = audioCtx.createGain();
-    clickEnv.gain.setValueAtTime(0.001, startT);
-    clickEnv.gain.linearRampToValueAtTime(vol * 0.85, startT + 0.002);
-    clickEnv.gain.exponentialRampToValueAtTime(0.0001, startT + 0.028);
-
-    clickOsc.connect(clickEnv);
-    clickEnv.connect(destination);
-    clickOsc.start(startT);
-    clickOsc.stop(startT + 0.032);
-    activeNodes.push(clickOsc);
-
-    const pingOsc = audioCtx.createOscillator();
-    pingOsc.type = 'sine';
-    pingOsc.frequency.setValueAtTime(860, startT + 0.008);
-    pingOsc.frequency.exponentialRampToValueAtTime(1320, startT + 0.055);
-
-    const pingEnv = audioCtx.createGain();
-    pingEnv.gain.setValueAtTime(0.001, startT + 0.008);
-    pingEnv.gain.linearRampToValueAtTime(vol * 0.58, startT + 0.012);
-    pingEnv.gain.exponentialRampToValueAtTime(0.0001, startT + 0.068);
-
-    pingOsc.connect(pingEnv);
-    pingEnv.connect(destination);
-    pingOsc.start(startT + 0.008);
-    pingOsc.stop(startT + 0.075);
-    activeNodes.push(pingOsc);
-  };
-
-  // Glitch ("Glitch"): seeded micro-buffer chop + pitch-jumped digital static bursts
-  const scheduleGlitch = (startT: number, vol: number) => {
-    const offsets = [0, 0.032, 0.058, 0.095];
-    const freqs = [1950, 620, 3400, 1280];
-    const durs = [0.022, 0.018, 0.026, 0.02];
-
-    for (let i = 0; i < offsets.length; i++) {
-      const bStart = startT + offsets[i];
-      const bDur = durs[i];
-
-      const nSrc = audioCtx.createBufferSource();
-      nSrc.buffer = noiseBuffer;
-      const bp = audioCtx.createBiquadFilter();
-      bp.type = 'bandpass';
-      bp.Q.setValueAtTime(4.2, bStart);
-      bp.frequency.setValueAtTime(freqs[i], bStart);
-
-      const nEnv = audioCtx.createGain();
-      nEnv.gain.setValueAtTime(0.001, bStart);
-      nEnv.gain.linearRampToValueAtTime(vol * 0.72, bStart + 0.002);
-      nEnv.gain.exponentialRampToValueAtTime(0.0001, bStart + bDur);
-
-      nSrc.connect(bp);
-      bp.connect(nEnv);
-      nEnv.connect(destination);
-      nSrc.start(bStart, (i * 0.17) % 0.8, bDur + 0.004);
-      nSrc.stop(bStart + bDur + 0.004);
-      activeNodes.push(nSrc);
-
-      const sq = audioCtx.createOscillator();
-      sq.type = 'sawtooth';
-      sq.frequency.setValueAtTime(freqs[i] * 0.45, bStart);
-      sq.frequency.setValueAtTime(freqs[i] * 0.22, bStart + bDur * 0.5);
-
-      const sqEnv = audioCtx.createGain();
-      sqEnv.gain.setValueAtTime(0.001, bStart);
-      sqEnv.gain.linearRampToValueAtTime(vol * 0.24, bStart + 0.002);
-      sqEnv.gain.exponentialRampToValueAtTime(0.0001, bStart + bDur);
-
-      sq.connect(sqEnv);
-      sqEnv.connect(destination);
-      sq.start(bStart);
-      sq.stop(bStart + bDur + 0.004);
-      activeNodes.push(sq);
-    }
-  };
-
-  // Airy Swish / Swipe ("Swipe"): crisp airy sweep with gentle silky tail
-  const scheduleSwipe = (startT: number, vol: number) => {
-    const dur = 0.38;
-    const src = audioCtx.createBufferSource();
-    src.buffer = noiseBuffer;
-
-    const filter = audioCtx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.Q.setValueAtTime(1.5, startT);
-    filter.frequency.setValueAtTime(480, startT);
-    filter.frequency.exponentialRampToValueAtTime(3200, startT + dur * 0.42);
-    filter.frequency.exponentialRampToValueAtTime(900, startT + dur);
-
-    const env = audioCtx.createGain();
-    env.gain.setValueAtTime(0.0001, startT);
-    env.gain.linearRampToValueAtTime(vol * 0.68, startT + dur * 0.22);
-    env.gain.exponentialRampToValueAtTime(0.0001, startT + dur);
-
-    src.connect(filter);
-    filter.connect(env);
-    env.connect(destination);
-
-    src.start(startT, 0.05, dur + 0.04);
-    src.stop(startT + dur + 0.04);
-    activeNodes.push(src);
-  };
-
-  if (sfxType === 'whoosh') {
-    scheduleWhoosh(t0, gainLevel);
-  } else if (sfxType === 'impact') {
-    scheduleImpact(t0, gainLevel);
-  } else if (sfxType === 'whoosh-impact') {
-    scheduleWhoosh(t0, gainLevel * 0.85);
-    scheduleImpact(t0 + 0.24, gainLevel);
-  } else if (sfxType === 'pop') {
-    schedulePop(t0, gainLevel);
-  } else if (sfxType === 'shutter') {
-    scheduleShutter(t0, gainLevel);
-  } else if (sfxType === 'slap') {
-    scheduleSlap(t0, gainLevel);
-  } else if (sfxType === 'play-click') {
-    schedulePlayClick(t0, gainLevel);
-  } else if (sfxType === 'glitch') {
-    scheduleGlitch(t0, gainLevel);
-  } else if (sfxType === 'swipe') {
-    scheduleSwipe(t0, gainLevel);
+function getVariantShaping(variant: SoundVariant): {
+  lpfMult: number;
+  transientMult: number;
+  attackScale: number;
+  decayScale: number;
+} {
+  if (variant === 'soft') {
+    return { lpfMult: 0.72, transientMult: 0.82, attackScale: 1.45, decayScale: 1.12 };
   }
+  if (variant === 'mechanical') {
+    return { lpfMult: 1.24, transientMult: 1.18, attackScale: 0.65, decayScale: 0.86 };
+  }
+  return { lpfMult: 1.0, transientMult: 1.0, attackScale: 1.0, decayScale: 1.0 };
+}
+
+function resolveLayersForEvent(
+  profile: StyleSfxProfile,
+  ev: SoundEvent
+): SoundPrimitiveLayer[] {
+  let spec: StyleSfxEventSpec | undefined;
+  if (ev.type === 'hop' && profile.creatureHops && ev.variantHint) {
+    spec = profile.creatureHops[ev.variantHint as FlyerCreatureId];
+  } else if (ev.type === 'power' && ev.variantHint === 'off' && profile.powerOff) {
+    spec = profile.powerOff;
+  }
+  if (!spec) {
+    spec = profile.events[ev.type];
+  }
+  if (!spec) {
+    if (ev.type === 'keyword' || ev.type === 'reveal' || ev.type === 'correct') {
+      spec = { primitive: 'chime', pitch: 1.05, gain: 0.5, reverb: 0.25 };
+    } else if (ev.type === 'enter' || ev.type === 'exit') {
+      spec = { primitive: 'swish', pitch: ev.type === 'exit' ? 0.86 : 1.0, gain: 0.38 };
+    } else if (ev.type === 'count' || ev.type === 'tick' || ev.type === 'word') {
+      spec = { primitive: 'tick', pitch: 1.0, gain: 0.22 };
+    } else if (ev.type === 'keystroke') {
+      spec = { primitive: 'click', pitch: 1.0, gain: 0.28 };
+    } else if (ev.type === 'wrong') {
+      spec = { primitive: 'wrong', pitch: 1.0, gain: 0.42 };
+    } else {
+      spec = { primitive: 'pop', pitch: 1.0, gain: 0.34 };
+    }
+  }
+  return Array.isArray(spec) ? spec : [spec];
+}
+
+function computeLayerPitchAndGain(
+  ev: SoundEvent,
+  layer: SoundPrimitiveLayer,
+  rng: () => number,
+  variant: SoundVariant
+): { pitch: number; gain: number; decay: number } {
+  const shape = getVariantShaping(variant);
+  // Seeded deterministic humanization: pitch +/-3%, gain +/-10%, zero timing variation
+  const pitchHumanize = 1 + (rng() * 2 - 1) * 0.03;
+  const gainHumanize = 1 + (rng() * 2 - 1) * 0.10;
+
+  let pitch = (layer.pitch ?? 1.0) * pitchHumanize;
+  if (layer.pentatonicStep) {
+    const idx = Math.abs(Math.round(ev.index || 0)) % PENTATONIC_RATIOS.length;
+    pitch *= PENTATONIC_RATIOS[idx];
+  }
+  if (typeof layer.pitchRamp === 'number' && layer.pitchRamp !== 0) {
+    pitch *= 1 + layer.pitchRamp * clamp(ev.level ?? 0, 0, 1);
+  }
+
+  const baseGain =
+    (layer.gain ?? 0.5) *
+    clamp(ev.intensity ?? 0.7, 0.05, 1.2) *
+    gainHumanize *
+    shape.transientMult;
+
+  const decay = clamp((layer.decay ?? 1.0) * shape.decayScale, 0.35, 2.5);
+  return {
+    pitch: clamp(pitch, 0.35, 3.2),
+    gain: clamp(baseGain, 0.01, 0.95),
+    decay,
+  };
 }
 
 /**
- * Schedules a single seeded keystroke click (or heavier mechanical typewriter thunk) at `triggerTime`.
+ * Synthesizes any of the 37 Web Audio primitives cleanly into dry + optional reverb buses.
  */
-function scheduleKeystrokeClickAtTime(
+function schedulePrimitiveSound(
   audioCtx: BaseAudioContext,
-  destination: AudioNode,
-  triggerTime: number,
-  gainLevel: number,
-  noiseBuffer: AudioBuffer,
-  isMechanical: boolean,
-  stepSeed: number,
-  activeNodes: AudioScheduledSourceNode[]
+  targets: SynthBusTargets,
+  primitive: SoundPrimitiveId,
+  startT: number,
+  pitch: number,
+  gain: number,
+  decay: number,
+  reverbAmount: number,
+  variant: SoundVariant,
+  evDuration?: number,
+  evSpeed?: number,
+  layerDuration?: number
 ) {
-  const t0 = Math.max(audioCtx.currentTime, triggerTime);
-  const rng = mulberry32(stepSeed);
-  const vel = (0.82 + rng() * 0.26) * gainLevel;
-  const noiseOffset = rng() * 0.6;
+  const t0 = Math.max(audioCtx.currentTime, startT);
+  const shaping = getVariantShaping(variant);
+  const revAmt = clamp(reverbAmount, 0, 1);
 
-  if (isMechanical) {
-    // Heavier mechanical typewriter thunk: body thump + metallic strike
-    const bodyOsc = audioCtx.createOscillator();
-    bodyOsc.type = 'triangle';
-    const baseFreq = 185 + rng() * 45;
-    bodyOsc.frequency.setValueAtTime(baseFreq, t0);
-    bodyOsc.frequency.exponentialRampToValueAtTime(58, t0 + 0.036);
+  const wireOutput = (node: AudioNode, sendReverb: number = revAmt) => {
+    node.connect(targets.dry);
+    if (sendReverb > 0.01) {
+      const send = audioCtx.createGain();
+      send.gain.setValueAtTime(sendReverb, t0);
+      node.connect(send);
+      send.connect(targets.reverb);
+    }
+  };
 
-    const bodyGain = audioCtx.createGain();
-    bodyGain.gain.setValueAtTime(0.001, t0);
-    bodyGain.gain.linearRampToValueAtTime(vel * 0.68, t0 + 0.003);
-    bodyGain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.042);
-
-    bodyOsc.connect(bodyGain);
-    bodyGain.connect(destination);
-    bodyOsc.start(t0);
-    bodyOsc.stop(t0 + 0.045);
-    activeNodes.push(bodyOsc);
-
-    // Metallic strike transient
-    const noiseSrc = audioCtx.createBufferSource();
-    noiseSrc.buffer = noiseBuffer;
-
-    const bp = audioCtx.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.Q.setValueAtTime(2.6, t0);
-    bp.frequency.setValueAtTime(1450 + rng() * 550, t0);
-
-    const strikeGain = audioCtx.createGain();
-    strikeGain.gain.setValueAtTime(0.001, t0);
-    strikeGain.gain.linearRampToValueAtTime(vel * 0.85, t0 + 0.002);
-    strikeGain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.028);
-
-    noiseSrc.connect(bp);
-    bp.connect(strikeGain);
-    strikeGain.connect(destination);
-    noiseSrc.start(t0, noiseOffset, 0.035);
-    noiseSrc.stop(t0 + 0.035);
-    activeNodes.push(noiseSrc);
-  } else {
-    // Crisp digital/terminal key click: short noise burst + high tick
-    const noiseSrc = audioCtx.createBufferSource();
-    noiseSrc.buffer = noiseBuffer;
-
-    const bp = audioCtx.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.Q.setValueAtTime(3.8, t0);
-    bp.frequency.setValueAtTime(2200 + rng() * 750, t0);
-
-    const clickGain = audioCtx.createGain();
-    clickGain.gain.setValueAtTime(0.001, t0);
-    clickGain.gain.linearRampToValueAtTime(vel * 0.72, t0 + 0.0015);
-    clickGain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.018);
-
-    noiseSrc.connect(bp);
-    bp.connect(clickGain);
-    clickGain.connect(destination);
-    noiseSrc.start(t0, noiseOffset, 0.022);
-    noiseSrc.stop(t0 + 0.022);
-    activeNodes.push(noiseSrc);
-  }
-}
-
-/**
- * Schedules a vintage typewriter carriage-return bell "ding" at each line end.
- */
-function scheduleTypewriterBellDingAtTime(
-  audioCtx: BaseAudioContext,
-  destination: AudioNode,
-  triggerTime: number,
-  gainLevel: number,
-  activeNodes: AudioScheduledSourceNode[]
-) {
-  const t0 = Math.max(audioCtx.currentTime, triggerTime);
-  const dur = 0.46;
-
-  // Fundamental bell tone (~2380 Hz) + bright metallic overtone (~4760 Hz)
-  const freqs = [2380, 4760];
-  const weights = [0.48, 0.22];
-
-  for (let i = 0; i < freqs.length; i++) {
+  const makeOsc = (
+    type: OscillatorType,
+    freqStart: number,
+    freqEnd: number,
+    dur: number,
+    amp: number,
+    attack: number = 0.004,
+    sendRev: number = revAmt
+  ) => {
     const osc = audioCtx.createOscillator();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(freqs[i], t0);
+    osc.type = type;
+    const f0 = clamp(freqStart * pitch, 24, 15000);
+    const f1 = clamp(freqEnd * pitch, 24, 15000);
+    osc.frequency.setValueAtTime(f0, t0);
+    if (Math.abs(f1 - f0) > 0.5) {
+      osc.frequency.exponentialRampToValueAtTime(Math.max(24, f1), t0 + dur * 0.92);
+    }
 
     const env = audioCtx.createGain();
+    const atk = Math.max(0.002, attack * shaping.attackScale);
     env.gain.setValueAtTime(0.0001, t0);
-    env.gain.linearRampToValueAtTime(gainLevel * weights[i], t0 + 0.004);
-    env.gain.exponentialRampToValueAtTime(0.0001, t0 + (i === 0 ? dur : dur * 0.55));
+    env.gain.linearRampToValueAtTime(Math.max(0.0005, amp), t0 + Math.min(atk, dur * 0.4));
+    env.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
 
     osc.connect(env);
-    env.connect(destination);
+    wireOutput(env, sendRev);
     osc.start(t0);
     osc.stop(t0 + dur + 0.02);
-    activeNodes.push(osc);
-  }
-}
+    targets.activeNodes.push(osc);
+  };
 
-/**
- * Schedules a "Message Pop" sound effect:
- * - isSend = true: crisp rising soft pop (460 Hz -> 740 Hz, ~78ms)
- * - isSend = false (receive): warm lower pop (380 Hz -> 240 Hz, ~95ms)
- */
-function scheduleMessagePopAtTime(
-  audioCtx: BaseAudioContext,
-  destination: AudioNode,
-  triggerTime: number,
-  gainLevel: number,
-  isSend: boolean,
-  activeNodes: AudioScheduledSourceNode[]
-) {
-  const t0 = Math.max(audioCtx.currentTime, triggerTime);
-  const dur = isSend ? 0.078 : 0.095;
+  const makeNoise = (
+    filterType: BiquadFilterType,
+    freqStart: number,
+    freqEnd: number,
+    qVal: number,
+    dur: number,
+    amp: number,
+    attack: number = 0.005,
+    offsetSec: number = 0,
+    sendRev: number = revAmt
+  ) => {
+    const src = audioCtx.createBufferSource();
+    src.buffer = targets.noiseBuffer;
+    src.loop = true;
 
-  const osc = audioCtx.createOscillator();
-  osc.type = isSend ? 'sine' : 'triangle';
-  if (isSend) {
-    osc.frequency.setValueAtTime(460, t0);
-    osc.frequency.exponentialRampToValueAtTime(740, t0 + dur);
-  } else {
-    osc.frequency.setValueAtTime(380, t0);
-    osc.frequency.exponentialRampToValueAtTime(240, t0 + dur);
-  }
-
-  const env = audioCtx.createGain();
-  env.gain.setValueAtTime(0.001, t0);
-  env.gain.linearRampToValueAtTime(gainLevel * (isSend ? 0.78 : 0.72), t0 + 0.008);
-  env.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-
-  osc.connect(env);
-  env.connect(destination);
-
-  osc.start(t0);
-  osc.stop(t0 + dur + 0.01);
-  activeNodes.push(osc);
-}
-
-/**
- * Schedules an ultra-soft counting tick for Stats odometer increments.
- */
-function scheduleTickCountTickAtTime(
-  audioCtx: BaseAudioContext,
-  destination: AudioNode,
-  triggerTime: number,
-  gainLevel: number,
-  stepSeed: number,
-  activeNodes: AudioScheduledSourceNode[]
-) {
-  const t0 = Math.max(audioCtx.currentTime, triggerTime);
-  const rng = mulberry32(stepSeed);
-  const pitch = 1050 + rng() * 240;
-  const dur = 0.022;
-
-  const osc = audioCtx.createOscillator();
-  osc.type = 'sine';
-  osc.frequency.setValueAtTime(pitch, t0);
-  osc.frequency.exponentialRampToValueAtTime(pitch * 0.72, t0 + dur);
-
-  const env = audioCtx.createGain();
-  env.gain.setValueAtTime(0.0001, t0);
-  env.gain.linearRampToValueAtTime(gainLevel * 0.24, t0 + 0.003);
-  env.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-
-  osc.connect(env);
-  env.connect(destination);
-  osc.start(t0);
-  osc.stop(t0 + dur + 0.006);
-  activeNodes.push(osc);
-}
-
-/**
- * Schedules a gentle settling chime when a counter reaches its final target value.
- */
-function scheduleCountCompleteChimeAtTime(
-  audioCtx: BaseAudioContext,
-  destination: AudioNode,
-  triggerTime: number,
-  gainLevel: number,
-  rowIndex: number,
-  activeNodes: AudioScheduledSourceNode[]
-) {
-  const t0 = Math.max(audioCtx.currentTime, triggerTime);
-  const notes = [587.33, 659.25, 783.99, 880.0];
-  const baseFreq = notes[rowIndex % notes.length];
-  const dur = 0.28;
-
-  const osc = audioCtx.createOscillator();
-  osc.type = 'sine';
-  osc.frequency.setValueAtTime(baseFreq, t0);
-  osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.015, t0 + dur);
-
-  const env = audioCtx.createGain();
-  env.gain.setValueAtTime(0.0001, t0);
-  env.gain.linearRampToValueAtTime(gainLevel * 0.34, t0 + 0.01);
-  env.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-
-  osc.connect(env);
-  env.connect(destination);
-  osc.start(t0);
-  osc.stop(t0 + dur + 0.02);
-  activeNodes.push(osc);
-}
-
-/**
- * Schedules a clean Quiz countdown clock tick; raises pitch & brightness in the final 3 seconds.
- */
-function scheduleQuizCountdownTickAtTime(
-  audioCtx: BaseAudioContext,
-  destination: AudioNode,
-  triggerTime: number,
-  gainLevel: number,
-  isFinal3: boolean,
-  activeNodes: AudioScheduledSourceNode[]
-) {
-  const t0 = Math.max(audioCtx.currentTime, triggerTime);
-  const dur = isFinal3 ? 0.042 : 0.028;
-  const baseFreq = isFinal3 ? 1320 : 880;
-
-  const osc = audioCtx.createOscillator();
-  osc.type = isFinal3 ? 'triangle' : 'sine';
-  osc.frequency.setValueAtTime(baseFreq, t0);
-  osc.frequency.exponentialRampToValueAtTime(baseFreq * 0.68, t0 + dur);
-
-  const env = audioCtx.createGain();
-  env.gain.setValueAtTime(0.0001, t0);
-  env.gain.linearRampToValueAtTime(gainLevel * (isFinal3 ? 0.42 : 0.28), t0 + 0.003);
-  env.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-
-  osc.connect(env);
-  env.connect(destination);
-  osc.start(t0);
-  osc.stop(t0 + dur + 0.008);
-  activeNodes.push(osc);
-
-  if (isFinal3) {
-    const over = audioCtx.createOscillator();
-    over.type = 'sine';
-    over.frequency.setValueAtTime(1980, t0);
-    const overGain = audioCtx.createGain();
-    overGain.gain.setValueAtTime(0.0001, t0);
-    overGain.gain.linearRampToValueAtTime(gainLevel * 0.16, t0 + 0.002);
-    overGain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.032);
-    over.connect(overGain);
-    overGain.connect(destination);
-    over.start(t0);
-    over.stop(t0 + 0.038);
-    activeNodes.push(over);
-  }
-}
-
-/**
- * Schedules a rising suspense swell during Quiz suspense beat before reveal.
- */
-function scheduleQuizSuspenseSwellAtTime(
-  audioCtx: BaseAudioContext,
-  destination: AudioNode,
-  triggerTime: number,
-  durationSec: number,
-  gainLevel: number,
-  noiseBuffer: AudioBuffer,
-  activeNodes: AudioScheduledSourceNode[]
-) {
-  const t0 = Math.max(audioCtx.currentTime, triggerTime);
-  const dur = clamp(durationSec, 0.35, 1.8);
-
-  // Rising warm low sine tension
-  const osc = audioCtx.createOscillator();
-  osc.type = 'sine';
-  osc.frequency.setValueAtTime(110, t0);
-  osc.frequency.exponentialRampToValueAtTime(235, t0 + dur * 0.96);
-
-  const oscEnv = audioCtx.createGain();
-  oscEnv.gain.setValueAtTime(0.0001, t0);
-  oscEnv.gain.linearRampToValueAtTime(gainLevel * 0.24, t0 + dur * 0.88);
-  oscEnv.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-
-  osc.connect(oscEnv);
-  oscEnv.connect(destination);
-  osc.start(t0);
-  osc.stop(t0 + dur + 0.02);
-  activeNodes.push(osc);
-
-  // Filtered airy riser
-  const nSrc = audioCtx.createBufferSource();
-  nSrc.buffer = noiseBuffer;
-  const bp = audioCtx.createBiquadFilter();
-  bp.type = 'bandpass';
-  bp.Q.setValueAtTime(1.8, t0);
-  bp.frequency.setValueAtTime(260, t0);
-  bp.frequency.exponentialRampToValueAtTime(1650, t0 + dur * 0.94);
-
-  const nEnv = audioCtx.createGain();
-  nEnv.gain.setValueAtTime(0.0001, t0);
-  nEnv.gain.linearRampToValueAtTime(gainLevel * 0.26, t0 + dur * 0.86);
-  nEnv.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-
-  nSrc.connect(bp);
-  bp.connect(nEnv);
-  nEnv.connect(destination);
-  nSrc.start(t0, 0, Math.min(dur + 0.04, noiseBuffer.duration - 0.02));
-  nSrc.stop(t0 + Math.min(dur + 0.04, noiseBuffer.duration - 0.02));
-  activeNodes.push(nSrc);
-}
-
-/**
- * Schedules Quiz answer reveal chime (bright uplifting triad + subtle low tone for dimmed wrong options).
- */
-function scheduleQuizRevealChimeAtTime(
-  audioCtx: BaseAudioContext,
-  destination: AudioNode,
-  triggerTime: number,
-  gainLevel: number,
-  activeNodes: AudioScheduledSourceNode[]
-) {
-  const t0 = Math.max(audioCtx.currentTime, triggerTime);
-
-  // 1. Subtle soft low dim tone underneath (wrong options settling down)
-  const lowOsc = audioCtx.createOscillator();
-  lowOsc.type = 'triangle';
-  lowOsc.frequency.setValueAtTime(155, t0);
-  lowOsc.frequency.exponentialRampToValueAtTime(88, t0 + 0.14);
-  const lowGain = audioCtx.createGain();
-  lowGain.gain.setValueAtTime(0.0001, t0);
-  lowGain.gain.linearRampToValueAtTime(gainLevel * 0.22, t0 + 0.008);
-  lowGain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.15);
-  lowOsc.connect(lowGain);
-  lowGain.connect(destination);
-  lowOsc.start(t0);
-  lowOsc.stop(t0 + 0.17);
-  activeNodes.push(lowOsc);
-
-  // 2. Bright celebratory success arpeggio chime (C5 - E5 - G5 - C6)
-  const notes = [523.25, 659.25, 783.99, 1046.5];
-  const offsets = [0, 0.048, 0.096, 0.148];
-  const durs = [0.34, 0.34, 0.38, 0.56];
-  const vols = [0.28, 0.26, 0.28, 0.34];
-
-  for (let i = 0; i < notes.length; i++) {
-    const startT = t0 + offsets[i];
-    const dur = durs[i];
-    const osc = audioCtx.createOscillator();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(notes[i], startT);
+    const filter = audioCtx.createBiquadFilter();
+    filter.type = filterType;
+    filter.Q.setValueAtTime(clamp(qVal, 0.3, 12), t0);
+    const f0 = clamp(freqStart * pitch * shaping.lpfMult, 40, 13000);
+    const f1 = clamp(freqEnd * pitch * shaping.lpfMult, 40, 13000);
+    filter.frequency.setValueAtTime(f0, t0);
+    if (Math.abs(f1 - f0) > 1) {
+      filter.frequency.exponentialRampToValueAtTime(Math.max(40, f1), t0 + dur * 0.88);
+    }
 
     const env = audioCtx.createGain();
-    env.gain.setValueAtTime(0.0001, startT);
-    env.gain.linearRampToValueAtTime(gainLevel * vols[i], startT + 0.01);
-    env.gain.exponentialRampToValueAtTime(0.0001, startT + dur);
+    const atk = Math.max(0.002, attack * shaping.attackScale);
+    env.gain.setValueAtTime(0.0001, t0);
+    env.gain.linearRampToValueAtTime(Math.max(0.0005, amp), t0 + Math.min(atk, dur * 0.45));
+    env.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
 
-    osc.connect(env);
-    env.connect(destination);
-    osc.start(startT);
-    osc.stop(startT + dur + 0.02);
-    activeNodes.push(osc);
+    src.connect(filter);
+    filter.connect(env);
+    wireOutput(env, sendRev);
+    const bufOffset = Math.abs(offsetSec) % Math.max(0.1, targets.noiseBuffer.duration - 0.05);
+    src.start(t0, bufOffset, dur + 0.03);
+    src.stop(t0 + dur + 0.04);
+    targets.activeNodes.push(src);
+  };
+
+  switch (primitive) {
+    case 'tick': {
+      const dur = 0.022 * decay;
+      makeNoise('bandpass', 3200, 1800, 3.2, dur, gain * 0.45, 0.002, 0.11);
+      makeOsc('sine', 1650, 920, dur, gain * 0.34, 0.002);
+      break;
+    }
+    case 'click': {
+      const dur = 0.028 * decay;
+      makeNoise('bandpass', 2400, 1200, 2.5, dur, gain * 0.52, 0.002, 0.22);
+      makeOsc('triangle', 980, 320, dur, gain * 0.42, 0.002);
+      break;
+    }
+    case 'keyThunk': {
+      const dur = 0.052 * decay;
+      makeOsc('triangle', 235, 78, dur, gain * 0.62, 0.002, revAmt * 0.4);
+      makeNoise('bandpass', 2100, 1100, 2.2, 0.024 * decay, gain * 0.48, 0.002, 0.34);
+      break;
+    }
+    case 'odometerClick': {
+      const dur = 0.025 * decay;
+      makeNoise('bandpass', 2800, 1750, 4.0, dur, gain * 0.48, 0.002, 0.41);
+      makeOsc('triangle', 1240, 460, dur, gain * 0.44, 0.002);
+      break;
+    }
+    case 'filmTick': {
+      const dur = 0.018 * decay;
+      makeNoise('highpass', 3400, 2200, 1.5, dur, gain * 0.4, 0.001, 0.53);
+      makeOsc('sine', 1900, 1100, dur, gain * 0.3, 0.001);
+      break;
+    }
+    case 'swish': {
+      const dur = (layerDuration ?? 0.17) * decay;
+      makeNoise('bandpass', 580, 2500, 1.8, dur, gain * 0.54, dur * 0.32, 0.17);
+      break;
+    }
+    case 'whoosh': {
+      const dur = (layerDuration ?? 0.44) * decay;
+      makeNoise('bandpass', 260, 2700, 1.9, dur, gain * 0.6, dur * 0.4, 0.61);
+      makeNoise('lowpass', 380, 160, 0.8, dur * 0.9, gain * 0.35, dur * 0.35, 0.19);
+      break;
+    }
+    case 'pop': {
+      const dur = 0.075 * decay;
+      makeOsc('triangle', 640, 270, dur, gain * 0.66, 0.004);
+      break;
+    }
+    case 'bubble': {
+      const dur = 0.095 * decay;
+      makeOsc('sine', 370, 860, dur, gain * 0.64, 0.005);
+      break;
+    }
+    case 'glassTap': {
+      const dur = 0.14 * decay;
+      makeOsc('sine', 1760, 1720, dur, gain * 0.54, 0.002);
+      makeOsc('sine', 2980, 2940, dur * 0.72, gain * 0.3, 0.002);
+      break;
+    }
+    case 'chime': {
+      const dur = 0.52 * decay;
+      makeOsc('sine', 784, 782, dur, gain * 0.56, 0.005, Math.max(revAmt, 0.24));
+      makeOsc('sine', 1568, 1564, dur * 0.72, gain * 0.24, 0.006, Math.max(revAmt, 0.24));
+      makeOsc('sine', 2352, 2348, dur * 0.45, gain * 0.1, 0.006, Math.max(revAmt, 0.24));
+      break;
+    }
+    case 'bell': {
+      const dur = 0.55 * decay;
+      makeOsc('sine', 1046, 1042, dur, gain * 0.52, 0.003, Math.max(revAmt, 0.28));
+      makeOsc('sine', 2092, 2088, dur * 0.65, gain * 0.26, 0.003, Math.max(revAmt, 0.28));
+      makeOsc('sine', 2886, 2880, dur * 0.4, gain * 0.16, 0.003, Math.max(revAmt, 0.28));
+      break;
+    }
+    case 'pluck': {
+      const dur = 0.24 * decay;
+      makeOsc('triangle', 520, 510, dur, gain * 0.56, 0.003);
+      makeOsc('sine', 1040, 1020, dur * 0.5, gain * 0.22, 0.003);
+      break;
+    }
+    case 'sparkle': {
+      const offsets = [0, 0.045, 0.095];
+      const ratios = [1, 1.25, 1.5];
+      for (let i = 0; i < offsets.length; i++) {
+        const subOsc = audioCtx.createOscillator();
+        subOsc.type = 'sine';
+        const subT = t0 + offsets[i];
+        const f = clamp(1480 * ratios[i] * pitch, 80, 14000);
+        subOsc.frequency.setValueAtTime(f, subT);
+        const env = audioCtx.createGain();
+        env.gain.setValueAtTime(0.0001, subT);
+        env.gain.linearRampToValueAtTime(gain * 0.42, subT + 0.005);
+        env.gain.exponentialRampToValueAtTime(0.0001, subT + 0.22 * decay);
+        subOsc.connect(env);
+        wireOutput(env, Math.max(revAmt, 0.28));
+        subOsc.start(subT);
+        subOsc.stop(subT + 0.24 * decay);
+        targets.activeNodes.push(subOsc);
+      }
+      break;
+    }
+    case 'riser': {
+      const dur = clamp(layerDuration ?? evDuration ?? 0.68, 0.25, 2.2) * decay;
+      makeNoise('bandpass', 220, 2400, 2.4, dur, gain * 0.48, dur * 0.65, 0.37, Math.max(revAmt, 0.22));
+      makeOsc('sine', 190, 760, dur, gain * 0.3, dur * 0.7, Math.max(revAmt, 0.22));
+      break;
+    }
+    case 'impact': {
+      const dur = 0.48 * decay;
+      makeOsc('sine', 128, 42, dur, gain * 0.8, 0.006, Math.max(revAmt, 0.2));
+      makeNoise('lowpass', 880, 130, 0.9, dur * 0.65, gain * 0.46, 0.004, 0.08, Math.max(revAmt, 0.25));
+      break;
+    }
+    case 'boom': {
+      const dur = 0.72 * decay;
+      makeOsc('sine', 88, 32, dur, gain * 0.85, 0.008, Math.max(revAmt, 0.3));
+      makeOsc('triangle', 140, 48, dur * 0.6, gain * 0.36, 0.006, Math.max(revAmt, 0.25));
+      makeNoise('lowpass', 520, 95, 0.7, dur * 0.7, gain * 0.35, 0.006, 0.14, Math.max(revAmt, 0.3));
+      break;
+    }
+    case 'stamp': {
+      const dur = 0.22 * decay;
+      makeOsc('triangle', 155, 48, dur, gain * 0.75, 0.004, revAmt);
+      makeNoise('bandpass', 950, 280, 1.2, dur * 0.5, gain * 0.55, 0.003, 0.48, revAmt);
+      break;
+    }
+    case 'paperRustle': {
+      const dur = 0.18 * decay;
+      makeNoise('bandpass', 1800, 3200, 1.3, dur, gain * 0.48, 0.025, 0.29);
+      break;
+    }
+    case 'paperSlap': {
+      const dur = 0.12 * decay;
+      makeNoise('bandpass', 1450, 720, 1.1, dur, gain * 0.62, 0.003, 0.71);
+      makeOsc('triangle', 220, 88, dur * 0.85, gain * 0.45, 0.003);
+      break;
+    }
+    case 'penScribble': {
+      const dur = clamp(layerDuration ?? evDuration ?? 0.32, 0.14, 1.8) * decay;
+      const speedNorm = clamp(evSpeed ?? 0.7, 0.2, 1.6);
+      const src = audioCtx.createBufferSource();
+      src.buffer = targets.noiseBuffer;
+      src.loop = true;
+
+      const bp = audioCtx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(clamp((2200 + speedNorm * 900) * pitch * shaping.lpfMult, 400, 9000), t0);
+      bp.Q.setValueAtTime(2.6, t0);
+
+      const env = audioCtx.createGain();
+      env.gain.setValueAtTime(0.0001, t0);
+      env.gain.linearRampToValueAtTime(gain * 0.44, t0 + 0.02);
+
+      const mod = audioCtx.createOscillator();
+      mod.type = 'sine';
+      mod.frequency.setValueAtTime(16 + speedNorm * 9, t0);
+      const modDepth = audioCtx.createGain();
+      modDepth.gain.setValueAtTime(gain * 0.16, t0);
+      mod.connect(modDepth);
+      modDepth.connect(env.gain);
+
+      env.gain.setValueAtTime(gain * 0.36, t0 + Math.max(0.03, dur - 0.05));
+      env.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+
+      src.connect(bp);
+      bp.connect(env);
+      wireOutput(env, revAmt * 0.5);
+      src.start(t0, 0.33, dur + 0.03);
+      src.stop(t0 + dur + 0.04);
+      mod.start(t0);
+      mod.stop(t0 + dur + 0.04);
+      targets.activeNodes.push(src, mod);
+      break;
+    }
+    case 'brushSwish': {
+      const dur = (layerDuration ?? 0.24) * decay;
+      makeNoise('bandpass', 520, 1750, 1.4, dur, gain * 0.52, dur * 0.25, 0.83);
+      break;
+    }
+    case 'inkDrop': {
+      const dur = 0.085 * decay;
+      makeOsc('sine', 940, 410, dur, gain * 0.52, 0.003);
+      makeOsc('sine', 1750, 2150, dur * 0.45, gain * 0.22, 0.002);
+      break;
+    }
+    case 'zap': {
+      const dur = 0.085 * decay;
+      makeOsc('sawtooth', 520, 130, dur, gain * 0.34, 0.002);
+      makeNoise('highpass', 2400, 1200, 1.6, dur, gain * 0.5, 0.002, 0.44);
+      break;
+    }
+    case 'flicker': {
+      const pulses = [0, 0.038, 0.072];
+      for (const pOff of pulses) {
+        const subStart = t0 + pOff;
+        const pDur = 0.028 * decay;
+        const osc = audioCtx.createOscillator();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(clamp(160 * pitch, 60, 1200), subStart);
+        const bp = audioCtx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(clamp(1900 * pitch * shaping.lpfMult, 300, 8000), subStart);
+        bp.Q.setValueAtTime(2.0, subStart);
+        const env = audioCtx.createGain();
+        env.gain.setValueAtTime(0.0001, subStart);
+        env.gain.linearRampToValueAtTime(gain * 0.36, subStart + 0.002);
+        env.gain.exponentialRampToValueAtTime(0.0001, subStart + pDur);
+        osc.connect(bp);
+        bp.connect(env);
+        wireOutput(env, revAmt);
+        osc.start(subStart);
+        osc.stop(subStart + pDur + 0.01);
+        targets.activeNodes.push(osc);
+      }
+      break;
+    }
+    case 'hum': {
+      const dur = clamp(layerDuration ?? evDuration ?? 0.5, 0.15, 3.0) * decay;
+      const osc1 = audioCtx.createOscillator();
+      osc1.type = 'sine';
+      osc1.frequency.setValueAtTime(clamp(120 * pitch, 50, 480), t0);
+      const osc2 = audioCtx.createOscillator();
+      osc2.type = 'triangle';
+      osc2.frequency.setValueAtTime(clamp(240 * pitch, 100, 960), t0);
+      const lp = audioCtx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(480, t0);
+      const env = audioCtx.createGain();
+      env.gain.setValueAtTime(0.0001, t0);
+      env.gain.linearRampToValueAtTime(gain * 0.25, t0 + 0.05);
+      env.gain.setValueAtTime(gain * 0.25, t0 + Math.max(0.06, dur - 0.06));
+      env.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+      osc1.connect(lp);
+      osc2.connect(lp);
+      lp.connect(env);
+      wireOutput(env, 0);
+      osc1.start(t0);
+      osc1.stop(t0 + dur + 0.02);
+      osc2.start(t0);
+      osc2.stop(t0 + dur + 0.02);
+      targets.activeNodes.push(osc1, osc2);
+      break;
+    }
+    case 'crtOn': {
+      const dur = 0.26 * decay;
+      makeOsc('triangle', 160, 62, 0.06, gain * 0.55, 0.003);
+      makeOsc('sine', 1900, 6400, dur, gain * 0.28, 0.02, Math.max(revAmt, 0.15));
+      break;
+    }
+    case 'crtOff': {
+      const dur = 0.22 * decay;
+      makeOsc('sine', 5200, 170, dur, gain * 0.32, 0.003, revAmt);
+      makeOsc('triangle', 120, 48, 0.06, gain * 0.45, 0.003);
+      break;
+    }
+    case 'beep': {
+      const dur = 0.085 * decay;
+      makeOsc('sine', 1050, 1050, dur, gain * 0.45, 0.003);
+      break;
+    }
+    case 'digitalBlip': {
+      const dur = 0.058 * decay;
+      makeOsc('square', 880, 1320, dur, gain * 0.24, 0.002);
+      break;
+    }
+    case 'shutter': {
+      const offsets = [0, 0.044];
+      const freqs = [2600, 3200];
+      for (let i = 0; i < offsets.length; i++) {
+        const subSrc = audioCtx.createBufferSource();
+        subSrc.buffer = targets.noiseBuffer;
+        const bp = audioCtx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(clamp(freqs[i] * pitch * shaping.lpfMult, 400, 11000), t0 + offsets[i]);
+        bp.Q.setValueAtTime(3.0, t0 + offsets[i]);
+        const env = audioCtx.createGain();
+        env.gain.setValueAtTime(0.0001, t0 + offsets[i]);
+        env.gain.linearRampToValueAtTime(gain * (i === 0 ? 0.58 : 0.46), t0 + offsets[i] + 0.002);
+        env.gain.exponentialRampToValueAtTime(0.0001, t0 + offsets[i] + 0.024 * decay);
+        subSrc.connect(bp);
+        bp.connect(env);
+        wireOutput(env, revAmt * 0.4);
+        subSrc.start(t0 + offsets[i], 0.1 + i * 0.17, 0.03 * decay);
+        subSrc.stop(t0 + offsets[i] + 0.03 * decay);
+        targets.activeNodes.push(subSrc);
+      }
+      makeOsc('triangle', 190, 68, 0.04 * decay, gain * 0.5, 0.002);
+      break;
+    }
+    case 'flutter': {
+      const dur = 0.18 * decay;
+      const src = audioCtx.createBufferSource();
+      src.buffer = targets.noiseBuffer;
+      src.loop = true;
+      const bp = audioCtx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(clamp(920 * pitch * shaping.lpfMult, 250, 4200), t0);
+      bp.Q.setValueAtTime(1.5, t0);
+      const env = audioCtx.createGain();
+      env.gain.setValueAtTime(0.0001, t0);
+      env.gain.linearRampToValueAtTime(gain * 0.44, t0 + 0.025);
+      const lfo = audioCtx.createOscillator();
+      lfo.type = 'sine';
+      lfo.frequency.setValueAtTime(19 * pitch, t0);
+      const lfoGain = audioCtx.createGain();
+      lfoGain.gain.setValueAtTime(gain * 0.2, t0);
+      lfo.connect(lfoGain);
+      lfoGain.connect(env.gain);
+      env.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+      src.connect(bp);
+      bp.connect(env);
+      wireOutput(env, revAmt);
+      src.start(t0, 0.25, dur + 0.03);
+      src.stop(t0 + dur + 0.04);
+      lfo.start(t0);
+      lfo.stop(t0 + dur + 0.04);
+      targets.activeNodes.push(src, lfo);
+      break;
+    }
+    case 'heartbeat': {
+      const lubDur = 0.14 * decay;
+      makeOsc('sine', 72, 36, lubDur, gain * 0.72, 0.008);
+      const dubOsc = audioCtx.createOscillator();
+      dubOsc.type = 'sine';
+      const dStart = t0 + 0.16;
+      dubOsc.frequency.setValueAtTime(clamp(64 * pitch, 24, 240), dStart);
+      dubOsc.frequency.exponentialRampToValueAtTime(clamp(32 * pitch, 20, 180), dStart + lubDur * 0.9);
+      const dEnv = audioCtx.createGain();
+      dEnv.gain.setValueAtTime(0.0001, dStart);
+      dEnv.gain.linearRampToValueAtTime(gain * 0.54, dStart + 0.008);
+      dEnv.gain.exponentialRampToValueAtTime(0.0001, dStart + lubDur);
+      dubOsc.connect(dEnv);
+      wireOutput(dEnv, revAmt);
+      dubOsc.start(dStart);
+      dubOsc.stop(dStart + lubDur + 0.02);
+      targets.activeNodes.push(dubOsc);
+      break;
+    }
+    case 'success': {
+      const notes = [587.33, 880]; // D5 -> A5 warm positive interval
+      for (let i = 0; i < notes.length; i++) {
+        const subT = t0 + i * 0.085;
+        const subDur = 0.36 * decay;
+        const osc = audioCtx.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(clamp(notes[i] * pitch, 80, 12000), subT);
+        const env = audioCtx.createGain();
+        env.gain.setValueAtTime(0.0001, subT);
+        env.gain.linearRampToValueAtTime(gain * 0.52, subT + 0.008);
+        env.gain.exponentialRampToValueAtTime(0.0001, subT + subDur);
+        osc.connect(env);
+        wireOutput(env, Math.max(revAmt, 0.25));
+        osc.start(subT);
+        osc.stop(subT + subDur + 0.02);
+        targets.activeNodes.push(osc);
+      }
+      break;
+    }
+    case 'wrong': {
+      const notes = [330, 261.63]; // gentle descending tone (soft, never harsh buzzer)
+      for (let i = 0; i < notes.length; i++) {
+        const subT = t0 + i * 0.095;
+        const subDur = 0.24 * decay;
+        const osc = audioCtx.createOscillator();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(clamp(notes[i] * pitch, 60, 4000), subT);
+        const lp = audioCtx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(900, subT);
+        const env = audioCtx.createGain();
+        env.gain.setValueAtTime(0.0001, subT);
+        env.gain.linearRampToValueAtTime(gain * 0.44, subT + 0.01);
+        env.gain.exponentialRampToValueAtTime(0.0001, subT + subDur);
+        osc.connect(lp);
+        lp.connect(env);
+        wireOutput(env, revAmt * 0.5);
+        osc.start(subT);
+        osc.stop(subT + subDur + 0.02);
+        targets.activeNodes.push(osc);
+      }
+      break;
+    }
+    case 'swell': {
+      const dur = clamp(layerDuration ?? evDuration ?? 0.52, 0.2, 2.0) * decay;
+      makeOsc('sine', 293.66, 293.66, dur, gain * 0.36, dur * 0.48, Math.max(revAmt, 0.28));
+      makeOsc('sine', 440, 440, dur, gain * 0.24, dur * 0.5, Math.max(revAmt, 0.28));
+      makeNoise('bandpass', 480, 1250, 1.4, dur, gain * 0.26, dur * 0.48, 0.55, Math.max(revAmt, 0.28));
+      break;
+    }
+    case 'shimmer': {
+      const dur = clamp(layerDuration ?? 0.48, 0.2, 1.5) * decay;
+      makeOsc('sine', 1174.66, 1180, dur, gain * 0.3, dur * 0.22, Math.max(revAmt, 0.34));
+      makeOsc('sine', 1760, 1752, dur * 0.9, gain * 0.22, dur * 0.26, Math.max(revAmt, 0.34));
+      makeOsc('sine', 2637, 2644, dur * 0.75, gain * 0.14, dur * 0.3, Math.max(revAmt, 0.34));
+      break;
+    }
   }
 }
 
 /**
- * Single unified Web Audio SFX graph builder used by both live preview and OfflineAudioContext MP4 export.
- * Returns a stop() function to immediately silence and disconnect scheduled sources.
+ * Unified Web Audio sound graph builder used by BOTH:
+ * 1) Live preview playback (AudioContext, scheduled from current playhead)
+ * 2) Offline MP4 audio mix (OfflineAudioContext 48 kHz stereo)
  */
-export function buildSfxGraph(
+export function buildSoundGraph(
   audioCtx: BaseAudioContext,
-  sfxSettings: SfxSettings,
-  eventTimes: SceneEventTimes,
-  seed: number = 1042,
-  playbackCursorSec: number = 0
-): { stop: () => void } {
-  if (!sfxSettings.enabled || sfxSettings.volume <= 0.001) {
-    return { stop: () => {} };
+  profile: StyleSfxProfile,
+  events: SoundEvent[],
+  params: BuildSoundGraphParams
+): SoundGraphHandle {
+  const settings = params.settings || DEFAULT_SOUND_SETTINGS;
+  const auditionOnly = Boolean(params.auditionOnly);
+  if (!auditionOnly && !settings.enabled) {
+    return { stop: () => {}, scheduledCount: 0 };
   }
+
+  const volume = clamp(settings.volume ?? 0.6, 0.05, 1.0);
+  const intensityScale =
+    settings.intensity === 'light'
+      ? 0.72
+      : settings.intensity === 'full'
+        ? 1.15
+        : 1.0;
+
+  // Keep master ceiling calibrated safely below -3 dBFS (~0.707)
+  const masterLevel = clamp(volume * intensityScale * 0.61, 0.01, SFX_PEAK_CEILING_LINEAR);
+  const seed = typeof params.seed === 'number' && Number.isFinite(params.seed) ? params.seed : 4242;
+  const cursorSec = Math.max(0, params.playbackCursorSec ?? 0);
+  const totalDur =
+    typeof params.totalDurationSec === 'number' && params.totalDurationSec > 0
+      ? params.totalDurationSec
+      : undefined;
+  const offset = clamp(settings.offset ?? 0, -0.3, 0.3);
+  const now = audioCtx.currentTime;
 
   const masterGain = audioCtx.createGain();
-  masterGain.gain.value = clamp(sfxSettings.volume, 0, 1);
+  masterGain.gain.setValueAtTime(masterLevel, now);
+  if (totalDur !== undefined && totalDur > cursorSec + 0.04) {
+    const remaining = totalDur - cursorSec;
+    const fadeStart = now + Math.max(0.01, remaining - 0.04);
+    masterGain.gain.setValueAtTime(masterLevel, fadeStart);
+    masterGain.gain.linearRampToValueAtTime(0.0001, now + remaining);
+  }
   masterGain.connect(audioCtx.destination);
 
-  const noiseBuffer = createSeededNoiseBuffer(audioCtx, 1.2, seed);
-  const reverbBuffer = createSeededReverbImpulse(audioCtx, 0.85, seed);
+  // Limiter compressor before master gain to prevent additive peak clipping
+  const limiter = audioCtx.createDynamicsCompressor();
+  limiter.threshold.setValueAtTime(-12, now);
+  limiter.knee.setValueAtTime(6, now);
+  limiter.ratio.setValueAtTime(12, now);
+  limiter.attack.setValueAtTime(0.002, now);
+  limiter.release.setValueAtTime(0.12, now);
+  limiter.connect(masterGain);
+
+  // Gentle 12 kHz low-pass on master bus for clean warm transients
+  const masterLpf = audioCtx.createBiquadFilter();
+  masterLpf.type = 'lowpass';
+  masterLpf.frequency.setValueAtTime(12000, now);
+  masterLpf.Q.setValueAtTime(0.7, now);
+  masterLpf.connect(limiter);
+
+  // Dry + short generated-impulse reverb return
+  const reverbBuffer = createSeededReverbImpulse(audioCtx, 0.72, combineSeed(seed, 9103));
+  const convolver = audioCtx.createConvolver();
+  convolver.buffer = reverbBuffer;
+  const reverbReturn = audioCtx.createGain();
+  reverbReturn.gain.setValueAtTime(0.38, now);
+  convolver.connect(reverbReturn);
+  reverbReturn.connect(masterLpf);
+
+  const noiseBuffer = createSeededNoiseBuffer(audioCtx, 1.5, combineSeed(seed, 9001));
   const activeNodes: AudioScheduledSourceNode[] = [];
+  const targets: SynthBusTargets = {
+    dry: masterLpf,
+    reverb: convolver,
+    noiseBuffer,
+    activeNodes,
+  };
 
-  const now = audioCtx.currentTime;
-  const offset = clamp(sfxSettings.offset, -0.3, 0.3);
+  const clipSpans = params.clipAudioSpans || [];
+  let scheduledCount = 0;
 
-  if (sfxSettings.type === 'message-pop') {
-    const sends = eventTimes.sendTimes || [];
-    const receives = eventTimes.receiveTimes || [];
-
-    if (sends.length === 0 && receives.length === 0) {
-      const mainSceneTime = Math.max(0, eventTimes.enterStart + offset);
-      if (mainSceneTime >= playbackCursorSec - 0.04) {
-        const delayFromCursor = Math.max(0, mainSceneTime - playbackCursorSec);
-        scheduleMessagePopAtTime(
-          audioCtx,
-          masterGain,
-          now + delayFromCursor,
-          0.9,
-          true,
-          activeNodes
-        );
-      }
-    } else {
-      for (const sTime of sends) {
-        const sceneT = Math.max(0, sTime + offset);
-        if (sceneT >= playbackCursorSec - 0.03) {
-          const delay = Math.max(0, sceneT - playbackCursorSec);
-          scheduleMessagePopAtTime(audioCtx, masterGain, now + delay, 0.9, true, activeNodes);
-        }
-      }
-      for (const rTime of receives) {
-        const sceneT = Math.max(0, rTime + offset);
-        if (sceneT >= playbackCursorSec - 0.03) {
-          const delay = Math.max(0, sceneT - playbackCursorSec);
-          scheduleMessagePopAtTime(audioCtx, masterGain, now + delay, 0.85, false, activeNodes);
-        }
-      }
-    }
-  } else if (sfxSettings.type === 'key-clicks') {
-    const isMechanical = Boolean(eventTimes.isMechanicalTypewriter);
-    const keystrokeList =
-      eventTimes.keystrokeTimes && eventTimes.keystrokeTimes.length > 0
-        ? eventTimes.keystrokeTimes
-        : Array.from({ length: 14 }, (_, idx) => eventTimes.enterStart + idx * (1 / 18));
-
-    for (let i = 0; i < keystrokeList.length; i++) {
-      const clickSceneTime = Math.max(0, keystrokeList[i] + offset);
-      if (clickSceneTime >= playbackCursorSec - 0.02) {
-        const delayFromCursor = Math.max(0, clickSceneTime - playbackCursorSec);
-        scheduleKeystrokeClickAtTime(
-          audioCtx,
-          masterGain,
-          now + delayFromCursor,
-          0.9,
-          noiseBuffer,
-          isMechanical,
-          combineSeed(seed, 9200 + i * 31),
-          activeNodes
-        );
-      }
-    }
-
-    // Heavier thunk on Enter in terminal chat
-    const enterKeys = eventTimes.enterKeyTimes || eventTimes.sendTimes || [];
-    for (let eIdx = 0; eIdx < enterKeys.length; eIdx++) {
-      const enterSceneTime = Math.max(0, enterKeys[eIdx] + offset);
-      if (enterSceneTime >= playbackCursorSec - 0.02) {
-        const delayFromCursor = Math.max(0, enterSceneTime - playbackCursorSec);
-        scheduleKeystrokeClickAtTime(
-          audioCtx,
-          masterGain,
-          now + delayFromCursor,
-          1.05,
-          noiseBuffer,
-          true, // heavier mechanical thunk on Enter
-          combineSeed(seed, 9800 + eIdx * 47),
-          activeNodes
-        );
-      }
-    }
-
-    if (isMechanical && eventTimes.lineEndTimes && eventTimes.lineEndTimes.length > 0) {
-      for (const bellRaw of eventTimes.lineEndTimes) {
-        const bellSceneTime = Math.max(0, bellRaw + offset + 0.02);
-        if (bellSceneTime >= playbackCursorSec - 0.02) {
-          const delayFromCursor = Math.max(0, bellSceneTime - playbackCursorSec);
-          scheduleTypewriterBellDingAtTime(
-            audioCtx,
-            masterGain,
-            now + delayFromCursor,
-            0.85,
-            activeNodes
-          );
-        }
-      }
-    }
-  } else if (sfxSettings.type === 'tick-count') {
-    const rowStarts =
-      eventTimes.rowTimes && eventTimes.rowTimes.length > 0
-        ? eventTimes.rowTimes
-        : [eventTimes.enterStart];
-    const rowEnds =
-      eventTimes.countEnd && eventTimes.countEnd.length === rowStarts.length
-        ? eventTimes.countEnd
-        : rowStarts.map((rs) => rs + 1.4);
-
-    for (let r = 0; r < rowStarts.length; r++) {
-      const startSec = Math.max(0, rowStarts[r] + offset);
-      const endSec = Math.max(startSec + 0.25, rowEnds[r] + offset);
-      const span = endSec - startSec;
-      // Exponentially decelerating soft ticks matching easeOutExpo settle
-      const tickCount = Math.min(12, Math.max(5, Math.round(span * 5.5)));
-      for (let k = 0; k < tickCount; k++) {
-        const u = k / tickCount;
-        // Warp toward end slightly so ticks slow down as counter lands
-        const warpedU = 1 - Math.pow(1 - u, 1.45);
-        const tickTime = startSec + warpedU * (span * 0.88);
-        if (tickTime >= playbackCursorSec - 0.02) {
-          const delayFromCursor = Math.max(0, tickTime - playbackCursorSec);
-          scheduleTickCountTickAtTime(
-            audioCtx,
-            masterGain,
-            now + delayFromCursor,
-            0.78 - u * 0.25,
-            combineSeed(seed, 7100 + r * 97 + k * 13),
-            activeNodes
-          );
-        }
-      }
-      if (endSec >= playbackCursorSec - 0.03) {
-        const delayEnd = Math.max(0, endSec - playbackCursorSec);
-        scheduleCountCompleteChimeAtTime(
-          audioCtx,
-          masterGain,
-          now + delayEnd,
-          0.8,
-          r,
-          activeNodes
-        );
-      }
-    }
-  } else if (sfxSettings.type === 'quiz') {
-    // Handled cleanly in the dedicated Quiz SFX pack block below (so individual Quiz sub-toggles also control each layer)
-  } else {
-    // 1. Main scene enter sound effect
-    const mainSceneTime = Math.max(0, eventTimes.enterStart + offset);
-    if (mainSceneTime >= playbackCursorSec - 0.04) {
-      const delayFromCursor = Math.max(0, mainSceneTime - playbackCursorSec);
-      scheduleSingleSfxAtTime(
-        audioCtx,
-        masterGain,
-        sfxSettings.type,
-        now + delayFromCursor,
-        1.0,
-        noiseBuffer,
-        reverbBuffer,
-        activeNodes
-      );
-    }
-  }
-
-  // Dedicated Quiz SFX pack ("مؤثرات السؤال والاختيارات")
-  const isQuizPack = sfxSettings.type === 'quiz';
-  const hasQuizEvents = Boolean(
-    eventTimes.tickTimes || eventTimes.optionTimes || eventTimes.suspenseTimes || eventTimes.revealTimes
-  );
-  if (hasQuizEvents) {
-    const allowOptionWhoosh = isQuizPack
-      ? sfxSettings.quizOptionWhoosh !== false
-      : Boolean(sfxSettings.quizOptionWhoosh);
-    const allowTick = isQuizPack
-      ? sfxSettings.quizTickHit !== false
-      : Boolean(sfxSettings.quizTickHit);
-    const allowSuspense = isQuizPack
-      ? sfxSettings.quizSuspenseSwell !== false
-      : Boolean(sfxSettings.quizSuspenseSwell);
-    const allowReveal = isQuizPack
-      ? sfxSettings.quizRevealChime !== false
-      : Boolean(sfxSettings.quizRevealChime);
-
-    if (allowOptionWhoosh && eventTimes.optionTimes) {
-      for (const optRow of eventTimes.optionTimes) {
-        for (const optRaw of optRow) {
-          const sceneT = Math.max(0, optRaw + offset);
-          if (sceneT >= playbackCursorSec - 0.03) {
-            scheduleSingleSfxAtTime(
-              audioCtx,
-              masterGain,
-              'swipe',
-              now + Math.max(0, sceneT - playbackCursorSec),
-              0.56,
-              noiseBuffer,
-              reverbBuffer,
-              activeNodes
-            );
-          }
-        }
-      }
-    }
-
-    if (allowTick && eventTimes.tickTimes) {
-      for (let qi = 0; qi < eventTimes.tickTimes.length; qi++) {
-        const ticks = eventTimes.tickTimes[qi];
-        const flags = eventTimes.countdownFinal3Flags?.[qi] || [];
-        for (let ti = 0; ti < ticks.length; ti++) {
-          const sceneT = Math.max(0, ticks[ti] + offset);
-          if (sceneT >= playbackCursorSec - 0.02) {
-            scheduleQuizCountdownTickAtTime(
-              audioCtx,
-              masterGain,
-              now + Math.max(0, sceneT - playbackCursorSec),
-              0.85,
-              Boolean(flags[ti]),
-              activeNodes
-            );
-          }
-        }
-      }
-    }
-
-    if (allowSuspense && eventTimes.suspenseTimes && eventTimes.revealTimes) {
-      for (let qi = 0; qi < eventTimes.suspenseTimes.length; qi++) {
-        const sStart = Math.max(0, eventTimes.suspenseTimes[qi] + offset);
-        const sEnd = Math.max(sStart + 0.3, (eventTimes.revealTimes[qi] ?? sStart + 0.9) + offset);
-        const dur = sEnd - sStart;
-        if (sEnd >= playbackCursorSec - 0.02) {
-          const clippedStart = Math.max(sStart, playbackCursorSec);
-          const remainingDur = Math.max(0.25, sEnd - clippedStart);
-          scheduleQuizSuspenseSwellAtTime(
-            audioCtx,
-            masterGain,
-            now + Math.max(0, clippedStart - playbackCursorSec),
-            Math.min(dur, remainingDur),
-            0.85,
-            noiseBuffer,
-            activeNodes
-          );
-        }
-      }
-    }
-
-    if (allowReveal && eventTimes.revealTimes) {
-      for (const revRaw of eventTimes.revealTimes) {
-        const sceneT = Math.max(0, revRaw + offset);
-        if (sceneT >= playbackCursorSec - 0.03) {
-          scheduleQuizRevealChimeAtTime(
-            audioCtx,
-            masterGain,
-            now + Math.max(0, sceneT - playbackCursorSec),
-            0.92,
-            activeNodes
-          );
-        }
-      }
-    }
-  }
-
-  // Optional per-number Stats hit ("صوت عند كل رقم") when main SFX isn't already tick-count
+  // Optional quiet neon hum between power on and power off
   if (
-    sfxSettings.statHit &&
-    sfxSettings.type !== 'tick-count' &&
-    eventTimes.rowTimes &&
-    eventTimes.rowTimes.length > 0
+    profile.steadyHumGain &&
+    profile.steadyHumGain > 0 &&
+    settings.categories?.transitions !== false
   ) {
-    const mainSceneTime = Math.max(0, eventTimes.enterStart + offset);
-    for (let r = 0; r < eventTimes.rowTimes.length; r++) {
-      const rowTime = Math.max(0, eventTimes.rowTimes[r] + offset);
-      if (r === 0 && Math.abs(rowTime - mainSceneTime) < 0.06 && sfxSettings.type === 'pop') {
-        continue;
-      }
-      if (rowTime >= playbackCursorSec - 0.04) {
-        const delayFromCursor = Math.max(0, rowTime - playbackCursorSec);
-        scheduleSingleSfxAtTime(
-          audioCtx,
-          masterGain,
-          sfxSettings.type === 'whoosh' ? 'whoosh' : 'pop',
-          now + delayFromCursor,
-          0.75,
-          noiseBuffer,
-          reverbBuffer,
-          activeNodes
-        );
-      }
-      const endRaw = eventTimes.countEnd?.[r];
-      if (typeof endRaw === 'number') {
-        const endSec = Math.max(0, endRaw + offset);
-        if (endSec >= playbackCursorSec - 0.03) {
-          scheduleCountCompleteChimeAtTime(
-            audioCtx,
-            masterGain,
-            now + Math.max(0, endSec - playbackCursorSec),
-            0.55,
-            r,
-            activeNodes
-          );
-        }
-      }
-    }
-  }
-
-  // Optional soft tick when tag chip appears in Lower Thirds ("تكة خفيفة عند الشارة")
-  if (sfxSettings.tagHit && typeof eventTimes.tagTime === 'number') {
-    const tagSceneTime = Math.max(0, eventTimes.tagTime + offset);
-    if (tagSceneTime >= playbackCursorSec - 0.03) {
-      const delayFromCursor = Math.max(0, tagSceneTime - playbackCursorSec);
-      scheduleTickCountTickAtTime(
+    const powerOn = events.find((e) => e.type === 'power' && e.variantHint !== 'off');
+    const powerOff = events.find((e) => e.type === 'power' && e.variantHint === 'off');
+    const humStartScene = Math.max(0, (powerOn?.t ?? 0.25) + offset);
+    const humEndScene = Math.max(
+      humStartScene + 0.2,
+      (powerOff?.t ?? (totalDur ? totalDur - 0.3 : 4.5)) + offset
+    );
+    if (humEndScene > cursorSec + 0.05) {
+      const startRel = Math.max(0, humStartScene - cursorSec);
+      const endRel = Math.max(startRel + 0.08, humEndScene - cursorSec);
+      schedulePrimitiveSound(
         audioCtx,
-        masterGain,
-        now + delayFromCursor,
-        0.9,
-        combineSeed(seed, 6421),
-        activeNodes
+        targets,
+        'hum',
+        now + startRel,
+        1.0,
+        profile.steadyHumGain,
+        1.0,
+        0,
+        settings.variant,
+        endRel - startRel
       );
     }
   }
 
-  // 2. Optional keyword hit sound effect ("ضربة عند الكلمة المفتاحية")
-  if (sfxSettings.keywordHit && eventTimes.keywordTimes.length > 0) {
-    const kwHitType: SfxType =
-      sfxSettings.type === 'pop' || sfxSettings.type === 'message-pop' ? 'pop' : 'impact';
-    const mainSceneTime = Math.max(0, eventTimes.enterStart + offset);
-    for (const kwTimeRaw of eventTimes.keywordTimes) {
-      const kwSceneTime = Math.max(0, kwTimeRaw + offset);
-      // Avoid double-triggering if keyword hit is within 80ms of main enter SFX (when not using key-clicks/message-pop)
-      if (
-        sfxSettings.type !== 'key-clicks' &&
-        sfxSettings.type !== 'message-pop' &&
-        Math.abs(kwSceneTime - mainSceneTime) < 0.08
-      ) {
-        continue;
-      }
-      if (kwSceneTime >= playbackCursorSec - 0.04) {
-        const delayFromCursor = Math.max(0, kwSceneTime - playbackCursorSec);
-        scheduleSingleSfxAtTime(
-          audioCtx,
-          masterGain,
-          kwHitType,
-          now + delayFromCursor,
-          0.82,
-          noiseBuffer,
-          reverbBuffer,
-          activeNodes
-        );
-      }
+  for (let i = 0; i < events.length; i++) {
+    const ev = events[i];
+    const category = getSoundEventCategory(ev.type);
+    if (settings.categories && settings.categories[category] === false) {
+      continue;
     }
-  }
 
-  // 3. Optional per-point hit sound effect ("نقرة عند كل نقطة")
-  if (sfxSettings.itemHit && eventTimes.itemTimes && eventTimes.itemTimes.length > 0) {
-    const hasTerminalKeystrokes =
-      Boolean(eventTimes.keystrokeTimes && eventTimes.keystrokeTimes.length > 0);
-    if (hasTerminalKeystrokes && sfxSettings.type !== 'key-clicks') {
-      // For pts_terminal when main SFX type isn't already key-clicks, play terminal key clicks
-      const keystrokeList = eventTimes.keystrokeTimes!;
-      for (let i = 0; i < keystrokeList.length; i++) {
-        const clickSceneTime = Math.max(0, keystrokeList[i] + offset);
-        if (clickSceneTime >= playbackCursorSec - 0.02) {
-          const delayFromCursor = Math.max(0, clickSceneTime - playbackCursorSec);
-          scheduleKeystrokeClickAtTime(
-            audioCtx,
-            masterGain,
-            now + delayFromCursor,
-            0.85,
-            noiseBuffer,
-            false,
-            combineSeed(seed, 9400 + i * 29),
-            activeNodes
-          );
-        }
-      }
-    } else if (!hasTerminalKeystrokes) {
-      // Reuse Pop / Whoosh / Soft Chime at each item reveal time
-      const itemStyle = eventTimes.itemSfxStyle || 'pop';
-      const mainSceneTime = Math.max(0, eventTimes.enterStart + offset);
-      for (let idx = 0; idx < eventTimes.itemTimes.length; idx++) {
-        const itemTimeRaw = eventTimes.itemTimes[idx];
-        const itemSceneTime = Math.max(0, itemTimeRaw + offset);
-        if (
-          sfxSettings.type === itemStyle &&
-          idx === 0 &&
-          Math.abs(itemSceneTime - mainSceneTime) < 0.06
-        ) {
+    // Optional direct clip-audio attenuation if raw unprotected events were passed with clipAudioSpans
+    let clipMult = 1.0;
+    if (clipSpans.length > 0) {
+      const inClip = clipSpans.some((sp) => ev.t >= sp.start && ev.t <= sp.end);
+      if (inClip) {
+        if (!CLIP_AUDIO_ALLOWED_EVENT_TYPES.has(ev.type)) {
           continue;
         }
-        if (itemSceneTime >= playbackCursorSec - 0.04) {
-          const delayFromCursor = Math.max(0, itemSceneTime - playbackCursorSec);
-          const tStart = now + delayFromCursor;
-          if (itemStyle === 'chime') {
-            const notes = [523.25, 587.33, 659.25, 783.99, 880.0];
-            const freq = notes[idx % notes.length];
-            const osc1 = audioCtx.createOscillator();
-            osc1.type = 'sine';
-            osc1.frequency.setValueAtTime(freq, tStart);
-            const osc2 = audioCtx.createOscillator();
-            osc2.type = 'triangle';
-            osc2.frequency.setValueAtTime(freq * 2, tStart);
-            const g1 = audioCtx.createGain();
-            g1.gain.setValueAtTime(0.0001, tStart);
-            g1.gain.linearRampToValueAtTime(0.18, tStart + 0.012);
-            g1.gain.exponentialRampToValueAtTime(0.0001, tStart + 0.34);
-            const g2 = audioCtx.createGain();
-            g2.gain.setValueAtTime(0.0001, tStart);
-            g2.gain.linearRampToValueAtTime(0.06, tStart + 0.012);
-            g2.gain.exponentialRampToValueAtTime(0.0001, tStart + 0.24);
-            osc1.connect(g1);
-            g1.connect(masterGain);
-            osc2.connect(g2);
-            g2.connect(masterGain);
-            osc1.start(tStart);
-            osc2.start(tStart);
-            osc1.stop(tStart + 0.36);
-            osc2.stop(tStart + 0.26);
-            activeNodes.push(osc1, osc2);
-          } else {
-            scheduleSingleSfxAtTime(
-              audioCtx,
-              masterGain,
-              itemStyle === 'whoosh' ? 'whoosh' : 'pop',
-              tStart,
-              itemStyle === 'whoosh' ? 0.65 : 0.85,
-              noiseBuffer,
-              reverbBuffer,
-              activeNodes
-            );
-          }
-        }
+        clipMult = 0.501; // -6 dB
       }
     }
-  }
 
-  // 4. Optional per-node hit sound effect ("نقرة عند كل عقدة") in Branching Points mode
-  if (
-    sfxSettings.nodeHit &&
-    (typeof eventTimes.rootTime === 'number' ||
-      (eventTimes.branchTimes && eventTimes.branchTimes.length > 0))
-  ) {
-    const nodeTimes: { time: number; level: 'root' | 'branch' | 'sub' }[] = [];
-    if (typeof eventTimes.rootTime === 'number') {
-      nodeTimes.push({ time: eventTimes.rootTime, level: 'root' });
+    const sceneT = Math.max(0, ev.t + offset);
+    if (sceneT < cursorSec - 0.025) {
+      continue;
     }
-    if (eventTimes.branchTimes) {
-      for (const bt of eventTimes.branchTimes) {
-        nodeTimes.push({ time: bt, level: 'branch' });
-      }
+    if (totalDur !== undefined && sceneT >= totalDur - 0.008) {
+      continue;
     }
-    if (eventTimes.subTimes) {
-      for (const list of eventTimes.subTimes) {
-        for (const st of list) {
-          nodeTimes.push({ time: st, level: 'sub' });
-        }
-      }
+
+    const layers = resolveLayersForEvent(profile, ev);
+    const relTime = Math.max(0, sceneT - cursorSec);
+
+    // Subtle horizontal stereo panning mapped to [-0.35, +0.35]
+    const panVal = clamp((clamp(ev.x ?? 0.5, 0, 1) - 0.5) * 0.7, -0.35, 0.35);
+    let eventDryNode: AudioNode = masterLpf;
+    if (typeof audioCtx.createStereoPanner === 'function') {
+      const panner = audioCtx.createStereoPanner();
+      panner.pan.setValueAtTime(panVal, now + relTime);
+      panner.connect(masterLpf);
+      eventDryNode = panner;
     }
-    nodeTimes.sort((a, b) => a.time - b.time);
 
-    const nodeSfxStyle = eventTimes.nodeSfxStyle || 'pop';
-    for (let idx = 0; idx < nodeTimes.length; idx++) {
-      const entry = nodeTimes[idx];
-      const nodeSceneTime = Math.max(0, entry.time + offset);
-      if (nodeSceneTime < playbackCursorSec - 0.04) continue;
-      const delay = Math.max(0, nodeSceneTime - playbackCursorSec);
-      const tStart = now + delay;
-      const levelVol = entry.level === 'root' ? 0.92 : entry.level === 'branch' ? 0.84 : 0.68;
+    const eventTargets: SynthBusTargets = {
+      dry: eventDryNode,
+      reverb: convolver,
+      noiseBuffer,
+      activeNodes,
+    };
 
-      if (nodeSfxStyle === 'chime') {
-        // Soft crystalline chime (pure sine + octave harmonic shimmer) for br_flyer & br_neural
-        const baseFreq =
-          entry.level === 'root' ? 523.25 : entry.level === 'branch' ? 659.25 : 783.99;
-        const dur = entry.level === 'sub' ? 0.24 : 0.34;
-        const osc1 = audioCtx.createOscillator();
-        osc1.type = 'sine';
-        osc1.frequency.setValueAtTime(baseFreq, tStart);
-        osc1.frequency.exponentialRampToValueAtTime(baseFreq * 1.012, tStart + dur);
+    for (let li = 0; li < layers.length; li++) {
+      const layer = layers[li];
+      const layerTime = now + relTime + Math.max(0, layer.delay ?? 0);
+      const rng = mulberry32(combineSeed(seed, i * 131 + li * 17 + 7));
+      const { pitch, gain, decay } = computeLayerPitchAndGain(
+        ev,
+        layer,
+        rng,
+        settings.variant || 'default'
+      );
 
-        const osc2 = audioCtx.createOscillator();
-        osc2.type = 'triangle';
-        osc2.frequency.setValueAtTime(baseFreq * 2, tStart);
-
-        const g1 = audioCtx.createGain();
-        g1.gain.setValueAtTime(0.0001, tStart);
-        g1.gain.linearRampToValueAtTime(levelVol * 0.42, tStart + 0.012);
-        g1.gain.exponentialRampToValueAtTime(0.0001, tStart + dur);
-
-        const g2 = audioCtx.createGain();
-        g2.gain.setValueAtTime(0.0001, tStart);
-        g2.gain.linearRampToValueAtTime(levelVol * 0.14, tStart + 0.01);
-        g2.gain.exponentialRampToValueAtTime(0.0001, tStart + dur * 0.72);
-
-        osc1.connect(g1);
-        g1.connect(masterGain);
-        osc2.connect(g2);
-        g2.connect(masterGain);
-
-        osc1.start(tStart);
-        osc1.stop(tStart + dur + 0.02);
-        osc2.start(tStart);
-        osc2.stop(tStart + dur + 0.02);
-        activeNodes.push(osc1, osc2);
-      } else {
-        scheduleSingleSfxAtTime(
-          audioCtx,
-          masterGain,
-          'pop',
-          tStart,
-          levelVol,
-          noiseBuffer,
-          reverbBuffer,
-          activeNodes
-        );
-      }
+      schedulePrimitiveSound(
+        audioCtx,
+        eventTargets,
+        layer.primitive,
+        layerTime,
+        pitch,
+        gain * clipMult,
+        decay,
+        layer.reverb ?? 0,
+        settings.variant || 'default',
+        ev.duration,
+        ev.speed,
+        layer.duration
+      );
     }
+    scheduledCount++;
   }
 
   return {
+    scheduledCount,
     stop: () => {
       for (const node of activeNodes) {
         try {
@@ -1392,12 +965,65 @@ export function buildSfxGraph(
         }
       }
       try {
+        convolver.disconnect();
+        reverbReturn.disconnect();
+        masterLpf.disconnect();
+        limiter.disconnect();
         masterGain.disconnect();
       } catch {
         // Ignore disconnect errors
       }
     },
   };
+}
+
+/**
+ * Builds a smooth per-sample music ducking envelope (-4 dB under active SFX events)
+ * when `duckMusic` is enabled.
+ */
+export function computeMusicDuckingEnvelope(
+  events: SoundEvent[],
+  settings: SoundSettings,
+  totalSamples: number,
+  sampleRate: number
+): Float32Array {
+  const env = new Float32Array(totalSamples);
+  env.fill(1.0);
+  if (!settings.enabled || !settings.duckMusic || events.length === 0) {
+    return env;
+  }
+
+  const offset = clamp(settings.offset ?? 0, -0.3, 0.3);
+  const attackSamples = Math.max(1, Math.round(0.025 * sampleRate));
+  const releaseSamples = Math.max(1, Math.round(0.22 * sampleRate));
+
+  for (const ev of events) {
+    const cat = getSoundEventCategory(ev.type);
+    if (settings.categories && settings.categories[cat] === false) continue;
+
+    const tSec = Math.max(0, ev.t + offset);
+    const holdDur = Math.max(0.14, ev.duration || 0.2);
+    const sStart = clamp(Math.floor(tSec * sampleRate), 0, totalSamples - 1);
+    const sHoldEnd = clamp(Math.ceil((tSec + holdDur) * sampleRate), sStart, totalSamples - 1);
+    const sAttackStart = Math.max(0, sStart - attackSamples);
+    const sReleaseEnd = Math.min(totalSamples - 1, sHoldEnd + releaseSamples);
+
+    for (let i = sAttackStart; i < sStart; i++) {
+      const p = (i - sAttackStart) / attackSamples;
+      const g = 1.0 - (1.0 - MUSIC_DUCK_GAIN_LINEAR) * p;
+      if (g < env[i]) env[i] = g;
+    }
+    for (let i = sStart; i <= sHoldEnd; i++) {
+      if (MUSIC_DUCK_GAIN_LINEAR < env[i]) env[i] = MUSIC_DUCK_GAIN_LINEAR;
+    }
+    for (let i = sHoldEnd + 1; i <= sReleaseEnd; i++) {
+      const p = (i - sHoldEnd) / releaseSamples;
+      const g = MUSIC_DUCK_GAIN_LINEAR + (1.0 - MUSIC_DUCK_GAIN_LINEAR) * p;
+      if (g < env[i]) env[i] = g;
+    }
+  }
+
+  return env;
 }
 
 export interface FlyerCricketAudioConfig {
@@ -1930,52 +1556,71 @@ async function decodeVideoClipAudioSegment(
     input?.dispose();
   }
 
-  // Fallback via Web Audio decodeAudioData
+  // Fallback via OfflineAudioContext (hardware-independent, never blocked by suspended gestures or AudioContext limits)
   try {
     const arr = await file.arrayBuffer();
-    const tempCtx = new AudioContext({ sampleRate: targetSampleRate });
-    try {
-      const decoded = await tempCtx.decodeAudioData(arr);
-      const dur = Math.max(0.1, trimOut - trimIn);
-      const totalDstSamples = Math.max(1, Math.ceil(dur * targetSampleRate));
-      const offline = new OfflineAudioContext(2, totalDstSamples, targetSampleRate);
-      const outBuf = offline.createBuffer(2, totalDstSamples, targetSampleRate);
-      const srcStartIdx = clamp(Math.floor(trimIn * decoded.sampleRate), 0, decoded.length);
-      const srcEndIdx = clamp(Math.ceil(trimOut * decoded.sampleRate), srcStartIdx, decoded.length);
-      for (let ch = 0; ch < 2; ch++) {
-        const srcCh = decoded.getChannelData(Math.min(ch, decoded.numberOfChannels - 1));
-        const dstCh = outBuf.getChannelData(ch);
-        resampleChannelLinear(
-          srcCh,
-          srcStartIdx,
-          srcEndIdx,
-          decoded.sampleRate,
-          dstCh,
-          0,
-          totalDstSamples,
-          targetSampleRate
-        );
-      }
-      return outBuf;
-    } finally {
-      await tempCtx.close().catch(() => {});
+    const decoded = await decodeAudioBufferOffline(arr, targetSampleRate);
+    if (!decoded) return null;
+    const dur = Math.max(0.1, trimOut - trimIn);
+    const totalDstSamples = Math.max(1, Math.ceil(dur * targetSampleRate));
+    const offline = new OfflineAudioContext(2, totalDstSamples, targetSampleRate);
+    const outBuf = offline.createBuffer(2, totalDstSamples, targetSampleRate);
+    const srcStartIdx = clamp(Math.floor(trimIn * decoded.sampleRate), 0, decoded.length);
+    const srcEndIdx = clamp(Math.ceil(trimOut * decoded.sampleRate), srcStartIdx, decoded.length);
+    for (let ch = 0; ch < 2; ch++) {
+      const srcCh = decoded.getChannelData(Math.min(ch, decoded.numberOfChannels - 1));
+      const dstCh = outBuf.getChannelData(ch);
+      resampleChannelLinear(
+        srcCh,
+        srcStartIdx,
+        srcEndIdx,
+        decoded.sampleRate,
+        dstCh,
+        0,
+        totalDstSamples,
+        targetSampleRate
+      );
     }
+    return outBuf;
   } catch {
     return null;
   }
 }
 
 /**
+ * Decodes encoded audio bytes offline without acquiring a hardware AudioContext.
+ * Safely retries with a 44.1 kHz context if the browser refuses 48 kHz OfflineAudioContext decoding.
+ */
+async function decodeAudioBufferOffline(
+  arrayBuf: ArrayBuffer,
+  preferredSampleRate: number = 48000
+): Promise<AudioBuffer | null> {
+  const candidates = preferredSampleRate === 44100 ? [44100, 48000] : [preferredSampleRate, 44100];
+  for (const rate of candidates) {
+    try {
+      const offline = new OfflineAudioContext(2, 1, rate);
+      const copy = arrayBuf.slice(0);
+      return await offline.decodeAudioData(copy);
+    } catch {
+      // Try next sample rate
+    }
+  }
+  return null;
+}
+
+/**
  * Renders the complete offline stereo audio mix (48 kHz, 2 channels) combining:
- * 1) Optional uploaded background music file (with volume + fade-in/out)
- * 2) Optional video clip trimmed audio track (skipped cleanly when muted or speed != 1)
- * 3) Optional synthesized Web Audio SFX (`buildSfxGraph`)
+ * 1) Optional synthesized Web Audio SFX (`buildSoundGraph`) with guaranteed -3 dBFS ceiling
+ * 2) Optional calm night cricket ambience in Living Creature styles
+ * 3) Optional uploaded background music file (with volume + fades + optional -4 dB ducking under SFX)
+ * 4) Optional video clip trimmed audio track & Gallery clip audio tracks
  * Matches the exact target video duration with a clean tail fade.
  */
 export async function renderOfflineAudioMix(params: {
   targetDurationSec: number;
-  sfxSettings?: SfxSettings;
-  eventTimes: SceneEventTimes;
+  soundSettings?: SoundSettings;
+  soundProfile?: StyleSfxProfile;
+  soundEvents?: SoundEvent[];
   musicFile: File | null;
   musicVolume: number;
   seed: number;
@@ -1985,8 +1630,9 @@ export async function renderOfflineAudioMix(params: {
 }): Promise<AudioBuffer> {
   const {
     targetDurationSec,
-    sfxSettings,
-    eventTimes,
+    soundSettings,
+    soundProfile,
+    soundEvents,
     musicFile,
     musicVolume,
     seed,
@@ -1998,9 +1644,42 @@ export async function renderOfflineAudioMix(params: {
   const totalSamples = Math.max(1, Math.floor(targetDurationSec * sampleRate));
   const offlineCtx = new OfflineAudioContext(2, totalSamples, sampleRate);
 
-  // 1. Schedule synthesized SFX if enabled
-  if (sfxSettings?.enabled) {
-    buildSfxGraph(offlineCtx, sfxSettings, eventTimes, seed, 0);
+  const resolvedSettings = soundSettings || DEFAULT_SOUND_SETTINGS;
+  const activeEvents = soundEvents || [];
+
+  // 1. Render synthesized SFX onto an isolated offline sub-buffer so we can enforce exact -3 dBFS peak guard
+  if (resolvedSettings.enabled && soundProfile && activeEvents.length > 0) {
+    const sfxCtx = new OfflineAudioContext(2, totalSamples, sampleRate);
+    buildSoundGraph(sfxCtx, soundProfile, activeEvents, {
+      settings: resolvedSettings,
+      seed,
+      playbackCursorSec: 0,
+      totalDurationSec: targetDurationSec,
+    });
+    const sfxRendered = await sfxCtx.startRendering();
+
+    let peak = 0;
+    for (let ch = 0; ch < sfxRendered.numberOfChannels; ch++) {
+      const data = sfxRendered.getChannelData(ch);
+      for (let i = 0; i < data.length; i++) {
+        const a = Math.abs(data[i]);
+        if (a > peak) peak = a;
+      }
+    }
+    if (peak > SFX_PEAK_CEILING_LINEAR && peak > 0) {
+      const scale = SFX_PEAK_CEILING_LINEAR / peak;
+      for (let ch = 0; ch < sfxRendered.numberOfChannels; ch++) {
+        const data = sfxRendered.getChannelData(ch);
+        for (let i = 0; i < data.length; i++) {
+          data[i] *= scale;
+        }
+      }
+    }
+
+    const sfxSrc = offlineCtx.createBufferSource();
+    sfxSrc.buffer = sfxRendered;
+    sfxSrc.connect(offlineCtx.destination);
+    sfxSrc.start(0);
   }
 
   // 1b. Schedule optional calm night cricket audio in Living Creature styles
@@ -2008,30 +1687,41 @@ export async function renderOfflineAudioMix(params: {
     buildFlyerCricketGraph(offlineCtx, flyerCricket, targetDurationSec, seed, 0);
   }
 
-  // 2. Decode and mix optional uploaded background music file
+  // 2. Decode and mix optional uploaded background music file (with optional -4 dB ducking under SFX)
   if (musicFile) {
     try {
       const arrayBuf = await musicFile.arrayBuffer();
-      const tempCtx = new AudioContext({ sampleRate });
-      let decoded: AudioBuffer;
-      try {
-        decoded = await tempCtx.decodeAudioData(arrayBuf);
-      } finally {
-        await tempCtx.close().catch(() => {});
+      const decoded = await decodeAudioBufferOffline(arrayBuf, sampleRate);
+      if (!decoded) {
+        throw new Error('OfflineAudioContext.decodeAudioData failed for background music');
       }
 
       const musicBuffer = offlineCtx.createBuffer(2, totalSamples, sampleRate);
       const fadeInSamples = Math.floor(Math.min(1.0, targetDurationSec * 0.2) * sampleRate);
       const fadeOutSamples = Math.floor(Math.min(1.2, targetDurationSec * 0.25) * sampleRate);
       const fadeOutStart = totalSamples - fadeOutSamples;
+      const rateRatio = decoded.sampleRate / sampleRate;
+      const duckEnv = computeMusicDuckingEnvelope(
+        activeEvents,
+        resolvedSettings,
+        totalSamples,
+        sampleRate
+      );
 
       for (let ch = 0; ch < 2; ch++) {
         const srcCh = decoded.getChannelData(Math.min(ch, decoded.numberOfChannels - 1));
         const dstCh = musicBuffer.getChannelData(ch);
         const srcLen = srcCh.length;
         for (let i = 0; i < totalSamples; i++) {
-          const raw = srcLen > 0 ? srcCh[i % srcLen] : 0;
-          let env = clamp(musicVolume, 0, 1);
+          let raw = 0;
+          if (srcLen > 0) {
+            const srcPos = (i * rateRatio) % srcLen;
+            const i0 = Math.floor(srcPos) % srcLen;
+            const i1 = (i0 + 1) % srcLen;
+            const frac = srcPos - Math.floor(srcPos);
+            raw = srcCh[i0] + (srcCh[i1] - srcCh[i0]) * frac;
+          }
+          let env = clamp(musicVolume, 0, 1) * duckEnv[i];
           if (i < fadeInSamples && fadeInSamples > 0) {
             env *= i / fadeInSamples;
           } else if (i > fadeOutStart && fadeOutSamples > 0) {
@@ -2050,13 +1740,12 @@ export async function renderOfflineAudioMix(params: {
     }
   }
 
-  // 3. Decode and mix optional video clip audio (only when speed === 1, enabled, and file has audio)
+  // 3. Decode and mix optional video clip audio (supports trim, speed 0.5..2.0, volume, and loop/freeze)
   if (
     videoClipAudio &&
     videoClipAudio.file &&
     videoClipAudio.enabled &&
     videoClipAudio.hasAudio !== false &&
-    Math.abs((videoClipAudio.speed ?? 1) - 1) < 0.01 &&
     videoClipAudio.volume > 0.001
   ) {
     try {
@@ -2071,6 +1760,7 @@ export async function renderOfflineAudioMix(params: {
         const startIdx = clamp(Math.floor(videoClipAudio.clipStartSec * sampleRate), 0, totalSamples);
         const endIdx = clamp(Math.floor(videoClipAudio.clipEndSec * sampleRate), startIdx, totalSamples);
         const segLen = trimmedSeg.length;
+        const speed = clamp(videoClipAudio.speed ?? 1.0, 0.5, 2.0);
         const microFade = Math.min(Math.floor(0.014 * sampleRate), Math.floor(segLen * 0.2));
         const spanLen = endIdx - startIdx;
         const vol = clamp(videoClipAudio.volume, 0, 1);
@@ -2079,19 +1769,25 @@ export async function renderOfflineAudioMix(params: {
           const srcCh = trimmedSeg.getChannelData(Math.min(ch, trimmedSeg.numberOfChannels - 1));
           const dstCh = mixBuf.getChannelData(ch);
           for (let i = 0; i < spanLen; i++) {
-            let sampleIdx = i;
+            const rawPos = i * speed;
+            let pos = rawPos;
             if (videoClipAudio.endBehavior === 'loop') {
-              sampleIdx = i % segLen;
-            } else if (i >= segLen) {
+              pos = rawPos % segLen;
+            } else if (rawPos >= segLen - 1) {
               break;
             }
+            const idx0 = clamp(Math.floor(pos), 0, segLen - 1);
+            const idx1 = clamp(idx0 + 1, 0, segLen - 1);
+            const frac = pos - idx0;
+            const sampleVal = srcCh[idx0] + (srcCh[idx1] - srcCh[idx0]) * frac;
+
             let env = vol;
             if (microFade > 0) {
               if (i < microFade) env *= i / microFade;
               const distFromSpanEnd = spanLen - 1 - i;
               if (distFromSpanEnd < microFade) env *= distFromSpanEnd / microFade;
             }
-            dstCh[startIdx + i] = srcCh[sampleIdx] * env;
+            dstCh[startIdx + i] = sampleVal * env;
           }
         }
 

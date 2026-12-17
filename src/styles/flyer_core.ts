@@ -35,6 +35,7 @@ import {
   getPhrasePositionBox,
   getPointsPositionBox,
   hexToRgba,
+  isPointsStaticRevealActive,
   lerp,
   mixHexColor as mixHex,
   progress,
@@ -61,6 +62,7 @@ import {
   resolvePointsCameraMode,
   resolvePointsCameraZoom,
   samplePointsCamera,
+  shouldTriggerAutoPointsCamera,
   withPointsCameraLayer,
 } from './pointsCamera';
 
@@ -101,6 +103,34 @@ export const FLYER_CREATURES: readonly FlyerCreatureMetadata[] = [
     defaultAccent: '#FFC857',
     defaultKeyword: '#FFF3B0',
   },
+  {
+    id: 'hummingbird',
+    labelAr: 'طائر طنان',
+    labelEn: 'Hummingbird',
+    defaultAccent: '#38BDF8',
+    defaultKeyword: '#BAE6FD',
+  },
+  {
+    id: 'dragonfly',
+    labelAr: 'يعسوب كريستالي',
+    labelEn: 'Crystal Dragonfly',
+    defaultAccent: '#22D3EE',
+    defaultKeyword: '#A5F3FC',
+  },
+  {
+    id: 'owl',
+    labelAr: 'بومة ليلية',
+    labelEn: 'Night Owl',
+    defaultAccent: '#818CF8',
+    defaultKeyword: '#FDE68A',
+  },
+  {
+    id: 'phoenix',
+    labelAr: 'طائر الفينيق',
+    labelEn: 'Phoenix',
+    defaultAccent: '#FF6B4A',
+    defaultKeyword: '#FDE047',
+  },
 ] as const;
 
 export const FLYER_DEFAULT_TINTS: Record<FlyerCreatureId, string> = {
@@ -108,6 +138,10 @@ export const FLYER_DEFAULT_TINTS: Record<FlyerCreatureId, string> = {
   butterfly: '#FF8FB8',
   bat: '#B79CFF',
   firefly: '#FFC857',
+  hummingbird: '#38BDF8',
+  dragonfly: '#22D3EE',
+  owl: '#818CF8',
+  phoenix: '#FF6B4A',
 };
 
 export function resolveFlyerCreature(creature?: string | null): FlyerCreatureId {
@@ -115,7 +149,11 @@ export function resolveFlyerCreature(creature?: string | null): FlyerCreatureId 
     creature === 'orb' ||
     creature === 'butterfly' ||
     creature === 'bat' ||
-    creature === 'firefly'
+    creature === 'firefly' ||
+    creature === 'hummingbird' ||
+    creature === 'dragonfly' ||
+    creature === 'owl' ||
+    creature === 'phoenix'
   ) {
     return creature;
   }
@@ -125,6 +163,220 @@ export function resolveFlyerCreature(creature?: string | null): FlyerCreatureId 
 export function getFlyerCreatureMeta(creature?: string | null): FlyerCreatureMetadata {
   const id = resolveFlyerCreature(creature);
   return FLYER_CREATURES.find((c) => c.id === id) || FLYER_CREATURES[0];
+}
+
+export interface CreatureFlightProfile {
+  /** Slow hover/cruise flap cadence (Hz) */
+  baseFlapHz: number;
+  /** High-effort climb/dash flap cadence (Hz) */
+  maxFlapHz: number;
+  /** Fraction of stroke cycle spent in power downstroke (0.35..0.52) */
+  downstrokeRatio: number;
+  /** Propensity to lock into open-wing soaring glides during coasting/descents (0..1) */
+  glideBias: number;
+  /** Wing openness held during soaring glides (0..1) */
+  glideRestOpen: number;
+  /** Vertical body lift amplitude coupled to wing downstroke (px at scale=1) */
+  liftBobAmp: number;
+  /** Phase offset between wing stroke and upward body lift (rad) */
+  liftPhaseLead: number;
+  /** Peak lateral roll/bank angle in turns (degrees) */
+  maxBankDeg: number;
+  /** Climb/dive pitch sensitivity multiplier */
+  pitchFactor: number;
+  /** Horizontal velocity half-width for smooth perspective turns (px/s) */
+  turnEaseHalfWidth: number;
+  /** Hover horizontal breathing multiplier */
+  hoverAmpX: number;
+  /** Hover vertical breathing multiplier */
+  hoverAmpY: number;
+  /** Organic air-current weave multiplier during hops */
+  weaveAmp: number;
+  /** Dynamic secondary follow-through strength for tail/antennae/ribbons */
+  tailLagStrength: number;
+  /** Effective inertial mass scaling turn damping & settling smoothness */
+  massInertia: number;
+}
+
+export const FLYER_FLIGHT_PROFILES: Record<FlyerCreatureId, CreatureFlightProfile> = {
+  orb: {
+    baseFlapHz: 0.96,
+    maxFlapHz: 1.65,
+    downstrokeRatio: 0.38,
+    glideBias: 0.44,
+    glideRestOpen: 0.88,
+    liftBobAmp: 3.6,
+    liftPhaseLead: -0.45,
+    maxBankDeg: 14,
+    pitchFactor: 0.26,
+    turnEaseHalfWidth: 42,
+    hoverAmpX: 1.12,
+    hoverAmpY: 1.18,
+    weaveAmp: 1.22,
+    tailLagStrength: 1.18,
+    massInertia: 0.92,
+  },
+  butterfly: {
+    baseFlapHz: 1.18,
+    maxFlapHz: 2.08,
+    downstrokeRatio: 0.39,
+    glideBias: 0.4,
+    glideRestOpen: 0.85,
+    liftBobAmp: 3.9,
+    liftPhaseLead: -0.45,
+    maxBankDeg: 15,
+    pitchFactor: 0.27,
+    turnEaseHalfWidth: 40,
+    hoverAmpX: 1.16,
+    hoverAmpY: 1.22,
+    weaveAmp: 1.25,
+    tailLagStrength: 1.1,
+    massInertia: 0.88,
+  },
+  bat: {
+    baseFlapHz: 1.04,
+    maxFlapHz: 2.18,
+    downstrokeRatio: 0.42,
+    glideBias: 0.34,
+    glideRestOpen: 0.78,
+    liftBobAmp: 3.2,
+    liftPhaseLead: -0.4,
+    maxBankDeg: 18,
+    pitchFactor: 0.24,
+    turnEaseHalfWidth: 36,
+    hoverAmpX: 0.94,
+    hoverAmpY: 0.88,
+    weaveAmp: 1.06,
+    tailLagStrength: 1.02,
+    massInertia: 1.04,
+  },
+  firefly: {
+    baseFlapHz: 2.02,
+    maxFlapHz: 3.45,
+    downstrokeRatio: 0.48,
+    glideBias: 0.12,
+    glideRestOpen: 0.62,
+    liftBobAmp: 2.1,
+    liftPhaseLead: -0.2,
+    maxBankDeg: 9,
+    pitchFactor: 0.16,
+    turnEaseHalfWidth: 46,
+    hoverAmpX: 1.08,
+    hoverAmpY: 1.05,
+    weaveAmp: 1.08,
+    tailLagStrength: 1.05,
+    massInertia: 0.85,
+  },
+  hummingbird: {
+    baseFlapHz: 4.65,
+    maxFlapHz: 7.45,
+    downstrokeRatio: 0.5,
+    glideBias: 0.04,
+    glideRestOpen: 0.7,
+    liftBobAmp: 1.15,
+    liftPhaseLead: 0,
+    maxBankDeg: 10,
+    pitchFactor: 0.14,
+    turnEaseHalfWidth: 32,
+    hoverAmpX: 0.64,
+    hoverAmpY: 0.58,
+    weaveAmp: 0.74,
+    tailLagStrength: 1.24,
+    massInertia: 0.78,
+  },
+  dragonfly: {
+    baseFlapHz: 3.55,
+    maxFlapHz: 5.95,
+    downstrokeRatio: 0.49,
+    glideBias: 0.28,
+    glideRestOpen: 0.9,
+    liftBobAmp: 1.45,
+    liftPhaseLead: -0.15,
+    maxBankDeg: 13,
+    pitchFactor: 0.18,
+    turnEaseHalfWidth: 38,
+    hoverAmpX: 0.74,
+    hoverAmpY: 0.64,
+    weaveAmp: 0.78,
+    tailLagStrength: 1.32,
+    massInertia: 0.82,
+  },
+  owl: {
+    baseFlapHz: 0.76,
+    maxFlapHz: 1.46,
+    downstrokeRatio: 0.36,
+    glideBias: 0.54,
+    glideRestOpen: 0.92,
+    liftBobAmp: 3.5,
+    liftPhaseLead: -0.52,
+    maxBankDeg: 13,
+    pitchFactor: 0.22,
+    turnEaseHalfWidth: 52,
+    hoverAmpX: 0.88,
+    hoverAmpY: 0.84,
+    weaveAmp: 0.94,
+    tailLagStrength: 1.14,
+    massInertia: 1.26,
+  },
+  phoenix: {
+    baseFlapHz: 1.08,
+    maxFlapHz: 1.94,
+    downstrokeRatio: 0.37,
+    glideBias: 0.45,
+    glideRestOpen: 0.88,
+    liftBobAmp: 3.85,
+    liftPhaseLead: -0.48,
+    maxBankDeg: 17,
+    pitchFactor: 0.26,
+    turnEaseHalfWidth: 44,
+    hoverAmpX: 1.08,
+    hoverAmpY: 1.14,
+    weaveAmp: 1.18,
+    tailLagStrength: 1.48,
+    massInertia: 1.12,
+  },
+};
+
+export function getCreatureFlightProfile(creature?: string | null): CreatureFlightProfile {
+  return FLYER_FLIGHT_PROFILES[resolveFlyerCreature(creature)];
+}
+
+/**
+ * Evaluates a C1-continuous asymmetric aerodynamic wingbeat cycle plus gliding blend:
+ * brisk power downstroke pushes air down and generates a delayed upward body lift pulse;
+ * gentler recovery stroke glides back up. When `glideFactor > 0`, wings lock softly near
+ * open soaring posture with delicate thermal micro-feathering.
+ */
+export function evaluateBiomechanicalFlap(
+  phaseRad: number,
+  downstrokeRatio: number,
+  glideFactor = 0,
+  glideRestOpen = 0.85
+): { stroke: number; lift: number; openAmount: number } {
+  const twoPi = Math.PI * 2;
+  const r = clamp(downstrokeRatio, 0.25, 0.72);
+  const rawCyc = phaseRad / twoPi;
+  const u = rawCyc - Math.floor(rawCyc);
+
+  // Smooth C1 asymmetric waveform: +1 (high) -> -1 (low) over [0..r], back to +1 over [r..1]
+  const rawStroke =
+    u < r
+      ? Math.cos((u / r) * Math.PI)
+      : -Math.cos(((u - r) / (1 - r)) * Math.PI);
+
+  // Body receives upward aerodynamic lift impulse right after peak downstroke speed (~u = 0.5*r + 0.14)
+  const lift = Math.sin(u * twoPi - 0.65) * (1 - clamp(glideFactor, 0, 1) * 0.62);
+
+  // Thermal micro-flutter when soaring with outstretched wings
+  const glideMicro = Math.sin(phaseRad * 0.35) * 0.045;
+  const glideStrokeTarget = clamp(glideRestOpen * 2 - 1 + glideMicro, -1, 1);
+  const g = clamp(glideFactor, 0, 1);
+  const stroke = lerp(rawStroke, glideStrokeTarget, g);
+
+  const rawOpen = 0.5 + 0.5 * rawStroke;
+  const openAmount = clamp(lerp(rawOpen, glideRestOpen + glideMicro * 0.5, g), 0.12, 1);
+
+  return { stroke, lift, openAmount };
 }
 
 export function isFlyerStyleId(styleId?: string | null): boolean {
@@ -419,7 +671,7 @@ function getCachedCreatureBodySprite(
   bgMode: BackgroundMode,
   theme: CalmStyleTheme = 'dark'
 ): HTMLCanvasElement | OffscreenCanvas {
-  const key = `flyer-body-sprite:v6:${creature}:${accentColor}:${bgMode}:${theme}`;
+  const key = `flyer-body-sprite:v7:${creature}:${accentColor}:${bgMode}:${theme}`;
   return getOrGenerateCachedCanvas(key, SPRITE_SIZE, SPRITE_SIZE, (sCtx) => {
     sCtx.save();
     sCtx.translate(SPRITE_HALF, SPRITE_HALF);
@@ -766,6 +1018,329 @@ function getCachedCreatureBodySprite(
       sCtx.fill();
 
       sCtx.restore();
+    } else if (creature === 'hummingbird') {
+      // HUMMINGBIRD ("طائر طنان"): sleek iridescent jewel body, ruby throat glint, needle beak
+      const isGreen = bgMode === 'green';
+      const isBlack = bgMode === 'black';
+      const deepSapphire = mixHex(accentColor, '#0C4A6E', 0.65);
+      const brightAzure = mixHex(accentColor, '#E0F2FE', 0.55);
+
+      sCtx.save();
+      sCtx.rotate(-0.18);
+
+      // Slender needle beak extending smoothly from head
+      sCtx.strokeStyle = isGreen ? '#1E293B' : isBlack ? '#F8FAFC' : '#E2E8F0';
+      sCtx.lineWidth = 1.85;
+      sCtx.lineCap = 'round';
+      sCtx.beginPath();
+      sCtx.moveTo(14, -4.5);
+      sCtx.quadraticCurveTo(22, -5.8, 29, -4.8);
+      sCtx.stroke();
+
+      // Streamlined torso & chest
+      if (isGreen) {
+        sCtx.fillStyle = accentColor;
+        sCtx.strokeStyle = '#0F172A';
+        sCtx.lineWidth = 1.4;
+      } else {
+        const bodyGrad = sCtx.createLinearGradient(-15, -7, 13, 9);
+        bodyGrad.addColorStop(0, deepSapphire);
+        bodyGrad.addColorStop(0.5, accentColor);
+        bodyGrad.addColorStop(1, brightAzure);
+        sCtx.fillStyle = bodyGrad;
+      }
+      sCtx.beginPath();
+      sCtx.moveTo(-15, 4);
+      sCtx.bezierCurveTo(-10, -8, 6, -9, 13, -3);
+      sCtx.bezierCurveTo(15, 4, 4, 11, -15, 4);
+      sCtx.closePath();
+      sCtx.fill();
+      if (isGreen) sCtx.stroke();
+
+      // Iridescent ruby-rose throat gorget glint
+      sCtx.fillStyle = isGreen ? '#F43F5E' : isBlack ? '#FDE047' : '#FB7185';
+      sCtx.beginPath();
+      sCtx.ellipse(9.2, 0.2, 4.4, 2.5, -0.35, 0, Math.PI * 2);
+      sCtx.fill();
+
+      // Rounded jewel head
+      sCtx.fillStyle = isGreen ? accentColor : mixHex(accentColor, '#0284C7', 0.3);
+      sCtx.beginPath();
+      sCtx.arc(11.6, -4.2, 5.2, 0, Math.PI * 2);
+      sCtx.fill();
+
+      // Luminous top crown highlight
+      sCtx.strokeStyle = isGreen ? '#FFFFFF' : 'rgba(255, 255, 255, 0.85)';
+      sCtx.lineWidth = 1.2;
+      sCtx.beginPath();
+      sCtx.moveTo(-11, 0);
+      sCtx.quadraticCurveTo(2, -7.2, 13.5, -7.4);
+      sCtx.stroke();
+
+      // Crisp eye with bright catchlight
+      sCtx.fillStyle = '#0F172A';
+      sCtx.beginPath();
+      sCtx.arc(13.2, -4.8, 1.55, 0, Math.PI * 2);
+      sCtx.fill();
+      sCtx.fillStyle = '#FFFFFF';
+      sCtx.beginPath();
+      sCtx.arc(13.7, -5.3, 0.65, 0, Math.PI * 2);
+      sCtx.fill();
+
+      sCtx.restore();
+    } else if (creature === 'dragonfly') {
+      // CRYSTAL DRAGONFLY ("يعسوب كريستالي"): elongated faceted jewel abdomen, thorax, compound eyes
+      const isGreen = bgMode === 'green';
+      const isBlack = bgMode === 'black';
+      const deepCobalt = mixHex(accentColor, '#1E3A8A', 0.58);
+      const crystalIce = mixHex(accentColor, '#ECFEFF', 0.68);
+
+      sCtx.save();
+      sCtx.rotate(-0.08);
+
+      // Elongated segmented tapering abdomen (-3 to -28)
+      const segments = [
+        { x: -6, rx: 4.5, ry: 2.3 },
+        { x: -12.5, rx: 4.2, ry: 1.95 },
+        { x: -18.5, rx: 3.8, ry: 1.65 },
+        { x: -24, rx: 3.3, ry: 1.3 },
+      ];
+      for (let i = 0; i < segments.length; i++) {
+        const seg = segments[i];
+        sCtx.fillStyle = isGreen
+          ? i % 2 === 0
+            ? accentColor
+            : '#0284C7'
+          : i % 2 === 0
+            ? accentColor
+            : deepCobalt;
+        sCtx.beginPath();
+        sCtx.ellipse(seg.x, 1.2, seg.rx, seg.ry, 0, 0, Math.PI * 2);
+        sCtx.fill();
+        if (isGreen) {
+          sCtx.strokeStyle = '#0F172A';
+          sCtx.lineWidth = 0.9;
+          sCtx.stroke();
+        } else {
+          sCtx.fillStyle = 'rgba(255, 255, 255, 0.65)';
+          sCtx.beginPath();
+          sCtx.ellipse(seg.x, 0.3, seg.rx * 0.55, 0.55, 0, 0, Math.PI * 2);
+          sCtx.fill();
+        }
+      }
+
+      // Tiny forked tail tip claspers
+      sCtx.strokeStyle = isGreen ? '#0F172A' : crystalIce;
+      sCtx.lineWidth = 1.15;
+      sCtx.lineCap = 'round';
+      sCtx.beginPath();
+      sCtx.moveTo(-26.8, 1.0);
+      sCtx.lineTo(-30.5, -0.8);
+      sCtx.moveTo(-26.8, 1.4);
+      sCtx.lineTo(-30.2, 3.0);
+      sCtx.stroke();
+
+      // Jewel-faceted thorax
+      if (isGreen) {
+        sCtx.fillStyle = accentColor;
+      } else {
+        const thGrad = sCtx.createLinearGradient(-1, -6, 11, 6);
+        thGrad.addColorStop(0, crystalIce);
+        thGrad.addColorStop(0.45, accentColor);
+        thGrad.addColorStop(1, deepCobalt);
+        sCtx.fillStyle = thGrad;
+      }
+      sCtx.beginPath();
+      sCtx.ellipse(4.5, 0, 6.8, 4.4, -0.1, 0, Math.PI * 2);
+      sCtx.fill();
+
+      // Rounded head + twin compound jewel eyes
+      sCtx.fillStyle = isGreen ? '#0F172A' : deepCobalt;
+      sCtx.beginPath();
+      sCtx.arc(12.2, -0.6, 4.1, 0, Math.PI * 2);
+      sCtx.fill();
+
+      sCtx.fillStyle = isGreen ? '#E0F2FE' : isBlack ? '#FFFFFF' : '#A5F3FC';
+      sCtx.beginPath();
+      sCtx.ellipse(13.4, -2.0, 2.3, 1.9, 0.25, 0, Math.PI * 2);
+      sCtx.fill();
+      sCtx.fillStyle = '#FFFFFF';
+      sCtx.beginPath();
+      sCtx.arc(14.1, -2.6, 0.75, 0, Math.PI * 2);
+      sCtx.fill();
+
+      sCtx.restore();
+    } else if (creature === 'owl') {
+      // NIGHT OWL ("بومة ليلية"): plumed body, ear tufts, pale facial disc, warm golden eyes
+      const isGreen = bgMode === 'green';
+      const isBlack = bgMode === 'black';
+      const deepIndigo = mixHex(accentColor, '#1E1B4B', 0.65);
+      const silverPlum = mixHex(accentColor, '#F1F5F9', 0.58);
+
+      sCtx.save();
+      sCtx.rotate(-0.14);
+
+      // Feathered ear tufts
+      sCtx.fillStyle = isGreen ? deepIndigo : isBlack ? '#E0E7FF' : deepIndigo;
+      sCtx.beginPath();
+      sCtx.moveTo(4, -8);
+      sCtx.lineTo(1.5, -16.5);
+      sCtx.lineTo(8, -10.5);
+      sCtx.closePath();
+      sCtx.moveTo(9.5, -7.5);
+      sCtx.lineTo(11.5, -15.5);
+      sCtx.lineTo(13.5, -6.5);
+      sCtx.closePath();
+      sCtx.fill();
+
+      // Plump rounded owl torso & head silhouette
+      if (isGreen) {
+        sCtx.fillStyle = accentColor;
+        sCtx.strokeStyle = '#1E1B4B';
+        sCtx.lineWidth = 1.4;
+      } else {
+        const bodyGrad = sCtx.createLinearGradient(-13, -10, 14, 11);
+        bodyGrad.addColorStop(0, silverPlum);
+        bodyGrad.addColorStop(0.55, accentColor);
+        bodyGrad.addColorStop(1, deepIndigo);
+        sCtx.fillStyle = bodyGrad;
+      }
+      sCtx.beginPath();
+      sCtx.ellipse(-1.5, 2.2, 12.2, 8.2, -0.1, 0, Math.PI * 2);
+      sCtx.fill();
+      if (isGreen) sCtx.stroke();
+
+      sCtx.beginPath();
+      sCtx.arc(8.2, -3.5, 6.8, 0, Math.PI * 2);
+      sCtx.fill();
+      if (isGreen) sCtx.stroke();
+
+      // Pale moonlit facial disc & chest plumage
+      sCtx.fillStyle = isGreen ? '#E2E8F0' : 'rgba(248, 250, 252, 0.88)';
+      sCtx.beginPath();
+      sCtx.ellipse(9.8, -3.2, 4.4, 4.8, 0.1, 0, Math.PI * 2);
+      sCtx.fill();
+
+      // Subtle scalloped chest feather bars
+      sCtx.strokeStyle = isGreen ? '#334155' : 'rgba(30, 27, 75, 0.32)';
+      sCtx.lineWidth = 1.1;
+      for (const bx of [-5, -1, 3]) {
+        sCtx.beginPath();
+        sCtx.arc(bx, 4.2, 2.2, 0.15 * Math.PI, 0.85 * Math.PI);
+        sCtx.stroke();
+      }
+
+      // Luminous warm golden owl eye
+      if (!isGreen) {
+        const eyeAura = sCtx.createRadialGradient(11.0, -4.0, 0.3, 11.0, -4.0, 4.4);
+        eyeAura.addColorStop(0, '#FEF08A');
+        eyeAura.addColorStop(0.6, 'rgba(251, 191, 36, 0.45)');
+        eyeAura.addColorStop(1, 'rgba(251, 191, 36, 0)');
+        sCtx.fillStyle = eyeAura;
+        sCtx.beginPath();
+        sCtx.arc(11.0, -4.0, 4.4, 0, Math.PI * 2);
+        sCtx.fill();
+      }
+      sCtx.fillStyle = '#FBBF24';
+      sCtx.beginPath();
+      sCtx.arc(11.0, -4.0, 2.15, 0, Math.PI * 2);
+      sCtx.fill();
+      sCtx.fillStyle = '#0F172A';
+      sCtx.beginPath();
+      sCtx.arc(11.2, -4.0, 1.05, 0, Math.PI * 2);
+      sCtx.fill();
+      sCtx.fillStyle = '#FFFFFF';
+      sCtx.beginPath();
+      sCtx.arc(11.7, -4.5, 0.5, 0, Math.PI * 2);
+      sCtx.fill();
+
+      // Tiny curved golden beak
+      sCtx.fillStyle = '#F59E0B';
+      sCtx.beginPath();
+      sCtx.moveTo(13.8, -3.4);
+      sCtx.lineTo(16.8, -2.0);
+      sCtx.lineTo(13.6, -1.2);
+      sCtx.closePath();
+      sCtx.fill();
+
+      sCtx.restore();
+    } else if (creature === 'phoenix') {
+      // PHOENIX ("طائر الفينيق"): flame crown crest, golden-coral sculpted body, solar chest glow
+      const isGreen = bgMode === 'green';
+      const deepCrimson = mixHex(accentColor, '#9F1239', 0.55);
+      const solarGold = '#FDE047';
+
+      sCtx.save();
+      sCtx.rotate(-0.18);
+
+      // Sweeping 3-plume flame crest on head
+      sCtx.fillStyle = isGreen ? solarGold : '#FBBF24';
+      sCtx.beginPath();
+      sCtx.moveTo(9, -7.5);
+      sCtx.quadraticCurveTo(3, -17.5, -5, -15.5);
+      sCtx.quadraticCurveTo(2, -12, 7.5, -6.5);
+      sCtx.closePath();
+      sCtx.fill();
+
+      sCtx.fillStyle = accentColor;
+      sCtx.beginPath();
+      sCtx.moveTo(10.5, -7);
+      sCtx.quadraticCurveTo(6, -15, -0.5, -12.8);
+      sCtx.quadraticCurveTo(5, -10, 9.2, -5.8);
+      sCtx.closePath();
+      sCtx.fill();
+
+      // Streamlined regal torso & arched neck
+      if (isGreen) {
+        sCtx.fillStyle = accentColor;
+        sCtx.strokeStyle = '#4C0519';
+        sCtx.lineWidth = 1.4;
+      } else {
+        const phGrad = sCtx.createLinearGradient(-15, -6, 15, 8);
+        phGrad.addColorStop(0, deepCrimson);
+        phGrad.addColorStop(0.48, accentColor);
+        phGrad.addColorStop(1, solarGold);
+        sCtx.fillStyle = phGrad;
+      }
+      sCtx.beginPath();
+      sCtx.moveTo(-15, 4);
+      sCtx.bezierCurveTo(-9, -7.5, 5, -9.5, 13.5, -4);
+      sCtx.bezierCurveTo(15.5, 3, 5, 10.5, -15, 4);
+      sCtx.closePath();
+      sCtx.fill();
+      if (isGreen) sCtx.stroke();
+
+      // Warm golden breast highlight
+      sCtx.fillStyle = isGreen ? solarGold : 'rgba(254, 240, 138, 0.85)';
+      sCtx.beginPath();
+      sCtx.ellipse(6.5, 1.8, 5.2, 2.7, -0.22, 0, Math.PI * 2);
+      sCtx.fill();
+
+      // Sculpted head & curved golden beak
+      sCtx.fillStyle = isGreen ? accentColor : mixHex(accentColor, '#FDE047', 0.35);
+      sCtx.beginPath();
+      sCtx.arc(12.2, -4.4, 4.6, 0, Math.PI * 2);
+      sCtx.fill();
+
+      sCtx.fillStyle = '#FEF08A';
+      sCtx.beginPath();
+      sCtx.moveTo(15.8, -5.4);
+      sCtx.quadraticCurveTo(20.5, -4.2, 19.8, -2.2);
+      sCtx.lineTo(15.5, -2.6);
+      sCtx.closePath();
+      sCtx.fill();
+
+      // Bright luminous phoenix eye
+      sCtx.fillStyle = '#1E0B0E';
+      sCtx.beginPath();
+      sCtx.arc(13.6, -5.0, 1.4, 0, Math.PI * 2);
+      sCtx.fill();
+      sCtx.fillStyle = '#FEF9C3';
+      sCtx.beginPath();
+      sCtx.arc(14.0, -5.4, 0.6, 0, Math.PI * 2);
+      sCtx.fill();
+
+      sCtx.restore();
     }
 
     sCtx.restore();
@@ -1088,17 +1663,27 @@ function getCachedFlyerStyleBackdrop(
       bgGrad.addColorStop(0, '#FFFFFF');
       bgGrad.addColorStop(
         0.55,
-        creature === 'butterfly' || creature === 'orb' ? '#FFFBFD' : '#F8FAFC'
+        creature === 'butterfly' || creature === 'orb'
+          ? '#FFFBFD'
+          : creature === 'phoenix'
+            ? '#FFFBF5'
+            : '#F8FAFC'
       );
       bgGrad.addColorStop(
         1,
         creature === 'firefly'
           ? '#F0FDF4'
-          : creature === 'bat'
+          : creature === 'bat' || creature === 'owl'
             ? '#EEF2FF'
-            : creature === 'butterfly'
-              ? '#FDF2F8'
-              : '#FCE7F3'
+            : creature === 'hummingbird'
+              ? '#F0F9FF'
+              : creature === 'dragonfly'
+                ? '#ECFEFF'
+                : creature === 'phoenix'
+                  ? '#FFF7ED'
+                  : creature === 'butterfly'
+                    ? '#FDF2F8'
+                    : '#FCE7F3'
       );
       bCtx.fillStyle = bgGrad;
       bCtx.fillRect(0, 0, width, height);
@@ -1119,8 +1704,9 @@ function getCachedFlyerStyleBackdrop(
       bCtx.fillRect(0, 0, width, height);
 
       // Secondary habitat pastel aura
-      const auraX = creature === 'bat' ? width * 0.22 : width * 0.26;
-      const auraY = creature === 'bat' ? height * 0.22 : height * 0.72;
+      const isMoonCreature = creature === 'bat' || creature === 'owl';
+      const auraX = isMoonCreature ? width * 0.22 : width * 0.26;
+      const auraY = isMoonCreature ? height * 0.22 : height * 0.72;
       const cornerAura = bCtx.createRadialGradient(
         auraX,
         auraY,
@@ -1133,11 +1719,17 @@ function getCachedFlyerStyleBackdrop(
         0,
         creature === 'firefly'
           ? 'rgba(16, 185, 129, 0.09)'
-          : creature === 'bat'
+          : isMoonCreature
             ? 'rgba(129, 140, 248, 0.10)'
-            : creature === 'butterfly'
-              ? 'rgba(251, 191, 36, 0.08)'
-              : 'rgba(244, 114, 182, 0.11)'
+            : creature === 'hummingbird'
+              ? 'rgba(56, 189, 248, 0.10)'
+              : creature === 'dragonfly'
+                ? 'rgba(34, 211, 238, 0.10)'
+                : creature === 'phoenix'
+                  ? 'rgba(251, 146, 60, 0.11)'
+                  : creature === 'butterfly'
+                    ? 'rgba(251, 191, 36, 0.08)'
+                    : 'rgba(244, 114, 182, 0.11)'
       );
       cornerAura.addColorStop(1, 'rgba(255, 255, 255, 0)');
       bCtx.fillStyle = cornerAura;
@@ -1166,7 +1758,7 @@ function getCachedFlyerStyleBackdrop(
           bCtx.stroke();
         }
         bCtx.restore();
-      } else if (creature === 'bat') {
+      } else if (creature === 'bat' || creature === 'owl') {
         // Soft morning twilight silhouettes & mist curve at bottom
         bCtx.save();
         bCtx.fillStyle = 'rgba(99, 102, 241, 0.045)';
@@ -1183,7 +1775,7 @@ function getCachedFlyerStyleBackdrop(
         const moonR = Math.min(width, height) * 0.044;
         drawPolishedCrescentMoon(bCtx, moonX, moonY, moonR, accentColor, 'light');
         bCtx.restore();
-      } else if (creature === 'butterfly') {
+      } else if (creature === 'butterfly' || creature === 'hummingbird') {
         // Delicate pastel garden stems and soft buds at bottom
         const stemCount = Math.round(width / 36);
         bCtx.save();
@@ -1213,6 +1805,30 @@ function getCachedFlyerStyleBackdrop(
           }
         }
         bCtx.restore();
+      } else if (creature === 'dragonfly') {
+        // Soft crystalline water-ripple arcs at bottom
+        bCtx.save();
+        bCtx.strokeStyle = hexToRgba(accentColor, 0.14);
+        bCtx.lineWidth = 1.2;
+        for (let r = 0; r < 3; r++) {
+          const rx = width * (0.25 + r * 0.25);
+          const ry = height * 0.91;
+          bCtx.beginPath();
+          bCtx.ellipse(rx, ry, width * (0.08 + r * 0.02), height * 0.018, 0, 0, Math.PI * 2);
+          bCtx.stroke();
+        }
+        bCtx.restore();
+      } else if (creature === 'phoenix') {
+        // Soft warm ivory-amber dawn horizon glow & gentle golden flecks
+        for (let c = 0; c < 2; c++) {
+          const nx = width * (0.3 + c * 0.42);
+          const ny = height * (0.68 - c * 0.22);
+          const neb = bCtx.createRadialGradient(nx, ny, height * 0.02, nx, ny, width * 0.44);
+          neb.addColorStop(0, c === 0 ? 'rgba(253, 224, 71, 0.16)' : hexToRgba(accentColor, 0.12));
+          neb.addColorStop(1, 'rgba(255, 255, 255, 0)');
+          bCtx.fillStyle = neb;
+          bCtx.fillRect(0, 0, width, height);
+        }
       } else {
         // Soft pastel plum-blossom dawn blush washes & subtle scattered petal flecks
         for (let c = 0; c < 2; c++) {
@@ -1501,6 +2117,139 @@ function getCachedFlyerStyleBackdrop(
       vig.addColorStop(1, 'rgba(4, 5, 16, 0.56)');
       bCtx.fillStyle = vig;
       bCtx.fillRect(0, 0, width, height);
+    } else if (creature === 'hummingbird') {
+      // Sapphire Starlit Garden ("حديقة النجوم الياقوتية")
+      const bgGrad = bCtx.createLinearGradient(0, 0, 0, height);
+      bgGrad.addColorStop(0, '#040B1A');
+      bgGrad.addColorStop(0.55, '#081530');
+      bgGrad.addColorStop(1, '#0F2147');
+      bCtx.fillStyle = bgGrad;
+      bCtx.fillRect(0, 0, width, height);
+
+      const centerGlow = bCtx.createRadialGradient(
+        width * 0.5,
+        height * 0.45,
+        height * 0.04,
+        width * 0.5,
+        height * 0.45,
+        Math.max(width, height) * 0.62
+      );
+      centerGlow.addColorStop(0, hexToRgba(accentColor, 0.14));
+      centerGlow.addColorStop(0.55, 'rgba(244, 114, 182, 0.04)');
+      centerGlow.addColorStop(1, 'rgba(4, 11, 26, 0)');
+      bCtx.fillStyle = centerGlow;
+      bCtx.fillRect(0, 0, width, height);
+
+      for (let i = 0; i < 26; i++) {
+        const sx = rng() * width;
+        const sy = rng() * height * 0.8;
+        const sr = 0.7 + rng() * 1.4;
+        bCtx.fillStyle = `rgba(224, 242, 254, ${(0.12 + rng() * 0.24).toFixed(3)})`;
+        bCtx.beginPath();
+        bCtx.arc(sx, sy, sr, 0, Math.PI * 2);
+        bCtx.fill();
+      }
+    } else if (creature === 'dragonfly') {
+      // Crystal Lagoon Dusk ("بحيرة الغسق الكريستالية")
+      const bgGrad = bCtx.createLinearGradient(0, 0, 0, height);
+      bgGrad.addColorStop(0, '#050D1E');
+      bgGrad.addColorStop(0.55, '#091834');
+      bgGrad.addColorStop(1, '#0F244A');
+      bCtx.fillStyle = bgGrad;
+      bCtx.fillRect(0, 0, width, height);
+
+      const mist = bCtx.createRadialGradient(
+        width * 0.5,
+        height * 0.65,
+        height * 0.05,
+        width * 0.5,
+        height * 0.65,
+        width * 0.6
+      );
+      mist.addColorStop(0, hexToRgba(accentColor, 0.12));
+      mist.addColorStop(0.6, 'rgba(129, 140, 248, 0.045)');
+      mist.addColorStop(1, 'rgba(5, 13, 30, 0)');
+      bCtx.fillStyle = mist;
+      bCtx.fillRect(0, 0, width, height);
+
+      for (let i = 0; i < 24; i++) {
+        const sx = rng() * width;
+        const sy = rng() * height * 0.78;
+        const sr = 0.7 + rng() * 1.3;
+        bCtx.fillStyle = `rgba(207, 250, 254, ${(0.12 + rng() * 0.24).toFixed(3)})`;
+        bCtx.beginPath();
+        bCtx.arc(sx, sy, sr, 0, Math.PI * 2);
+        bCtx.fill();
+      }
+    } else if (creature === 'owl') {
+      // Quiet Moonlit Pine Dusk ("غسق الصنوبر القمري")
+      const bgGrad = bCtx.createLinearGradient(0, 0, 0, height);
+      bgGrad.addColorStop(0, '#060919');
+      bgGrad.addColorStop(0.56, '#0D132B');
+      bgGrad.addColorStop(1, '#141D3D');
+      bCtx.fillStyle = bgGrad;
+      bCtx.fillRect(0, 0, width, height);
+
+      const moonX = width * 0.2;
+      const moonY = height * 0.19;
+      const moonR = Math.min(width, height) * 0.044;
+      const moonAmbient = bCtx.createRadialGradient(
+        moonX,
+        moonY,
+        moonR * 0.4,
+        moonX,
+        moonY,
+        Math.max(width, height) * 0.42
+      );
+      moonAmbient.addColorStop(0, 'rgba(226, 232, 240, 0.16)');
+      moonAmbient.addColorStop(0.3, hexToRgba(accentColor, 0.11));
+      moonAmbient.addColorStop(1, 'rgba(6, 9, 25, 0)');
+      bCtx.fillStyle = moonAmbient;
+      bCtx.fillRect(0, 0, width, height);
+
+      drawPolishedCrescentMoon(bCtx, moonX, moonY, moonR, accentColor, 'dark');
+
+      for (let i = 0; i < 24; i++) {
+        const sx = rng() * width;
+        const sy = rng() * height * 0.72;
+        const sr = 0.7 + rng() * 1.4;
+        bCtx.fillStyle = `rgba(226, 232, 240, ${(0.12 + rng() * 0.24).toFixed(3)})`;
+        bCtx.beginPath();
+        bCtx.arc(sx, sy, sr, 0, Math.PI * 2);
+        bCtx.fill();
+      }
+    } else if (creature === 'phoenix') {
+      // Warm Ember Sky ("سماء الجمر الدافئة")
+      const bgGrad = bCtx.createLinearGradient(0, 0, 0, height);
+      bgGrad.addColorStop(0, '#14060A');
+      bgGrad.addColorStop(0.56, '#230B13');
+      bgGrad.addColorStop(1, '#331018');
+      bCtx.fillStyle = bgGrad;
+      bCtx.fillRect(0, 0, width, height);
+
+      const emberGlow = bCtx.createRadialGradient(
+        width * 0.5,
+        height * 0.78,
+        height * 0.04,
+        width * 0.5,
+        height * 0.78,
+        Math.max(width, height) * 0.65
+      );
+      emberGlow.addColorStop(0, hexToRgba(accentColor, 0.16));
+      emberGlow.addColorStop(0.45, 'rgba(251, 191, 36, 0.065)');
+      emberGlow.addColorStop(1, 'rgba(20, 6, 10, 0)');
+      bCtx.fillStyle = emberGlow;
+      bCtx.fillRect(0, 0, width, height);
+
+      for (let i = 0; i < 22; i++) {
+        const sx = rng() * width;
+        const sy = rng() * height * 0.76;
+        const sr = 0.7 + rng() * 1.4;
+        bCtx.fillStyle = `rgba(254, 240, 138, ${(0.1 + rng() * 0.22).toFixed(3)})`;
+        bCtx.beginPath();
+        bCtx.arc(sx, sy, sr, 0, Math.PI * 2);
+        bCtx.fill();
+      }
     } else {
       // Night Plum Blossom Sky ("بتلات زهرة البرقوق - ليلي"):
       // Deep indigo-to-plum-violet night sky + soft moonlit glow + quiet stars + subtle plum silhouette
@@ -1641,7 +2390,8 @@ export function drawStyleBackdropAndBokeh(
   seed: number,
   t: number,
   theme: CalmStyleTheme = 'dark',
-  flightSpeed: number = DEFAULT_FLYER_FLIGHT_SPEED
+  flightSpeed: number = DEFAULT_FLYER_FLIGHT_SPEED,
+  staticReveal: boolean = false
 ): void {
   if (bgMode === 'green') {
     ctx.fillStyle = '#00FF00';
@@ -1656,12 +2406,15 @@ export function drawStyleBackdropAndBokeh(
 
   const cached = getCachedFlyerStyleBackdrop(width, height, creature, accentColor, seed, theme);
   ctx.drawImage(cached, 0, 0, width, height);
+  if (staticReveal) {
+    return;
+  }
 
   const bgPace = clamp(0.62 + (flightSpeed - 0.55) * 0.35, 0.45, 1.05);
   const rng = mulberry32(combineSeed(seed, 0x9931a4));
 
   if (theme === 'light') {
-    if (creature === 'bat') {
+    if (creature === 'bat' || creature === 'owl') {
       drawMoonSoftGlow(
         ctx,
         width * 0.2,
@@ -1689,9 +2442,13 @@ export function drawStyleBackdropAndBokeh(
       const bokehColor =
         creature === 'butterfly' && i % 3 === 0
           ? '#F59E0B'
-          : creature === 'bat' && i % 3 === 0
+          : (creature === 'bat' || creature === 'dragonfly') && i % 3 === 0
             ? '#818CF8'
-            : accentColor;
+            : creature === 'hummingbird' && i % 3 === 0
+              ? '#F472B6'
+              : (creature === 'owl' || creature === 'phoenix') && i % 3 === 0
+                ? '#F59E0B'
+                : accentColor;
       const bokehGrad = ctx.createRadialGradient(bx, by, 0, bx, by, radius);
       bokehGrad.addColorStop(0, hexToRgba(bokehColor, alpha));
       bokehGrad.addColorStop(0.55, hexToRgba(bokehColor, alpha * 0.45));
@@ -1799,6 +2556,84 @@ export function drawStyleBackdropAndBokeh(
       ctx.fill();
     }
     ctx.restore();
+  } else if (creature === 'hummingbird' || creature === 'dragonfly') {
+    // Shimmering starlight & crystal pollen motes
+    ctx.save();
+    const bokehCount = 11;
+    for (let i = 0; i < bokehCount; i++) {
+      const bx = (0.07 + rng() * 0.86) * width + Math.sin(t * 0.4 * bgPace + i * 1.65) * 15;
+      const by = (0.14 + rng() * 0.72) * height + Math.cos(t * 0.34 * bgPace + i * 1.95) * 11;
+      const radius = 8 + rng() * 16;
+      const freq = (0.45 + rng() * 0.36) * bgPace;
+      const phase = rng() * Math.PI * 2;
+      const blink = Math.pow(0.5 + 0.5 * Math.sin(t * Math.PI * 2 * freq + phase), 2.1);
+      const alpha = 0.055 + 0.2 * blink;
+      const altTint =
+        creature === 'hummingbird' && i % 3 === 0
+          ? '#F472B6'
+          : creature === 'dragonfly' && i % 3 === 0
+            ? '#818CF8'
+            : accentColor;
+      const g = ctx.createRadialGradient(bx, by, 0, bx, by, radius);
+      g.addColorStop(0, hexToRgba('#E0F7FF', alpha * 0.92));
+      g.addColorStop(0.45, hexToRgba(altTint, alpha * 0.65));
+      g.addColorStop(1, hexToRgba(altTint, 0));
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(bx, by, radius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  } else if (creature === 'owl') {
+    // Moonlit glow + calm twinkling stars & nocturnal orbs
+    ctx.save();
+    const moonX = width * 0.2;
+    const moonY = height * 0.19;
+    const moonR = Math.min(width, height) * 0.044;
+    drawMoonSoftGlow(ctx, moonX, moonY, moonR, accentColor, 'dark', t, bgPace);
+    for (let i = 0; i < 10; i++) {
+      const bx = (0.08 + rng() * 0.84) * width + Math.sin(t * 0.3 * bgPace + i * 1.8) * 14;
+      const by = (0.14 + rng() * 0.72) * height + Math.cos(t * 0.24 * bgPace + i * 2.1) * 10;
+      const radius = 9 + rng() * 17;
+      const freq = (0.36 + rng() * 0.3) * bgPace;
+      const phase = rng() * Math.PI * 2;
+      const blink = Math.pow(0.5 + 0.5 * Math.sin(t * Math.PI * 2 * freq + phase), 2.0);
+      const alpha = 0.045 + 0.16 * blink;
+      const col = i % 3 === 0 ? '#FDE68A' : accentColor;
+      const g = ctx.createRadialGradient(bx, by, 0, bx, by, radius);
+      g.addColorStop(0, hexToRgba('#F8FAFC', alpha * 0.9));
+      g.addColorStop(0.45, hexToRgba(col, alpha * 0.6));
+      g.addColorStop(1, hexToRgba(col, 0));
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(bx, by, radius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  } else if (creature === 'phoenix') {
+    // Gently rising warm golden & coral ember sparks
+    ctx.save();
+    const emberCount = 12;
+    for (let i = 0; i < emberCount; i++) {
+      const startX = rng() * width;
+      const startY = rng() * height;
+      const phase = rng() * Math.PI * 2;
+      const bx = ((startX + Math.sin(t * 0.5 * bgPace + phase) * 24) % width + width) % width;
+      const by = ((startY - t * (16 + rng() * 14) * bgPace) % height + height) % height;
+      const radius = 7 + rng() * 14;
+      const blink = Math.pow(0.5 + 0.5 * Math.sin(t * 2.4 * bgPace + phase), 1.8);
+      const alpha = 0.06 + 0.22 * blink;
+      const col = i % 2 === 0 ? '#FDE047' : accentColor;
+      const g = ctx.createRadialGradient(bx, by, 0, bx, by, radius);
+      g.addColorStop(0, hexToRgba('#FEF9C3', alpha * 0.95));
+      g.addColorStop(0.42, hexToRgba(col, alpha * 0.68));
+      g.addColorStop(1, hexToRgba(col, 0));
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(bx, by, radius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
   } else {
     // Night Plum Blossom Petals ("بتلات زهرة البرقوق - ليلي"):
     // Breathing moonlight halo + twinkling stars + slowly drifting glowing rose-crimson plum petals
@@ -1884,6 +2719,12 @@ export interface DrawCreatureParams {
   theme?: CalmStyleTheme;
   flightSpeed?: number;
   calmMode?: boolean;
+  ax?: number;
+  ay?: number;
+  facing?: number;
+  wingPhase?: number;
+  glideFactor?: number;
+  landingFlare?: number;
 }
 
 export function drawFlyerCreature(params: DrawCreatureParams): void {
@@ -1904,40 +2745,75 @@ export function drawFlyerCreature(params: DrawCreatureParams): void {
     theme = 'dark',
     flightSpeed = DEFAULT_FLYER_FLIGHT_SPEED,
     calmMode = false,
+    ax = 0,
+    ay = 0,
+    facing,
+    wingPhase,
+    glideFactor = 0,
+    landingFlare = 0,
   } = params;
 
   const isGreen = bgMode === 'green';
   const isBlack = bgMode === 'black';
   const isLight = bgMode === 'style' && theme === 'light';
+  const profile = getCreatureFlightProfile(creature);
   const paceMul = calmMode
     ? clamp(flightSpeed / DEFAULT_CALM_FLYER_SPEED, 0.52, 1.45) * 0.78
     : clamp(flightSpeed / DEFAULT_FLYER_FLIGHT_SPEED, 0.48, 1.55) * 0.82;
 
-  // Serene weightless vertical bob, smooth turn banking & gentle horizontal flip without sudden snap
-  const bobOffset = calmMode
-    ? Math.sin(t * Math.PI * 2 * 0.24 * paceMul) * 2.4 * scale
-    : Math.sin(t * Math.PI * 2 * 0.34 * paceMul) * 3.4 * scale;
-  const maxBankRad = ((calmMode ? 3.8 : 5.2) * Math.PI) / 180;
-  const turnBlend = clamp(Math.abs(vx) / (calmMode ? 26 : 34), 0, 1);
-  const smoothTurn = easeInOutCubic(turnBlend);
-  const rawBank = (vy / 580) * maxBankRad + (Math.abs(vx) / 960) * maxBankRad * 0.25;
-  const bankAngle = clamp(rawBank * smoothTurn, -maxBankRad, maxBankRad);
-  const facingLeft = vx < 0;
-  const turnScaleX = lerp(calmMode ? 0.68 : 0.56, 1.0, smoothTurn);
-  const pitchFactor =
-    creature === 'orb' || creature === 'butterfly'
-      ? 0.24
-      : creature === 'bat'
-        ? 0.2
-        : 0.15;
-  const curvePitch =
-    clamp(Math.atan2(vy, Math.max(105, Math.abs(vx))) * pitchFactor, -pitchFactor, pitchFactor) *
-    smoothTurn;
+  // Integrated phase (continuous across speed shifts) or clean fallback phase for standalone renders
+  const fallbackFreq = lerp(profile.baseFlapHz, profile.maxFlapHz, speedNorm) * paceMul;
+  const phaseRad = wingPhase ?? t * Math.PI * 2 * fallbackFreq;
+  const biomech = evaluateBiomechanicalFlap(
+    phaseRad,
+    profile.downstrokeRatio,
+    glideFactor,
+    profile.glideRestOpen
+  );
+
+  // Wingbeat-coupled aerodynamic lift + quiet atmospheric thermal drift
+  const liftBob = biomech.lift * profile.liftBobAmp * (calmMode ? 0.82 : 1.0) * scale;
+  const airBreath =
+    Math.sin(t * Math.PI * 2 * 0.27 * paceMul + (seed % 37) * 0.1) *
+    (calmMode ? 1.45 : 2.1) *
+    scale;
+  const bobOffset = liftBob + airBreath;
+
+  // Smooth continuous perspective turning without instant flip snaps
+  const rawFacing =
+    facing ??
+    (Math.abs(vx) > 2
+      ? Math.tanh(vx / Math.max(18, profile.turnEaseHalfWidth * 0.55))
+      : 0.92);
+  const turnSign = rawFacing >= 0 ? 1 : -1;
+  const turnAbs = clamp(Math.abs(rawFacing), 0, 1);
+  const perspectiveScaleX = lerp(0.42, 1.0, easeInOutSine(turnAbs));
+
+  // Curvature centripetal banking + flight-slope pitch + subtle nose-up landing flare
+  const speedSq = Math.max(2400, vx * vx + vy * vy);
+  const turnCurvature = clamp(((vx * ay - vy * ax) / speedSq) * turnSign, -2.2, 2.2);
+  const maxBankRad = ((calmMode ? profile.maxBankDeg * 0.72 : profile.maxBankDeg) * Math.PI) / 180;
+  const bankAngle = clamp(
+    turnCurvature * maxBankRad * 0.45 + (vy / 640) * maxBankRad * 0.35,
+    -maxBankRad,
+    maxBankRad
+  );
+  const slopePitch =
+    clamp(
+      Math.atan2(vy, Math.max(105, Math.abs(vx))) * profile.pitchFactor,
+      -profile.pitchFactor,
+      profile.pitchFactor
+    ) * lerp(0.35, 1.0, turnAbs);
+  const flarePitch = -clamp(landingFlare, 0, 1) * (calmMode ? 0.08 : 0.12);
+  const secondaryTurnLag =
+    clamp((vx * ay - vy * ax) / Math.max(5200, speedSq * 1.35), -1, 1) *
+    turnSign *
+    profile.tailLagStrength;
 
   ctx.save();
-  ctx.translate(x, y + bobOffset);
-  ctx.scale((facingLeft ? -1 : 1) * turnScaleX, 1);
-  ctx.rotate(bankAngle + curvePitch);
+  ctx.translate(x, y + bobOffset - (1 - turnAbs) * 1.6 * scale);
+  ctx.scale(turnSign * perspectiveScaleX, 1);
+  ctx.rotate(bankAngle + slopePitch + flarePitch);
   ctx.scale(scale, scale);
 
   if (creature === 'orb') {
@@ -1953,16 +2829,20 @@ export function drawFlyerCreature(params: DrawCreatureParams): void {
     const goldMoon = '#FDE68A';
     const darkInk = '#1A0B2E';
 
-    // Dreamy slow hypnotic wingbeat (dwells gently near full open glide)
-    const flapFreq = calmMode
-      ? lerp(0.84, 1.1, speedNorm) * clamp(paceMul, 0.68, 1.25)
-      : lerp(0.92, 1.36, speedNorm) * paceMul;
-    const flapPhase = t * Math.PI * 2 * flapFreq;
-    const nearOpen = Math.pow(Math.abs(Math.sin(flapPhase)), 0.72);
-    const farOpen = Math.pow(Math.abs(Math.sin(flapPhase - 0.18)), 0.72);
-    const nearWingY = 0.4 + 0.6 * nearOpen;
-    const farWingY = 0.34 + 0.54 * farOpen;
-    const tailFlex = Math.sin(flapPhase - 0.62) * 2.5;
+    // Asymmetric swallowtail wingstroke with soaring open-wing glides
+    const flapPhase = phaseRad;
+    const farBiomech = evaluateBiomechanicalFlap(
+      flapPhase - 0.24,
+      profile.downstrokeRatio,
+      glideFactor,
+      profile.glideRestOpen
+    );
+    const nearOpen = biomech.openAmount;
+    const farOpen = farBiomech.openAmount;
+    const nearWingY = 0.28 + 0.72 * nearOpen;
+    const farWingY = 0.24 + 0.64 * farOpen;
+    const tailFlex =
+      Math.sin(flapPhase - 0.68) * 2.8 * profile.tailLagStrength + secondaryTurnLag * 3.6;
 
     // 1) Soft moonlit plum-violet radial aura (STYLE / BLACK only)
     if (!isGreen) {
@@ -2253,14 +3133,15 @@ export function drawFlyerCreature(params: DrawCreatureParams): void {
     // 5) Near wing pair in crisp foreground
     drawPlumSwallowtailWingPair(nearWingY, 1.0, false);
   } else if (creature === 'butterfly') {
-    // Calm mode: ~1.4 Hz soft glide flap; standard mode unchanged
-    const flapFreq = calmMode
-      ? lerp(1.18, 1.52, speedNorm) * clamp(paceMul, 0.72, 1.25)
-      : lerp(0.92, 1.82, speedNorm) * paceMul;
-    const flap = Math.sin(t * Math.PI * 2 * flapFreq);
-    const wingScaleY = calmMode
-      ? 0.46 + 0.54 * Math.pow(Math.abs(flap), 0.78)
-      : 0.36 + 0.64 * Math.abs(flap);
+    // Asymmetric butterfly flap-and-glide cadence with gentle depth offset between fore & far wings
+    const farBiomech = evaluateBiomechanicalFlap(
+      phaseRad - 0.2,
+      profile.downstrokeRatio,
+      glideFactor,
+      profile.glideRestOpen
+    );
+    const wingScaleY = 0.26 + 0.74 * biomech.openAmount;
+    const farWingScaleY = 0.22 + 0.65 * farBiomech.openAmount;
 
     if (!isGreen) {
       const aura = ctx.createRadialGradient(0, 0, 3, 0, 0, 38 + hoverBoost * 10);
@@ -2272,9 +3153,10 @@ export function drawFlyerCreature(params: DrawCreatureParams): void {
       ctx.fill();
     }
 
-    const drawButterflyWingPair = (wingElevation: number, alphaMul: number) => {
+    const drawButterflyWingPair = (wingElevation: number, alphaMul: number, lagRot = 0) => {
       ctx.save();
       ctx.globalAlpha *= alphaMul;
+      ctx.rotate(lagRot);
       ctx.scale(1, wingElevation);
 
       // Forewing & hindwing paths
@@ -2360,19 +3242,16 @@ export function drawFlyerCreature(params: DrawCreatureParams): void {
       ctx.restore();
     };
 
-    // Far wing + near wing with subtle depth offset
-    drawButterflyWingPair(wingScaleY * 0.78, isGreen ? 1 : 0.72);
+    // Far wing + near wing with subtle curvature lag & depth offset
+    drawButterflyWingPair(farWingScaleY, isGreen ? 1 : 0.72, -0.04 + secondaryTurnLag * 0.06);
     const sprite = getCachedCreatureBodySprite('butterfly', accentColor, bgMode);
     ctx.drawImage(sprite, -SPRITE_HALF, -SPRITE_HALF);
-    drawButterflyWingPair(wingScaleY, 1);
+    drawButterflyWingPair(wingScaleY, 1, secondaryTurnLag * 0.08);
   } else if (creature === 'bat') {
-    // Calm mode: ~1.1 Hz softer glide flap; standard mode unchanged
-    const flapFreq = calmMode
-      ? lerp(0.92, 1.22, speedNorm) * clamp(paceMul, 0.72, 1.25)
-      : lerp(0.98, 1.88, speedNorm) * paceMul;
-    const flapPhase = Math.sin(t * Math.PI * 2 * flapFreq);
-    const wingLift = flapPhase * (calmMode ? 8.8 : 12);
-    const wingFold = lerp(calmMode ? 0.86 : 0.8, 1.0, speedNorm);
+    // Dynamic nocturnal membrane surge & soaring glide fold
+    const flapPhase = -biomech.stroke;
+    const wingLift = flapPhase * (calmMode ? 9.8 : 12.6);
+    const wingFold = lerp(calmMode ? 0.84 : 0.78, 1.02, speedNorm) * (1 + 0.07 * biomech.stroke);
 
     if (!isGreen) {
       const aura = ctx.createRadialGradient(0, 0, 3, 0, 0, 36 + hoverBoost * 10);
@@ -2434,6 +3313,309 @@ export function drawFlyerCreature(params: DrawCreatureParams): void {
     const sprite = getCachedCreatureBodySprite('bat', accentColor, bgMode);
     ctx.drawImage(sprite, -SPRITE_HALF, -SPRITE_HALF);
     drawBatWing(1);
+  } else if (creature === 'hummingbird') {
+    // HUMMINGBIRD ("طائر طنان"): rapid jewel figure-8 wingbeat blur & flaring tail balance
+    const flapWave = biomech.stroke;
+    const figure8SweptShift = Math.cos(phaseRad) * 0.14;
+    const deepSapphire = mixHex(accentColor, '#0369A1', 0.55);
+
+    if (!isGreen) {
+      const aura = ctx.createRadialGradient(0, 0, 3, 0, 0, 36 + hoverBoost * 10);
+      aura.addColorStop(0, hexToRgba(accentColor, 0.36 + hoverBoost * 0.22));
+      aura.addColorStop(1, hexToRgba(accentColor, 0));
+      ctx.fillStyle = aura;
+      ctx.beginPath();
+      ctx.arc(0, 0, 36 + hoverBoost * 10, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Forked tail feathers flare wide during hover/flare and deflect gently in turns
+    const tailSpread =
+      0.14 +
+      landingFlare * 0.16 +
+      hoverBoost * 0.08 +
+      0.06 * Math.sin(phaseRad * 0.32);
+    const tailTurnDeflect = secondaryTurnLag * 0.14;
+    for (const dir of [-1, 1]) {
+      ctx.save();
+      ctx.translate(-12, 3);
+      ctx.rotate(dir * tailSpread - 0.18 + tailTurnDeflect);
+      ctx.fillStyle = isGreen ? deepSapphire : dir === -1 ? accentColor : deepSapphire;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.quadraticCurveTo(-11, dir * 3.5, -21, dir * 5.2);
+      ctx.quadraticCurveTo(-12, dir * 0.6, 0, 1.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    const drawHummingWing = (angle: number, alpha: number) => {
+      ctx.save();
+      ctx.translate(1, -3);
+      ctx.rotate(angle);
+      if (!isGreen) ctx.globalAlpha *= alpha;
+      if (isGreen) {
+        ctx.fillStyle = '#E0F2FE';
+        ctx.strokeStyle = '#0F172A';
+        ctx.lineWidth = 1.1;
+      } else {
+        const wg = ctx.createLinearGradient(0, 0, -24, -22);
+        wg.addColorStop(0, 'rgba(255, 255, 255, 0.85)');
+        wg.addColorStop(0.45, hexToRgba(accentColor, 0.72));
+        wg.addColorStop(1, hexToRgba('#BAE6FD', 0.28));
+        ctx.fillStyle = wg;
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+        ctx.lineWidth = 1.05;
+      }
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.bezierCurveTo(-4, -18, -22, -26, -27, -14);
+      ctx.bezierCurveTo(-24, -5, -10, 1, 0, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    };
+
+    // Far & near rapid figure-8 wing poses for crisp humming shimmer
+    drawHummingWing(-0.35 + flapWave * 0.36 + figure8SweptShift * 0.6, isGreen ? 1 : 0.45);
+    const sprite = getCachedCreatureBodySprite('hummingbird', accentColor, bgMode, theme);
+    ctx.drawImage(sprite, -SPRITE_HALF, -SPRITE_HALF);
+    if (isGreen) {
+      drawHummingWing(-0.12 + flapWave * 0.44 + figure8SweptShift, 1);
+    } else {
+      drawHummingWing(-0.2 + flapWave * 0.44 + figure8SweptShift, 0.65);
+      drawHummingWing(0.18 - flapWave * 0.28 - figure8SweptShift * 0.5, 0.88);
+    }
+  } else if (creature === 'dragonfly') {
+    // CRYSTAL DRAGONFLY ("يعسوب كريستالي"): counter-phased veined glass wings & darting glide poise
+    const fWave = biomech.stroke;
+    const hWave = evaluateBiomechanicalFlap(
+      phaseRad - 0.82,
+      profile.downstrokeRatio,
+      glideFactor,
+      profile.glideRestOpen
+    ).stroke;
+
+    if (!isGreen) {
+      const aura = ctx.createRadialGradient(0, 0, 3, 0, 0, 35 + hoverBoost * 10);
+      aura.addColorStop(0, hexToRgba(accentColor, 0.32 + hoverBoost * 0.22));
+      aura.addColorStop(1, hexToRgba(accentColor, 0));
+      ctx.fillStyle = aura;
+      ctx.beginPath();
+      ctx.arc(0, 0, 35 + hoverBoost * 10, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    const drawDragonflyWing = (
+      ax: number,
+      ay: number,
+      angle: number,
+      len: number,
+      wid: number,
+      alpha: number
+    ) => {
+      ctx.save();
+      ctx.translate(ax, ay);
+      ctx.rotate(angle);
+      if (!isGreen) ctx.globalAlpha *= alpha;
+      if (isGreen) {
+        ctx.fillStyle = '#E0F7FF';
+        ctx.strokeStyle = '#0F172A';
+        ctx.lineWidth = 1.05;
+      } else {
+        const wg = ctx.createLinearGradient(0, 0, -len, -wid);
+        wg.addColorStop(0, 'rgba(255, 255, 255, 0.75)');
+        wg.addColorStop(0.5, hexToRgba(accentColor, 0.42));
+        wg.addColorStop(1, 'rgba(165, 243, 252, 0.24)');
+        ctx.fillStyle = wg;
+        ctx.strokeStyle = isBlack ? 'rgba(255, 255, 255, 0.92)' : 'rgba(224, 247, 255, 0.78)';
+        ctx.lineWidth = 1.0;
+      }
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.bezierCurveTo(-len * 0.32, -wid * 1.1, -len * 0.95, -wid * 0.85, -len, -wid * 0.2);
+      ctx.bezierCurveTo(-len * 0.85, wid * 0.45, -len * 0.28, wid * 0.25, 0, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Delicate crystalline cross-veins
+      ctx.lineWidth = 0.7;
+      ctx.beginPath();
+      ctx.moveTo(-2, -0.4);
+      ctx.quadraticCurveTo(-len * 0.5, -wid * 0.45, -len * 0.92, -wid * 0.2);
+      ctx.moveTo(-len * 0.35, -wid * 0.38);
+      ctx.lineTo(-len * 0.48, -wid * 0.78);
+      ctx.moveTo(-len * 0.62, -wid * 0.32);
+      ctx.lineTo(-len * 0.74, -wid * 0.65);
+      ctx.stroke();
+      ctx.restore();
+    };
+
+    // Far wing pair
+    drawDragonflyWing(4, -2, -0.58 + fWave * 0.25, 26, 9, isGreen ? 1 : 0.48);
+    drawDragonflyWing(0, -1, -0.82 + hWave * 0.23, 23, 8, isGreen ? 1 : 0.42);
+    ctx.save();
+    // Subtle flexible abdomen balance tilt with turn curvature
+    ctx.rotate(secondaryTurnLag * 0.08);
+    const sprite = getCachedCreatureBodySprite('dragonfly', accentColor, bgMode, theme);
+    ctx.drawImage(sprite, -SPRITE_HALF, -SPRITE_HALF);
+    ctx.restore();
+    // Near wing pair
+    drawDragonflyWing(5, -1.5, -0.32 + fWave * 0.33, 28, 9.5, isGreen ? 1 : 0.88);
+    drawDragonflyWing(1, -0.5, -0.55 + hWave * 0.29, 25, 8.5, isGreen ? 1 : 0.78);
+  } else if (creature === 'owl') {
+    // NIGHT OWL ("بومة ليلية"): slow dignified asymmetric feathered wingbeats & soaring glides
+    const wingLift = -biomech.stroke * (calmMode ? 9.4 : 12.2);
+    const deepIndigo = mixHex(accentColor, '#1E1B4B', 0.65);
+    const silverPlum = mixHex(accentColor, '#E2E8F0', 0.55);
+
+    if (!isGreen) {
+      const aura = ctx.createRadialGradient(0, 0, 4, 0, 0, 38 + hoverBoost * 10);
+      aura.addColorStop(0, hexToRgba(accentColor, 0.32 + hoverBoost * 0.2));
+      aura.addColorStop(1, hexToRgba(accentColor, 0));
+      ctx.fillStyle = aura;
+      ctx.beginPath();
+      ctx.arc(0, 0, 38 + hoverBoost * 10, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    const drawOwlWing = (isFar: boolean) => {
+      ctx.save();
+      ctx.translate(isFar ? 1 : -1, -2);
+      if (isFar) {
+        ctx.scale(0.86, 0.84);
+        if (!isGreen) ctx.globalAlpha *= 0.74;
+      }
+      const tipX = -25;
+      const tipY = -15 + wingLift * (isFar ? 0.82 : 1);
+
+      if (isGreen) {
+        ctx.fillStyle = isFar ? deepIndigo : accentColor;
+        ctx.strokeStyle = '#1E1B4B';
+        ctx.lineWidth = 1.3;
+      } else {
+        const wg = ctx.createLinearGradient(0, -4, tipX, tipY);
+        wg.addColorStop(0, silverPlum);
+        wg.addColorStop(0.55, accentColor);
+        wg.addColorStop(1, deepIndigo);
+        ctx.fillStyle = wg;
+        ctx.strokeStyle = 'rgba(248, 250, 252, 0.72)';
+        ctx.lineWidth = 1.1;
+      }
+
+      ctx.beginPath();
+      ctx.moveTo(4, -2);
+      ctx.quadraticCurveTo(-9, -20 + wingLift * 0.65, tipX, tipY);
+      // Soft scalloped primary feather edge
+      ctx.quadraticCurveTo(-22, -4 + wingLift * 0.4, -18, 4 + wingLift * 0.25);
+      ctx.quadraticCurveTo(-13, 8 + wingLift * 0.15, -9, 5);
+      ctx.quadraticCurveTo(-4, 8, 2, 4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Inner feather bars
+      ctx.strokeStyle = isGreen ? '#1E1B4B' : 'rgba(248, 250, 252, 0.45)';
+      ctx.lineWidth = 0.95;
+      ctx.beginPath();
+      ctx.moveTo(-2, -1);
+      ctx.quadraticCurveTo(-12, -10 + wingLift * 0.45, tipX + 3, tipY + 2);
+      ctx.moveTo(-4, 1);
+      ctx.quadraticCurveTo(-12, -3 + wingLift * 0.25, -18, 2 + wingLift * 0.2);
+      ctx.stroke();
+      ctx.restore();
+    };
+
+    drawOwlWing(true);
+    const sprite = getCachedCreatureBodySprite('owl', accentColor, bgMode, theme);
+    ctx.drawImage(sprite, -SPRITE_HALF, -SPRITE_HALF);
+    drawOwlWing(false);
+  } else if (creature === 'phoenix') {
+    // PHOENIX ("طائر الفينيق"): sweeping flame wings & flowing 3-ribbon undulating golden tail with turn lag
+    const wingLift = -biomech.stroke * (calmMode ? 10.4 : 13.4);
+    const deepCrimson = mixHex(accentColor, '#9F1239', 0.55);
+    const solarGold = '#FDE047';
+
+    if (!isGreen) {
+      const aura = ctx.createRadialGradient(-2, 0, 4, -2, 0, 42 + hoverBoost * 12);
+      aura.addColorStop(0, hexToRgba(solarGold, 0.42 + hoverBoost * 0.22));
+      aura.addColorStop(0.5, hexToRgba(accentColor, 0.24));
+      aura.addColorStop(1, hexToRgba(accentColor, 0));
+      ctx.fillStyle = aura;
+      ctx.beginPath();
+      ctx.arc(-2, 0, 42 + hoverBoost * 12, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Flowing 3-strand undulating flame tail ribbons trailing turns & airflow cleanly
+    const tailLenMul = lerp(0.92, 1.15, speedNorm);
+    const tailTurnDeflect = secondaryTurnLag * 6.8 + landingFlare * 2.2;
+    const waveRate = Math.max(3.6, phaseRad * 0.68);
+    const tailStrands = [
+      { dy: -1.5, len: 30 * tailLenMul, amp: 4.5, phase: 0, col: solarGold, w: 2.2 },
+      { dy: 2.0, len: 34 * tailLenMul, amp: 5.5, phase: 1.1, col: accentColor, w: 2.6 },
+      { dy: 5.0, len: 26 * tailLenMul, amp: 4.0, phase: 2.2, col: deepCrimson, w: 1.9 },
+    ];
+    for (const s of tailStrands) {
+      const w1 = Math.sin(waveRate + s.phase) * s.amp + tailTurnDeflect * 0.35;
+      const w2 = Math.sin(waveRate + s.phase - 1.5) * s.amp * 1.3 + tailTurnDeflect * 0.85;
+      ctx.strokeStyle = isGreen ? s.col : s.col;
+      ctx.lineWidth = s.w;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-12, s.dy);
+      ctx.bezierCurveTo(
+        -12 - s.len * 0.35,
+        s.dy + w1,
+        -12 - s.len * 0.72,
+        s.dy + w2,
+        -12 - s.len,
+        s.dy + w2 * 0.9 + tailTurnDeflect * 0.25
+      );
+      ctx.stroke();
+    }
+
+    const drawPhoenixWing = (isFar: boolean) => {
+      ctx.save();
+      ctx.translate(isFar ? 1 : -1, -2);
+      if (isFar) {
+        ctx.scale(0.84, 0.82);
+        if (!isGreen) ctx.globalAlpha *= 0.72;
+      }
+      const tipX = -27;
+      const tipY = -18 + wingLift * (isFar ? 0.82 : 1);
+
+      if (isGreen) {
+        ctx.fillStyle = isFar ? deepCrimson : accentColor;
+        ctx.strokeStyle = '#FDE047';
+        ctx.lineWidth = 1.2;
+      } else {
+        const wg = ctx.createLinearGradient(0, 0, tipX, tipY);
+        wg.addColorStop(0, deepCrimson);
+        wg.addColorStop(0.5, accentColor);
+        wg.addColorStop(1, solarGold);
+        ctx.fillStyle = wg;
+        ctx.strokeStyle = 'rgba(254, 240, 138, 0.85)';
+        ctx.lineWidth = 1.15;
+      }
+      ctx.beginPath();
+      ctx.moveTo(4, -2);
+      ctx.bezierCurveTo(-5, -18 + wingLift * 0.55, -18, -24 + wingLift * 0.8, tipX, tipY);
+      ctx.quadraticCurveTo(-22, -6 + wingLift * 0.4, -15, 2 + wingLift * 0.15);
+      ctx.quadraticCurveTo(-8, 6, 2, 4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    };
+
+    drawPhoenixWing(true);
+    const sprite = getCachedCreatureBodySprite('phoenix', accentColor, bgMode, theme);
+    ctx.drawImage(sprite, -SPRITE_HALF, -SPRITE_HALF);
+    drawPhoenixWing(false);
   } else {
     // ========================================================================
     // A) FIREFLY ("يراعة")
@@ -2525,13 +3707,13 @@ export function drawFlyerCreature(params: DrawCreatureParams): void {
       ctx.fill();
     }
 
-    // 5. Delicate transparent hind wings with calm, gentle flap rhythm (~2.0 Hz in calm mode)
-    const flapAngleBase = calmMode
-      ? Math.sin(t * Math.PI * 2 * lerp(1.85, 2.12, speedNorm) * clamp(paceMul, 0.72, 1.25)) *
-        lerp(0.14, 0.24, speedNorm)
+    // 5. Delicate transparent hind wings synced to continuous wingPhase
+    const fireflyFlapAmp = calmMode
+      ? lerp(0.14, 0.25, clamp(speedNorm + hoverBoost * 0.15, 0, 1))
       : speedNorm > 0.08
-        ? Math.sin(t * Math.PI * 2 * 1.65 * paceMul) * 0.34
-        : Math.sin(t * Math.PI * 2 * 0.75 * paceMul) * 0.06;
+        ? lerp(0.22, 0.36, speedNorm)
+        : 0.09;
+    const flapAngleBase = biomech.stroke * fireflyFlapAmp;
 
     const drawHindWingPose = (angleOffset: number, poseAlpha: number) => {
       ctx.save();
@@ -2656,17 +3838,27 @@ export function drawCreaturePreviewThumbnail(
     grad.addColorStop(0, '#FFFFFF');
     grad.addColorStop(
       0.55,
-      creature === 'butterfly' || creature === 'orb' ? '#FFFBFD' : '#F8FAFC'
+      creature === 'butterfly' || creature === 'orb'
+        ? '#FFFBFD'
+        : creature === 'phoenix'
+          ? '#FFFBF5'
+          : '#F8FAFC'
     );
     grad.addColorStop(
       1,
       creature === 'firefly'
         ? '#F0FDF4'
-        : creature === 'bat'
+        : creature === 'bat' || creature === 'owl'
           ? '#EEF2FF'
-          : creature === 'butterfly'
-            ? '#FDF2F8'
-            : '#FCE7F3'
+          : creature === 'hummingbird'
+            ? '#F0F9FF'
+            : creature === 'dragonfly'
+              ? '#ECFEFF'
+              : creature === 'phoenix'
+                ? '#FFF7ED'
+                : creature === 'butterfly'
+                  ? '#FDF2F8'
+                  : '#FCE7F3'
     );
   } else if (creature === 'firefly') {
     grad.addColorStop(0, '#04110F');
@@ -2674,6 +3866,18 @@ export function drawCreaturePreviewThumbnail(
   } else if (creature === 'bat') {
     grad.addColorStop(0, '#060513');
     grad.addColorStop(1, '#1A1438');
+  } else if (creature === 'hummingbird') {
+    grad.addColorStop(0, '#040B1A');
+    grad.addColorStop(1, '#0F2147');
+  } else if (creature === 'dragonfly') {
+    grad.addColorStop(0, '#050D1E');
+    grad.addColorStop(1, '#0F244A');
+  } else if (creature === 'owl') {
+    grad.addColorStop(0, '#060919');
+    grad.addColorStop(1, '#141D3D');
+  } else if (creature === 'phoenix') {
+    grad.addColorStop(0, '#14060A');
+    grad.addColorStop(1, '#331018');
   } else if (creature === 'butterfly') {
     grad.addColorStop(0, '#080A1A');
     grad.addColorStop(1, '#191B3A');
@@ -2694,7 +3898,7 @@ export function drawCreaturePreviewThumbnail(
     ctx.fillRect(0, 0, width, height);
   }
 
-  if (creature === 'bat') {
+  if (creature === 'bat' || creature === 'owl') {
     const thumbMoonX = width * 0.2;
     const thumbMoonY = height * 0.26;
     const thumbMoonR = Math.min(width, height) * 0.13;
@@ -2711,9 +3915,18 @@ export function drawCreaturePreviewThumbnail(
     ctx.fill();
   }
 
-  // Gentle floating wave inside thumbnail card reflecting flightSpeed
-  const cx = width * (creature === 'orb' ? 0.58 : 0.56) + Math.sin(t * 0.72 * paceMul) * 4.0;
-  const cy = height * 0.52 + Math.cos(t * 0.54 * paceMul) * 2.8;
+  // Gentle continuous figure-8 aerial drift inside thumbnail card reflecting species cadence & flightSpeed
+  const thumbProfile = getCreatureFlightProfile(creature);
+  const wThumbX = 0.78 * paceMul;
+  const wThumbY = 1.14 * paceMul;
+  const cx = width * (creature === 'orb' ? 0.58 : 0.56) + Math.sin(t * wThumbX) * 4.2 * thumbProfile.hoverAmpX;
+  const cy = height * 0.52 + Math.sin(t * wThumbY) * 2.8 * thumbProfile.hoverAmpY;
+  const tvx = 62 * paceMul + Math.cos(t * wThumbX) * 14 * paceMul;
+  const tvy = Math.cos(t * wThumbY) * 16 * paceMul;
+  const tax = -Math.sin(t * wThumbX) * 12 * paceMul;
+  const tay = -Math.sin(t * wThumbY) * 18 * paceMul;
+  const thumbWingPhase =
+    t * Math.PI * 2 * lerp(thumbProfile.baseFlapHz, thumbProfile.maxFlapHz, 0.42) * paceMul * 0.82;
   const blushThumb = mixHex(accentColor, '#FCE7F3', 0.55);
   for (let i = 7; i >= 1; i--) {
     const tx = cx - (creature === 'orb' ? 14 + i * 6.0 : i * 6.8);
@@ -2737,7 +3950,13 @@ export function drawCreaturePreviewThumbnail(
         r * 1.9
       );
     } else {
-      ctx.fillStyle = hexToRgba(accentColor, (8 - i) * 0.1);
+      const trailCol =
+        creature === 'phoenix' && i % 2 === 0
+          ? '#FDE047'
+          : creature === 'owl' && i % 3 === 0
+            ? '#FDE68A'
+            : accentColor;
+      ctx.fillStyle = hexToRgba(trailCol, (8 - i) * 0.1);
       ctx.beginPath();
       ctx.arc(tx, ty, r, 0, Math.PI * 2);
       ctx.fill();
@@ -2749,8 +3968,10 @@ export function drawCreaturePreviewThumbnail(
     creature,
     x: cx,
     y: cy,
-    vx: 65 * paceMul,
-    vy: -Math.sin(t * 0.54 * paceMul) * 14,
+    vx: tvx,
+    vy: tvy,
+    ax: tax,
+    ay: tay,
     speedNorm: 0.45,
     hoverBoost: 0.25,
     t,
@@ -2760,6 +3981,10 @@ export function drawCreaturePreviewThumbnail(
     seed: 101,
     theme,
     flightSpeed,
+    facing: 0.94,
+    wingPhase: thumbWingPhase,
+    glideFactor: thumbProfile.glideBias * 0.18 * (0.5 + 0.5 * Math.sin(t * 0.9)),
+    landingFlare: 0,
   });
 
   ctx.restore();
@@ -2813,6 +4038,29 @@ export function evaluateCubicBezier(
     3 * u2 * (p3.y - c2.y);
 
   return { x, y, dx, dy };
+}
+
+/**
+ * Evaluates the second derivative B''(u) of a Cubic Bézier curve:
+ * B''(u) = 6(1-u)(C2 - 2*C1 + P0) + 6u(P3 - 2*C2 + C1)
+ */
+export function evaluateCubicBezierSecondDeriv(
+  p0: BezierPoint,
+  c1: BezierPoint,
+  c2: BezierPoint,
+  p3: BezierPoint,
+  rawU: number
+): { ddx: number; ddy: number } {
+  const u = clamp(rawU, 0, 1);
+  const inv = 1 - u;
+  const a1x = c2.x - 2 * c1.x + p0.x;
+  const a1y = c2.y - 2 * c1.y + p0.y;
+  const a2x = p3.x - 2 * c2.x + c1.x;
+  const a2y = p3.y - 2 * c2.y + c1.y;
+  return {
+    ddx: 6 * (inv * a1x + u * a2x),
+    ddy: 6 * (inv * a1y + u * a2y),
+  };
 }
 
 /**
@@ -2876,6 +4124,16 @@ export interface SampledFlightState {
   speedNorm: number;
   hoverBoost: number;
   visibleAlpha: number;
+  ax?: number;
+  ay?: number;
+  /** Continuous damped heading in [-1..+1] (positive = facing right, negative = facing left) */
+  facing?: number;
+  /** Monotonically integrated aerodynamic wingbeat phase in radians */
+  wingPhase?: number;
+  /** 0..1 open-wing soaring glide posture factor */
+  glideFactor?: number;
+  /** 0..1 gentle nose-up landing flare factor when decelerating onto a stop */
+  landingFlare?: number;
 }
 
 function computeSplineKnotTangent(
@@ -2949,11 +4207,192 @@ function computeSplineKnotTangent(
   return { vx, vy };
 }
 
+function evaluateWaypointSegmentKinematics(
+  waypoints: FlightWaypoint[],
+  idx: number,
+  rawU: number
+): {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  ax: number;
+  ay: number;
+  isHoverSeg: boolean;
+} {
+  const w1 = waypoints[idx];
+  const w2 = waypoints[idx + 1];
+  const segDur = Math.max(0.001, w2.t - w1.t);
+  const dx = w2.x - w1.x;
+  const dy = w2.y - w1.y;
+  const dist = Math.hypot(dx, dy);
+  const isHoverSeg = Boolean(w1.isHover && w2.isHover && dist < 14);
+
+  if (isHoverSeg) {
+    if (dist < 1e-4) {
+      return { x: w1.x, y: w1.y, vx: 0, vy: 0, ax: 0, ay: 0, isHoverSeg: true };
+    }
+    const perpOffset = dist > 1 ? Math.min(4.5, dist * 0.35) : 0;
+    const safeD = Math.max(1, dist);
+    const nx = -dy / safeD;
+    const ny = dx / safeD;
+    const c1 = {
+      x: w1.x + dx * 0.25 + nx * perpOffset,
+      y: w1.y + dy * 0.25 + ny * perpOffset,
+    };
+    const c2 = {
+      x: w2.x - dx * 0.25 + nx * perpOffset,
+      y: w2.y - dy * 0.25 + ny * perpOffset,
+    };
+    const easedU = easeInOutCubic(rawU);
+    const easeDeriv = 6 * rawU * (1 - rawU);
+    const easeSecondDeriv = 6 * (1 - 2 * rawU);
+    const bez = evaluateCubicBezier(w1, c1, c2, w2, easedU);
+    const bez2 = evaluateCubicBezierSecondDeriv(w1, c1, c2, w2, easedU);
+    const vx = (bez.dx * easeDeriv) / segDur;
+    const vy = (bez.dy * easeDeriv) / segDur;
+    const ax =
+      (bez2.ddx * easeDeriv * easeDeriv + bez.dx * easeSecondDeriv) / (segDur * segDur);
+    const ay =
+      (bez2.ddy * easeDeriv * easeDeriv + bez.dy * easeSecondDeriv) / (segDur * segDur);
+    return { x: bez.x, y: bez.y, vx, vy, ax, ay, isHoverSeg: true };
+  }
+
+  const tan1 = computeSplineKnotTangent(waypoints, idx);
+  const tan2 = computeSplineKnotTangent(waypoints, idx + 1);
+  const derived = computeCubicBezierSegmentFromTangents(w1, tan1, w2, tan2, segDur);
+  const c1 = w1.cpOut ?? derived.c1;
+  const c2 = w2.cpIn ?? derived.c2;
+  const bez = evaluateCubicBezier(w1, c1, c2, w2, rawU);
+  const bez2 = evaluateCubicBezierSecondDeriv(w1, c1, c2, w2, rawU);
+  return {
+    x: bez.x,
+    y: bez.y,
+    vx: bez.dx / segDur,
+    vy: bez.dy / segDur,
+    ax: bez2.ddx / (segDur * segDur),
+    ay: bez2.ddy / (segDur * segDur),
+    isHoverSeg: false,
+  };
+}
+
+function sampleRawWaypointVelocityAt(
+  waypoints: FlightWaypoint[],
+  t: number
+): { vx: number; vy: number } {
+  if (waypoints.length <= 1) return { vx: 0, vy: 0 };
+  if (t <= waypoints[0].t) return computeSplineKnotTangent(waypoints, 0);
+  const last = waypoints[waypoints.length - 1];
+  if (t >= last.t) return computeSplineKnotTangent(waypoints, waypoints.length - 1);
+
+  let lo = 0;
+  let hi = waypoints.length - 2;
+  let idx = 0;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (t < waypoints[mid].t) hi = mid - 1;
+    else if (t > waypoints[mid + 1].t) lo = mid + 1;
+    else {
+      idx = mid;
+      break;
+    }
+  }
+  const w1 = waypoints[idx];
+  const w2 = waypoints[idx + 1];
+  const segDur = Math.max(0.001, w2.t - w1.t);
+  const rawU = clamp((t - w1.t) / segDur, 0, 1);
+  const kin = evaluateWaypointSegmentKinematics(waypoints, idx, rawU);
+  return { vx: kin.vx, vy: kin.vy };
+}
+
+function computeWingPhaseAt(
+  waypoints: FlightWaypoint[],
+  t: number,
+  profile: CreatureFlightProfile,
+  paceMul: number
+): number {
+  if (waypoints.length === 0) return 0;
+  const first = waypoints[0];
+  const last = waypoints[waypoints.length - 1];
+  if (t <= first.t) return Math.max(0, t) * Math.PI * 2 * profile.baseFlapHz * paceMul;
+
+  if (t >= last.t) {
+    let phase = first.t * Math.PI * 2 * profile.baseFlapHz * paceMul;
+    const integrateSeg = (segIdx: number, uLimit: number) => {
+      const sa = waypoints[segIdx];
+      const sb = waypoints[segIdx + 1];
+      const sd = Math.max(0.001, sb.t - sa.t);
+      const subDt = (sd * uLimit) / 3;
+      for (let s = 0; s < 3; s++) {
+        const um = ((s + 0.5) / 3) * uLimit;
+        const sk = evaluateWaypointSegmentKinematics(waypoints, segIdx, um);
+        const spM = Math.hypot(sk.vx, sk.vy);
+        const snM = sk.isHoverSeg ? clamp(spM / 360, 0.05, 0.26) : clamp(spM / 360, 0.1, 0.72);
+        const climbBoost = clamp(-sk.vy / 280, -0.14, 0.24);
+        const freqM =
+          lerp(profile.baseFlapHz, profile.maxFlapHz, clamp(snM + climbBoost, 0, 1)) * paceMul;
+        phase += freqM * Math.PI * 2 * subDt;
+      }
+    };
+    for (let s = 0; s < waypoints.length - 1; s++) {
+      integrateSeg(s, 1);
+    }
+    phase += (t - last.t) * Math.PI * 2 * profile.baseFlapHz * paceMul;
+    return phase;
+  }
+
+  // Binary search for active segment
+  let lo = 0;
+  let hi = waypoints.length - 2;
+  let idx = 0;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (t < waypoints[mid].t) {
+      hi = mid - 1;
+    } else if (t > waypoints[mid + 1].t) {
+      lo = mid + 1;
+    } else {
+      idx = mid;
+      break;
+    }
+  }
+
+  const w1 = waypoints[idx];
+  const w2 = waypoints[idx + 1];
+  const segDur = Math.max(0.001, w2.t - w1.t);
+  const rawU = clamp((t - w1.t) / segDur, 0, 1);
+
+  let integratedPhase = first.t * Math.PI * 2 * profile.baseFlapHz * paceMul;
+  const integrateSeg = (segIdx: number, uLimit: number) => {
+    const sa = waypoints[segIdx];
+    const sb = waypoints[segIdx + 1];
+    const sd = Math.max(0.001, sb.t - sa.t);
+    const subDt = (sd * uLimit) / 3;
+    for (let s = 0; s < 3; s++) {
+      const um = ((s + 0.5) / 3) * uLimit;
+      const sk = evaluateWaypointSegmentKinematics(waypoints, segIdx, um);
+      const spM = Math.hypot(sk.vx, sk.vy);
+      const snM = sk.isHoverSeg ? clamp(spM / 360, 0.05, 0.26) : clamp(spM / 360, 0.1, 0.72);
+      const climbBoost = clamp(-sk.vy / 280, -0.14, 0.24);
+      const freqM =
+        lerp(profile.baseFlapHz, profile.maxFlapHz, clamp(snM + climbBoost, 0, 1)) * paceMul;
+      integratedPhase += freqM * Math.PI * 2 * subDt;
+    }
+  };
+  for (let s = 0; s < idx; s++) {
+    integrateSeg(s, 1);
+  }
+  integrateSeg(idx, rawU);
+  return integratedPhase;
+}
+
 export function sampleFlightWaypoints(
   waypoints: FlightWaypoint[],
   t: number,
   exitStart: number,
-  totalDuration: number
+  totalDuration: number,
+  creature?: FlyerCreatureId,
+  flightSpeed: number = DEFAULT_FLYER_FLIGHT_SPEED
 ): SampledFlightState {
   if (waypoints.length === 0) {
     return {
@@ -2964,20 +4403,37 @@ export function sampleFlightWaypoints(
       speedNorm: 0,
       hoverBoost: 0,
       visibleAlpha: 0,
+      ax: 0,
+      ay: 0,
+      facing: 1,
+      wingPhase: 0,
+      glideFactor: 0,
+      landingFlare: 0,
     };
   }
+
+  const profile = getCreatureFlightProfile(creature);
+  const paceMul = clamp(flightSpeed / DEFAULT_FLYER_FLIGHT_SPEED, 0.48, 1.55) * 0.82;
+  const wingPhase = computeWingPhaseAt(waypoints, t, profile, paceMul);
 
   if (t <= waypoints[0].t) {
     const p0 = waypoints[0];
     const t0 = computeSplineKnotTangent(waypoints, 0);
+    const speedNorm = clamp(Math.hypot(t0.vx, t0.vy) / 360, 0.12, 0.72);
     return {
       x: p0.x,
       y: p0.y,
       vx: t0.vx,
       vy: t0.vy,
-      speedNorm: 0.28,
+      speedNorm,
       hoverBoost: 0,
       visibleAlpha: clamp(t / Math.max(0.08, p0.t + 0.18), 0, 1),
+      ax: 0,
+      ay: 0,
+      facing: Math.tanh(t0.vx / Math.max(18, profile.turnEaseHalfWidth * 0.45)) || 1,
+      wingPhase,
+      glideFactor: 0,
+      landingFlare: 0,
     };
   }
 
@@ -2993,6 +4449,12 @@ export function sampleFlightWaypoints(
       speedNorm: 0.14,
       hoverBoost: 0,
       visibleAlpha: 1 - easeInCubic(exitP),
+      ax: 0,
+      ay: -8,
+      facing: Math.abs(tLast.vx) > 4 ? (tLast.vx >= 0 ? 0.92 : -0.92) : 1,
+      wingPhase,
+      glideFactor: profile.glideBias * 0.55,
+      landingFlare: clamp(exitP * 0.8, 0, 1),
     };
   }
 
@@ -3017,56 +4479,85 @@ export function sampleFlightWaypoints(
   const segDur = Math.max(0.001, w2.t - w1.t);
   const rawU = clamp((t - w1.t) / segDur, 0, 1);
 
-  const dx = w2.x - w1.x;
-  const dy = w2.y - w1.y;
-  const dist = Math.hypot(dx, dy);
-  const isHoverSeg = Boolean(w1.isHover && w2.isHover && dist < 14);
-
-  let x: number;
-  let y: number;
-  let vx: number;
-  let vy: number;
-
-  if (isHoverSeg) {
-    // Smooth Cubic Bézier settling arc for close-range hover waypoints (zero sharp linear stops)
-    const perpOffset = dist > 1 ? Math.min(4.5, dist * 0.35) : 0;
-    const safeD = Math.max(1, dist);
-    const nx = -dy / safeD;
-    const ny = dx / safeD;
-    const c1 = {
-      x: w1.x + dx * 0.25 + nx * perpOffset,
-      y: w1.y + dy * 0.25 + ny * perpOffset,
-    };
-    const c2 = {
-      x: w2.x - dx * 0.25 + nx * perpOffset,
-      y: w2.y - dy * 0.25 + ny * perpOffset,
-    };
-    const bez = evaluateCubicBezier(w1, c1, c2, w2, easeInOutCubic(rawU));
-    x = bez.x;
-    y = bez.y;
-    vx = dx / segDur;
-    vy = dy / segDur;
-  } else {
-    // Explicit C1-continuous Cubic Bézier segment between waypoints (eliminates straight lines & velocity snaps)
-    const tan1 = computeSplineKnotTangent(waypoints, idx);
-    const tan2 = computeSplineKnotTangent(waypoints, idx + 1);
-    const derived = computeCubicBezierSegmentFromTangents(w1, tan1, w2, tan2, segDur);
-    const c1 = w1.cpOut ?? derived.c1;
-    const c2 = w2.cpIn ?? derived.c2;
-    const bez = evaluateCubicBezier(w1, c1, c2, w2, rawU);
-    x = bez.x;
-    y = bez.y;
-    vx = bez.dx / segDur;
-    vy = bez.dy / segDur;
-  }
+  const kin = evaluateWaypointSegmentKinematics(waypoints, idx, rawU);
+  const { x, y, vx, vy, ax, ay, isHoverSeg } = kin;
 
   const speed = Math.hypot(vx, vy);
-  const speedNorm = isHoverSeg ? 0.05 : clamp(speed / 360, 0.1, 0.72);
+  const speedNorm = isHoverSeg ? clamp(speed / 360, 0.05, 0.26) : clamp(speed / 360, 0.1, 0.72);
   const g1 = w1.keywordGlow ?? (w1.isHover ? 0.65 : 0);
   const g2 = w2.keywordGlow ?? (w2.isHover ? 0.65 : 0);
   const hoverBoost = isHoverSeg
     ? Math.sin(rawU * Math.PI)
     : clamp(lerp(g1, g2, easeInOutCubic(rawU)), 0, 1);
+
+  // Pure deterministic wingPhase integration from waypoint 0 to t (prevents frequency-change phase shear)
+  let integratedPhase = waypoints[0].t * Math.PI * 2 * profile.baseFlapHz * paceMul;
+  const integrateSeg = (segIdx: number, uLimit: number) => {
+    const sa = waypoints[segIdx];
+    const sb = waypoints[segIdx + 1];
+    const sd = Math.max(0.001, sb.t - sa.t);
+    const subDt = (sd * uLimit) / 3;
+    for (let s = 0; s < 3; s++) {
+      const um = ((s + 0.5) / 3) * uLimit;
+      const sk = evaluateWaypointSegmentKinematics(waypoints, segIdx, um);
+      const spM = Math.hypot(sk.vx, sk.vy);
+      const snM = sk.isHoverSeg ? clamp(spM / 360, 0.05, 0.26) : clamp(spM / 360, 0.1, 0.72);
+      const climbBoost = clamp(-sk.vy / 280, -0.14, 0.24);
+      const freqM =
+        lerp(profile.baseFlapHz, profile.maxFlapHz, clamp(snM + climbBoost, 0, 1)) * paceMul;
+      integratedPhase += freqM * Math.PI * 2 * subDt;
+    }
+  };
+  for (let s = 0; s < idx; s++) {
+    integrateSeg(s, 1);
+  }
+  integrateSeg(idx, rawU);
+
+  // Smooth look-around facing via bounded directional convolution (speed-spike & knot-boundary continuous)
+  const turnScale = Math.max(36, profile.turnEaseHalfWidth * 1.45 * profile.massInertia);
+  const kernelDt = 0.11;
+  const kernelWeights = [1, 2, 3, 4, 5, 6, 5, 4, 3, 2, 1];
+  const kernelSum = 36;
+  let smoothDir = 0;
+  let smoothActivity = 0;
+  for (let ki = -5; ki <= 5; ki++) {
+    const wt = kernelWeights[ki + 5] / kernelSum;
+    const sampleVx =
+      ki === 0
+        ? vx
+        : sampleRawWaypointVelocityAt(waypoints, clamp(t + ki * kernelDt, waypoints[0].t, last.t)).vx;
+    smoothDir += Math.tanh(sampleVx / turnScale) * wt;
+    smoothActivity += Math.tanh(Math.abs(sampleVx) / 48) * wt;
+  }
+
+  // Continuous arrival direction memory across recent flight history (never switches discretely at knot idx boundaries)
+  const pastOffsets = [0.3, 0.6, 0.95, 1.35];
+  const pastWeights = [0.35, 0.3, 0.2, 0.15];
+  let pastDir = 0;
+  let pastWeightSum = 0;
+  for (let pi = 0; pi < pastOffsets.length; pi++) {
+    const pt = clamp(t - pastOffsets[pi], waypoints[0].t, last.t);
+    const pvx = sampleRawWaypointVelocityAt(waypoints, pt).vx;
+    const w = pastWeights[pi] * clamp(Math.abs(pvx) / 28, 0.05, 1);
+    pastDir += Math.tanh(pvx / Math.max(24, turnScale * 0.72)) * w;
+    pastWeightSum += w;
+  }
+  const idleDir = pastWeightSum > 1e-4 ? clamp(pastDir / pastWeightSum, -0.92, 0.92) : 0.88;
+
+  const idleU = clamp((smoothActivity - 0.1) / 0.52, 0, 1);
+  const hoverIdleBlend = 1 - idleU * idleU * (3 - 2 * idleU);
+  const facing = lerp(smoothDir, idleDir, hoverIdleBlend);
+
+  // Soaring glide factor during downward or relaxed coasting arcs; nose-up flare on deceleration
+  const downwardGlide = speed > 28 ? clamp((vy - 18) / 140, 0, 1) : 0;
+  const dotVA = vx * ax + vy * ay;
+  const decelNorm = speed > 20 ? clamp(-dotVA / (speed * 220), 0, 1) : 0;
+  const glideFactor = clamp(
+    profile.glideBias * (0.65 * downwardGlide + 0.45 * clamp(speedNorm - 0.18, 0, 1) * (1 - clamp(-vy / 120, 0, 1))),
+    0,
+    0.88
+  );
+  const landingFlare = clamp(decelNorm * 0.85 + (isHoverSeg ? 0.35 : 0), 0, 1);
 
   const exitP = progress(t, exitStart, totalDuration);
   const visibleAlpha = 1 - easeInCubic(exitP);
@@ -3079,6 +4570,12 @@ export function sampleFlightWaypoints(
     speedNorm,
     hoverBoost,
     visibleAlpha,
+    ax,
+    ay,
+    facing,
+    wingPhase: integratedPhase,
+    glideFactor,
+    landingFlare,
   };
 }
 
@@ -3106,7 +4603,8 @@ export function drawFlyerTrail(
   const isGreen = bgMode === 'green';
   const isLight = bgMode === 'style' && theme === 'light';
   const paceMul = clamp(flightSpeed / 0.55, 0.45, 1.65);
-  const dotCount = creature === 'orb' || creature === 'firefly' ? 20 : 16;
+  const dotCount =
+    creature === 'orb' || creature === 'firefly' || creature === 'phoenix' ? 20 : 16;
   const maxAge = clamp(1.15 / clamp(paceMul, 0.55, 1.45), 0.85, 1.75);
   const rng = mulberry32(combineSeed(seed, 0x8821c));
 
@@ -3127,7 +4625,9 @@ export function drawFlyerTrail(
     const taper = Math.pow(1 - frac, 1.12);
     const radius = Math.max(
       1.1,
-      (creature === 'orb' ? 4.4 : creature === 'firefly' ? 4.8 : 5.2) * taper * scale
+      (creature === 'orb' ? 4.4 : creature === 'firefly' || creature === 'phoenix' ? 4.8 : 5.0) *
+        taper *
+        scale
     );
 
     if (isGreen) {
@@ -3148,7 +4648,14 @@ export function drawFlyerTrail(
           1
         );
       } else {
-        ctx.fillStyle = i % 3 === 0 ? '#FFF8D6' : accentColor;
+        ctx.fillStyle =
+          creature === 'phoenix' && i % 2 === 0
+            ? '#FDE047'
+            : creature === 'owl' && i % 3 === 0
+              ? '#FDE68A'
+              : i % 3 === 0
+                ? '#FFF8D6'
+                : accentColor;
         ctx.beginPath();
         ctx.arc(st.x, st.y, radius, 0, Math.PI * 2);
         ctx.fill();
@@ -3192,25 +4699,38 @@ export function drawFlyerTrail(
         ctx.arc(subX, subY, subR, 0, Math.PI * 2);
         ctx.fill();
       }
-    } else if (creature === 'firefly') {
-      // Tapering and cooling from bright amber to a faint warm tone
-      const coolColor = frac < 0.45 ? accentColor : frac < 0.75 ? '#F59E0B' : '#FDE68A';
-      const alpha = clamp(taper * blink * st.visibleAlpha * 0.82, 0, 1);
+    } else if (creature === 'firefly' || creature === 'phoenix') {
+      // Warm embers / lantern trail tapering smoothly
+      const coolColor =
+        creature === 'phoenix'
+          ? frac < 0.4
+            ? '#FDE047'
+            : frac < 0.75
+              ? accentColor
+              : '#F43F5E'
+          : frac < 0.45
+            ? accentColor
+            : frac < 0.75
+              ? '#F59E0B'
+              : '#FDE68A';
+      const driftY = creature === 'phoenix' ? -frac * 9 * scale : 0;
+      const alpha = clamp(taper * blink * st.visibleAlpha * 0.84, 0, 1);
 
-      const dotGrad = ctx.createRadialGradient(st.x, st.y, 0, st.x, st.y, radius * 2.1);
+      const dotGrad = ctx.createRadialGradient(st.x, st.y + driftY, 0, st.x, st.y + driftY, radius * 2.1);
       dotGrad.addColorStop(0, hexToRgba('#FFFFFF', alpha));
       dotGrad.addColorStop(0.45, hexToRgba(coolColor, alpha * 0.85));
       dotGrad.addColorStop(1, hexToRgba(coolColor, 0));
       ctx.fillStyle = dotGrad;
       ctx.beginPath();
-      ctx.arc(st.x, st.y, radius * 2.1, 0, Math.PI * 2);
+      ctx.arc(st.x, st.y + driftY, radius * 2.1, 0, Math.PI * 2);
       ctx.fill();
     } else {
-      const alpha = clamp(taper * blink * st.visibleAlpha * 0.72, 0, 1);
+      const altCol = creature === 'owl' && i % 3 === 0 ? '#FDE68A' : accentColor;
+      const alpha = clamp(taper * blink * st.visibleAlpha * 0.74, 0, 1);
       const dotGrad = ctx.createRadialGradient(st.x, st.y, 0, st.x, st.y, radius * 2.0);
       dotGrad.addColorStop(0, hexToRgba('#FFFFFF', alpha * 0.9));
-      dotGrad.addColorStop(0.5, hexToRgba(accentColor, alpha * 0.75));
-      dotGrad.addColorStop(1, hexToRgba(accentColor, 0));
+      dotGrad.addColorStop(0.5, hexToRgba(altCol, alpha * 0.75));
+      dotGrad.addColorStop(1, hexToRgba(altCol, 0));
       ctx.fillStyle = dotGrad;
       ctx.beginPath();
       ctx.arc(st.x, st.y, radius * 2.0, 0, Math.PI * 2);
@@ -3262,6 +4782,12 @@ export interface CalmFlightSample {
   vx: number;
   vy: number;
   hoverBoost: number;
+  ax?: number;
+  ay?: number;
+  facing?: number;
+  wingPhase?: number;
+  glideFactor?: number;
+  landingFlare?: number;
 }
 
 export interface CalmFlightHopMeta {
@@ -3278,6 +4804,7 @@ export interface CalmFlightPlan {
   totalDuration: number;
   exitStart: number;
   calmSpeed: number;
+  creature?: FlyerCreatureId;
   maxSpeedPxPerSec: number;
   maxAccelPxPerSec2: number;
   samples: CalmFlightSample[];
@@ -3374,8 +4901,11 @@ export function buildCalmFlightPlan(params: {
   W: number;
   H: number;
   seed: number;
+  creature?: FlyerCreatureId;
 }): CalmFlightPlan {
-  const { stops, calmSpeed, totalDuration, exitStart, W, H, seed } = params;
+  const { stops, calmSpeed, totalDuration, exitStart, W, H, seed, creature } = params;
+  const resolvedCreature = resolveFlyerCreature(creature ?? 'butterfly');
+  const profile = getCreatureFlightProfile(resolvedCreature);
   const clampedCalm = clamp(calmSpeed, 0.4, 1.4);
   const refScale = Math.max(0.5, Math.min(W, H) / 1080);
   const refCruiseSpeed = 155 * refScale; // Poetic ultra-calm 155 px/s reference at 1080p
@@ -3383,20 +4913,36 @@ export function buildCalmFlightPlan(params: {
   const speedScale = clamp(Math.pow(calmRatio, 0.78), 0.58, 1.85);
   const baseMaxSpeed = refCruiseSpeed * speedScale * 1.32; // ~205 px/s at default 0.60
   const hardHopCeiling = 680 * refScale * speedScale; // Strict poetic ceiling even on wide cross-row / cross-tree hops
-  const baseMaxAccel = 210 * refScale * speedScale;
+  const baseMaxAccel = (210 * refScale * speedScale) / clamp(profile.massInertia, 0.78, 1.25);
   const dt = 1 / 30;
   const stepCount = Math.max(2, Math.ceil(Math.max(0.5, totalDuration) / dt) + 1);
+  const paceMul = clamp(clampedCalm / DEFAULT_CALM_FLYER_SPEED, 0.52, 1.45) * 0.78;
 
   if (stops.length === 0) {
     const samples: CalmFlightSample[] = [];
     for (let k = 0; k < stepCount; k++) {
-      samples.push({ t: k * dt, x: W * 0.5, y: H * 0.5, vx: 0, vy: 0, hoverBoost: 0.25 });
+      const tk = k * dt;
+      samples.push({
+        t: tk,
+        x: W * 0.5,
+        y: H * 0.5,
+        vx: 0,
+        vy: 0,
+        hoverBoost: 0.25,
+        ax: 0,
+        ay: 0,
+        facing: 1,
+        wingPhase: tk * Math.PI * 2 * profile.baseFlapHz * paceMul,
+        glideFactor: 0,
+        landingFlare: 0,
+      });
     }
     return {
       dt,
       totalDuration,
       exitStart,
       calmSpeed: clampedCalm,
+      creature: resolvedCreature,
       maxSpeedPxPerSec: baseMaxSpeed,
       maxAccelPxPerSec2: baseMaxAccel,
       samples,
@@ -3406,18 +4952,21 @@ export function buildCalmFlightPlan(params: {
     };
   }
 
-  // Helper: evaluate slow deterministic poetic Lissajous drift around a given stop
+  // Helper: evaluate slow deterministic poetic Lissajous + organic air-current drift around a stop
   const evalStopDrift = (stopIdx: number, t: number): { x: number; y: number; boost: number } => {
     const s = stops[stopIdx];
-    const ampX = clamp(s.nodeBox.w * 0.18, 12, 44);
-    const ampY = clamp(s.nodeBox.h * 0.34, 9, 26); // Gentle soft vertical breathing
+    const ampX = clamp(s.nodeBox.w * 0.18 * profile.hoverAmpX, 8, 48);
+    const ampY = clamp(s.nodeBox.h * 0.34 * profile.hoverAmpY, 6, 30);
     const driftRate = clamp(calmRatio, 0.55, 1.85);
     const wX = 0.34 * driftRate;
     const wY = 0.68 * driftRate;
     const phase = (seed % 199) * 0.041 + stopIdx * 1.618;
 
-    let x = s.anchor.x + Math.sin(t * wX + phase) * ampX;
-    let y = s.anchor.y + Math.sin(t * wY + phase * 1.31) * ampY;
+    // Gentle non-repeating wind current breath over primary Lissajous figure
+    const breathX = Math.sin(t * wX + phase) + Math.sin(t * wX * 2.13 + phase * 0.7) * 0.16;
+    const breathY = Math.sin(t * wY + phase * 1.31) + Math.cos(t * wY * 1.618 + phase) * 0.14;
+    let x = s.anchor.x + breathX * ampX * 0.92;
+    let y = s.anchor.y + breathY * ampY * 0.92;
     let boost = 0.38;
 
     // Gentle ~0.85 s slow circle around keyword (no abrupt stop, smooth sine bell blend)
@@ -3662,7 +5211,12 @@ export function buildCalmFlightPlan(params: {
       const pt = evaluateCubicBezier(pFrom, c1, c2, pTo, u);
       // Subtle buoyant air-current micro-weave perpendicular to chord (vanishes smoothly at u=0 and u=1)
       const env = Math.sin(u * Math.PI);
-      const weave = env * env * Math.sin(u * Math.PI * 2 + activeHop.weavePhase) * 9.5 * refScale;
+      const weave =
+        env *
+        env *
+        Math.sin(u * Math.PI * 2 + activeHop.weavePhase) *
+        clamp(9.5 * profile.weaveAmp, 6.2, 13.5) *
+        refScale;
       return {
         x: clamp(pt.x + activeHop.perpNx * weave, 42, W - 42),
         y: clamp(pt.y + activeHop.perpNy * weave, 38, H - 38),
@@ -3710,6 +5264,13 @@ export function buildCalmFlightPlan(params: {
     return { x: gx, y: gy, boost: g.boost, activeHop: g.activeHop };
   };
 
+  // Secondary integrated biomechanical state (facing direction, cumulative wingPhase, glide & flare)
+  const firstChordDx = stops.length > 1 ? stops[1].anchor.x - stops[0].anchor.x : -1;
+  let facing = firstChordDx < 0 ? -0.92 : 0.92;
+  let wingPhase = 0;
+  let glideFactor = 0;
+  let landingFlare = 0;
+
   let prevClearedGuide = evalClearedGuide(0);
 
   for (let k = 0; k < stepCount; k++) {
@@ -3717,7 +5278,20 @@ export function buildCalmFlightPlan(params: {
     const guide = k === 0 ? prevClearedGuide : evalClearedGuide(tk);
 
     if (k === 0) {
-      samples.push({ t: tk, x: px, y: py, vx: 0, vy: 0, hoverBoost: guide.boost });
+      samples.push({
+        t: tk,
+        x: px,
+        y: py,
+        vx: 0,
+        vy: 0,
+        hoverBoost: guide.boost,
+        ax: 0,
+        ay: 0,
+        facing,
+        wingPhase: 0,
+        glideFactor: 0,
+        landingFlare: 0,
+      });
       continue;
     }
 
@@ -3762,6 +5336,8 @@ export function buildCalmFlightPlan(params: {
     const reqAy = (desiredVel.y - vy) / dt;
     const clampedAcc = clampVecMagnitude(reqAx, reqAy, localMaxAccel);
 
+    const prevVx = vx;
+    const prevVy = vy;
     const nextV = clampVecMagnitude(
       vx + clampedAcc.x * dt,
       vy + clampedAcc.y * dt,
@@ -3791,7 +5367,56 @@ export function buildCalmFlightPlan(params: {
       }
     }
 
-    samples.push({ t: tk, x: px, y: py, vx, vy, hoverBoost: guide.boost });
+    const ax = (vx - prevVx) / dt;
+    const ay = (vy - prevVy) / dt;
+    const speedMag = Math.hypot(vx, vy);
+    const localSpeedNorm = clamp(speedMag / Math.max(30, peakObservedMaxSpeed), 0, 1);
+
+    // Damped continuous perspective heading (prevents jitter when vx hovers near 0)
+    if (Math.abs(vx) > 14) {
+      const targetFacing = Math.tanh(vx / Math.max(18, profile.turnEaseHalfWidth * 0.65));
+      const maxSlew = clamp(3.6 / profile.massInertia, 2.1, 5.0) * dt;
+      facing = clamp(facing + clamp(targetFacing - facing, -maxSlew, maxSlew), -1, 1);
+    } else {
+      const gentleTarget = facing >= 0 ? 0.9 : -0.9;
+      facing = lerp(facing, gentleTarget, clamp(2.2 * dt, 0, 1));
+    }
+
+    // Monotonically integrated aerodynamic wingbeat phase (modulated softly by climb/dive effort)
+    const climbEffort = clamp(-vy / 260, -0.14, 0.26);
+    const localFreq =
+      lerp(profile.baseFlapHz, profile.maxFlapHz, clamp(localSpeedNorm + climbEffort, 0, 1)) *
+      paceMul;
+    wingPhase += localFreq * Math.PI * 2 * dt;
+
+    // Smoothed soaring glide and landing flare states
+    const descentGlide = speedMag > 26 ? clamp((vy - 16) / 135, 0, 1) : 0;
+    const coastGlide =
+      hop && speedMag > 45 && ay > -35
+        ? clamp(localSpeedNorm * 0.52 * (1 - clamp(-vy / 110, 0, 1)), 0, 0.85)
+        : 0;
+    const targetGlide = clamp(profile.glideBias * Math.max(descentGlide, coastGlide), 0, 0.9);
+    glideFactor = lerp(glideFactor, targetGlide, clamp(4.2 * dt, 0, 1));
+
+    const dotVA = vx * ax + vy * ay;
+    const decelFlare = speedMag > 22 ? clamp(-dotVA / (speedMag * 210), 0, 1) : 0;
+    const targetFlare = clamp(decelFlare * 0.9 + (!hop && speedMag < 55 ? 0.25 : 0), 0, 1);
+    landingFlare = lerp(landingFlare, targetFlare, clamp(5.0 * dt, 0, 1));
+
+    samples.push({
+      t: tk,
+      x: px,
+      y: py,
+      vx,
+      vy,
+      hoverBoost: guide.boost,
+      ax,
+      ay,
+      facing,
+      wingPhase,
+      glideFactor,
+      landingFlare,
+    });
   }
 
   return {
@@ -3799,6 +5424,7 @@ export function buildCalmFlightPlan(params: {
     totalDuration,
     exitStart,
     calmSpeed: clampedCalm,
+    creature: resolvedCreature,
     maxSpeedPxPerSec: peakObservedMaxSpeed,
     maxAccelPxPerSec2: peakObservedMaxAccel,
     samples,
@@ -3831,7 +5457,21 @@ export function sampleCalmFlight(
 ): SampledFlightState {
   const { samples, dt, exitStart, totalDuration, maxSpeedPxPerSec } = plan;
   if (samples.length === 0) {
-    return { x: 0, y: 0, vx: 0, vy: 0, speedNorm: 0, hoverBoost: 0, visibleAlpha: 0 };
+    return {
+      x: 0,
+      y: 0,
+      vx: 0,
+      vy: 0,
+      speedNorm: 0,
+      hoverBoost: 0,
+      visibleAlpha: 0,
+      ax: 0,
+      ay: 0,
+      facing: 1,
+      wingPhase: 0,
+      glideFactor: 0,
+      landingFlare: 0,
+    };
   }
 
   const clampedT = clamp(t, 0, Math.max(0, totalDuration));
@@ -3858,6 +5498,13 @@ export function sampleCalmFlight(
   const vy = i0 === i1 ? s0.vy : bez.dy / dt;
   const hoverBoost = lerp(s0.hoverBoost, s1.hoverBoost, u);
 
+  const ax = lerp(s0.ax ?? 0, s1.ax ?? 0, u);
+  const ay = lerp(s0.ay ?? 0, s1.ay ?? 0, u);
+  const facing = lerp(s0.facing ?? (vx >= 0 ? 1 : -1), s1.facing ?? (vx >= 0 ? 1 : -1), u);
+  const wingPhase = lerp(s0.wingPhase ?? clampedT * 6, s1.wingPhase ?? (clampedT + dt) * 6, u);
+  const glideFactor = lerp(s0.glideFactor ?? 0, s1.glideFactor ?? 0, u);
+  const landingFlare = lerp(s0.landingFlare ?? 0, s1.landingFlare ?? 0, u);
+
   const speed = Math.hypot(vx, vy);
   const speedNorm = clamp(speed / Math.max(30, maxSpeedPxPerSec), 0, 1);
 
@@ -3865,7 +5512,21 @@ export function sampleCalmFlight(
   const exitA = 1 - easeInCubic(progress(t, exitStart, totalDuration));
   const visibleAlpha = clamp(introA * exitA, 0, 1);
 
-  return { x, y, vx, vy, speedNorm, hoverBoost, visibleAlpha };
+  return {
+    x,
+    y,
+    vx,
+    vy,
+    speedNorm,
+    hoverBoost,
+    visibleAlpha,
+    ax,
+    ay,
+    facing,
+    wingPhase,
+    glideFactor,
+    landingFlare,
+  };
 }
 
 /**
@@ -3885,7 +5546,10 @@ export function drawCalmFlyerTrail(
 ): void {
   const isGreen = bgMode === 'green';
   const isLight = bgMode === 'style' && theme === 'light';
-  const dotCount = Math.min(24, creature === 'orb' || creature === 'firefly' ? 18 : 14);
+  const dotCount = Math.min(
+    24,
+    creature === 'orb' || creature === 'firefly' || creature === 'phoenix' ? 18 : 14
+  );
   const maxAge = 0.78;
   const rng = mulberry32(combineSeed(seed, 0x9912a));
 
@@ -3903,7 +5567,9 @@ export function drawCalmFlyerTrail(
     const taper = Math.pow(1 - frac, 1.35);
     const radius = Math.max(
       0.9,
-      (creature === 'orb' ? 3.4 : creature === 'firefly' ? 3.8 : 4.0) * taper * scale
+      (creature === 'orb' ? 3.4 : creature === 'firefly' || creature === 'phoenix' ? 3.8 : 4.0) *
+        taper *
+        scale
     );
 
     if (isGreen) {
@@ -3922,7 +5588,14 @@ export function drawCalmFlyerTrail(
           1
         );
       } else {
-        ctx.fillStyle = i % 3 === 0 ? '#FFF8D6' : accentColor;
+        ctx.fillStyle =
+          creature === 'phoenix' && i % 2 === 0
+            ? '#FDE047'
+            : creature === 'owl' && i % 3 === 0
+              ? '#FDE68A'
+              : i % 3 === 0
+                ? '#FFF8D6'
+                : accentColor;
         ctx.beginPath();
         ctx.arc(st.x, st.y, radius, 0, Math.PI * 2);
         ctx.fill();
@@ -3951,7 +5624,14 @@ export function drawCalmFlyerTrail(
       );
     } else {
       const alpha = clamp(taper * blink * st.visibleAlpha * 0.46, 0, 1);
-      const col = creature === 'firefly' && frac > 0.55 ? '#FDE68A' : accentColor;
+      const col =
+        creature === 'firefly' && frac > 0.55
+          ? '#FDE68A'
+          : creature === 'phoenix' && frac < 0.45
+            ? '#FDE047'
+            : creature === 'owl' && i % 3 === 0
+              ? '#FDE68A'
+              : accentColor;
       const outerR = radius * 1.95;
       const g = ctx.createRadialGradient(st.x, st.y, 0, st.x, st.y, outerR);
       g.addColorStop(0, hexToRgba('#FFFFFF', alpha * 0.85));
@@ -4634,7 +6314,14 @@ export const renderPhraseFlyer: PureStyleRenderer = (
     flightSpeed
   );
 
-  const st = sampleFlightWaypoints(waypoints, t, effective.exitStart, effective.total);
+  const st = sampleFlightWaypoints(
+    waypoints,
+    t,
+    effective.exitStart,
+    effective.total,
+    creature,
+    flightSpeed
+  );
   if (st.visibleAlpha > 0.01) {
     ctx.save();
     ctx.globalAlpha = isGreen ? (st.visibleAlpha > 0.2 ? 1 : 0) : st.visibleAlpha;
@@ -4646,6 +6333,8 @@ export const renderPhraseFlyer: PureStyleRenderer = (
         y: st.y,
         vx: st.vx,
         vy: st.vy,
+        ax: st.ax,
+        ay: st.ay,
         speedNorm: st.speedNorm,
         hoverBoost: st.hoverBoost,
         t,
@@ -4655,6 +6344,10 @@ export const renderPhraseFlyer: PureStyleRenderer = (
         seed: custom.seed,
         theme,
         flightSpeed,
+        facing: st.facing,
+        wingPhase: st.wingPhase,
+        glideFactor: st.glideFactor,
+        landingFlare: st.landingFlare,
       });
     }
     ctx.restore();
@@ -5184,7 +6877,15 @@ export function buildHorizontalCardsFlyerPlan(
   }
 
   const belowMinFont = best.fontSize < styleMinFont;
-  const cameraActive = isPointsCameraActive(custom, 'pts_flyer', belowMinFont);
+  const autoTriggered = shouldTriggerAutoPointsCamera({
+    belowMinFont,
+    finalFontSize: best.fontSize,
+    minFontSize: styleMinFont,
+    itemsCount,
+    boxW: posBox.boxWidth,
+    frameW: W,
+  });
+  const cameraActive = isPointsCameraActive(custom, 'pts_flyer', autoTriggered);
   if (cameraActive && requestedCamMode === 'auto') {
     schedule = computePointsSchedule(rawTitle, rawItems, timing, 'pts_flyer', {
       cameraActive: true,
@@ -5449,6 +7150,7 @@ export function buildHorizontalCardsFlyerPlan(
     W,
     H,
     seed: custom.seed,
+    creature: resolveFlyerCreature(custom.flyerCreature),
   });
 
   // Expose legacy waypoints array populated from calmFlight samples for backwards-compatible inspection
@@ -5524,6 +7226,8 @@ function renderPtsFlyerHorizontalCards(
         ? '#0F172A'
         : '#F8FAFC';
 
+  const staticReveal = isPointsStaticRevealActive(custom, 'pts_flyer');
+
   // 1. Background (Style / Green / Black)
   drawStyleBackdropAndBokeh(
     ctx,
@@ -5535,7 +7239,8 @@ function renderPtsFlyerHorizontalCards(
     custom.seed,
     t,
     theme,
-    calmSpeed
+    calmSpeed,
+    staticReveal
   );
 
   // 2. Deterministic final-size layout & calm decoupled creature flight plan
@@ -5587,9 +7292,9 @@ function renderPtsFlyerHorizontalCards(
 
   withPointsCameraLayer(ctx, cam, { frameW: W, frameH: H, pixelScale: size.scale, bgMode }, (ctx) => {
 
-  // 3. Optional Title (revealed first above the cards)
+  // 3. Optional Title (revealed first above the cards; static from t=0 in staticReveal mode)
   if (plan.titleLayout && plan.titleText.length > 0) {
-    const titleP = easeOutCubic(progress(t, 0.08, 0.45));
+    const titleP = staticReveal ? 1 : easeOutCubic(progress(t, 0.08, 0.45));
     if (titleP > 0.01) {
       ctx.save();
       ctx.globalAlpha = isGreen
@@ -5621,11 +7326,12 @@ function renderPtsFlyerHorizontalCards(
 
   for (let i = 0; i < cards.length; i++) {
     const card = cards[i];
-    if (t <= card.cardFadeStart + 0.0005) continue;
+    const fadeStart = staticReveal ? card.sched.startTime : card.cardFadeStart;
+    if (t <= fadeStart + 0.0005) continue;
 
-    const approachP = easeOutCubic(
-      progress(t, card.cardFadeStart, card.cardFadeEnd)
-    );
+    const approachP = staticReveal
+      ? easeInOutSine(progress(t, card.sched.startTime, card.sched.startTime + 0.34))
+      : easeOutCubic(progress(t, card.cardFadeStart, card.cardFadeEnd));
     if (approachP <= 0.001) continue;
 
     const nextStart =
@@ -5636,9 +7342,9 @@ function renderPtsFlyerHorizontalCards(
         : 0;
     const activeFocusP = clamp(approachP * (1 - leaveActiveP), 0, 1);
 
-    // Current card lifts slightly (-6 px); previous cards dim to ~45% when highlightCurrent is enabled
-    const liftY = -6 * activeFocusP;
-    const cardScale = lerp(0.96, 1.0, approachP);
+    // Current card lifts slightly (-6 px) in animated mode; completely still in staticReveal
+    const liftY = staticReveal ? 0 : -6 * activeFocusP;
+    const cardScale = staticReveal ? 1 : lerp(0.96, 1.0, approachP);
     const dimAlpha = getPointHighlightAlpha(
       t,
       i,
@@ -5773,16 +7479,22 @@ function renderPtsFlyerHorizontalCards(
         ctx.stroke();
       }
 
-      // 4b. Top Marker Badge (blooms as the creature hovers over it)
-      if (card.markerText && card.badgeR > 0 && t >= card.badgeHoverStart - 0.04) {
+      // 4b. Top Marker Badge (blooms as the creature hovers over it; calm & static in staticReveal)
+      if (
+        card.markerText &&
+        card.badgeR > 0 &&
+        (staticReveal ? t >= card.sched.startTime : t >= card.badgeHoverStart - 0.04)
+      ) {
         const bloomDur = Math.max(
           0.18,
           card.badgeHoverEnd - card.badgeHoverStart + 0.08
         );
         const bloomP = progress(t, card.badgeHoverStart - 0.03, card.badgeHoverStart + bloomDur);
-        const badgeScale = easeOutBack(bloomP, 1.85);
+        const badgeScale = staticReveal ? 1 : easeOutBack(bloomP, 1.85);
         const isHoveringBadge =
-          t >= card.badgeHoverStart - 0.02 && t <= card.badgeHoverEnd + 0.16;
+          !staticReveal &&
+          t >= card.badgeHoverStart - 0.02 &&
+          t <= card.badgeHoverEnd + 0.16;
         const hoverGlowP = isHoveringBadge
           ? Math.sin(
               progress(t, card.badgeHoverStart - 0.02, card.badgeHoverEnd + 0.16) *
@@ -5855,7 +7567,9 @@ function renderPtsFlyerHorizontalCards(
         const reveal = card.lineReveals[li];
         if (!reveal) continue;
 
-        const revealP = easeInOutSine(progress(t, reveal.startT, reveal.endT));
+        const revealP = staticReveal
+          ? 1
+          : easeInOutSine(progress(t, reveal.startT, reveal.endT));
         if (revealP <= 0.005) continue;
 
         drawFeatheredScheduleLine({
@@ -5874,6 +7588,7 @@ function renderPtsFlyerHorizontalCards(
           keywordColor: cardKeywordColor,
           isKeywordActive: (word) => {
             if (!word.isKeyword || word.groupId === null) return false;
+            if (staticReveal) return true;
             const switchT =
               card.keywordSwitchTimes[`${li}:${word.groupId}`] ?? card.sched.startTime;
             return t >= switchT;
@@ -5884,9 +7599,11 @@ function renderPtsFlyerHorizontalCards(
               if (rect.lineIndex !== li) continue;
               const switchT =
                 card.keywordSwitchTimes[`${li}:${rect.groupId}`] ?? card.sched.startTime;
-              if (t < switchT) continue;
+              if (!staticReveal && t < switchT) continue;
 
-              const ulP = easeOutCubic(progress(t, switchT, switchT + 0.18));
+              const ulP = staticReveal
+                ? 1
+                : easeOutCubic(progress(t, switchT, switchT + 0.18));
               if (ulP <= 0.01) continue;
 
               const ulY =
@@ -5916,45 +7633,53 @@ function renderPtsFlyerHorizontalCards(
     ctx.restore();
   }
 
-  // 5. Shorter, fainter calm trail (N <= 24) & Calm Drifting Creature
-  const creatureScale = clamp(plan.fontSize / 34, 0.78, 1.24);
-  drawCalmFlyerTrail(
-    ctx,
-    calmFlight,
-    t,
-    creature,
-    accentColor,
-    bgMode,
-    creatureScale,
-    custom.seed,
-    theme
-  );
+  // 5. Shorter, fainter calm trail (N <= 24) & Calm Drifting Creature (hidden when staticReveal is true)
+  if (!staticReveal) {
+    const creatureScale = clamp(plan.fontSize / 34, 0.78, 1.24);
+    drawCalmFlyerTrail(
+      ctx,
+      calmFlight,
+      t,
+      creature,
+      accentColor,
+      bgMode,
+      creatureScale,
+      custom.seed,
+      theme
+    );
 
-  const st = sampleCalmFlight(calmFlight, t);
-  if (st.visibleAlpha > 0.01) {
-    ctx.save();
-    ctx.globalAlpha = isGreen ? (st.visibleAlpha > 0.2 ? 1 : 0) : st.visibleAlpha;
-    if (ctx.globalAlpha > 0) {
-      drawFlyerCreature({
-        ctx,
-        creature,
-        x: st.x,
-        y: st.y,
-        vx: st.vx,
-        vy: st.vy,
-        speedNorm: st.speedNorm,
-        hoverBoost: st.hoverBoost,
-        t,
-        scale: creatureScale,
-        accentColor,
-        bgMode,
-        seed: custom.seed,
-        theme,
-        flightSpeed: calmSpeed,
-        calmMode: true,
-      });
+    const st = sampleCalmFlight(calmFlight, t);
+    if (st.visibleAlpha > 0.01) {
+      ctx.save();
+      ctx.globalAlpha = isGreen ? (st.visibleAlpha > 0.2 ? 1 : 0) : st.visibleAlpha;
+      if (ctx.globalAlpha > 0) {
+        drawFlyerCreature({
+          ctx,
+          creature,
+          x: st.x,
+          y: st.y,
+          vx: st.vx,
+          vy: st.vy,
+          ax: st.ax,
+          ay: st.ay,
+          speedNorm: st.speedNorm,
+          hoverBoost: st.hoverBoost,
+          t,
+          scale: creatureScale,
+          accentColor,
+          bgMode,
+          seed: custom.seed,
+          theme,
+          flightSpeed: calmSpeed,
+          calmMode: true,
+          facing: st.facing,
+          wingPhase: st.wingPhase,
+          glideFactor: st.glideFactor,
+          landingFlare: st.landingFlare,
+        });
+      }
+      ctx.restore();
     }
-    ctx.restore();
   }
 
   }); // End Points camera content layer
@@ -6013,6 +7738,8 @@ export const renderPtsFlyer: PureStyleRenderer = (
   const keywordColor = isLight && isDefaultPaleKeyword ? '#D97706' : rawKeyword;
   const primaryTextColor = isGreen ? '#FFFFFF' : isLight ? '#0F172A' : '#F8FAFC';
 
+  const staticReveal = isPointsStaticRevealActive(custom, 'pts_flyer');
+
   // 1. Background
   drawStyleBackdropAndBokeh(
     ctx,
@@ -6024,7 +7751,8 @@ export const renderPtsFlyer: PureStyleRenderer = (
     custom.seed,
     t,
     theme,
-    flightSpeed
+    flightSpeed,
+    staticReveal
   );
 
   // 2. Layout & Flight Plan
@@ -6070,15 +7798,15 @@ export const renderPtsFlyer: PureStyleRenderer = (
     schedule,
     zoom: resolvePointsCameraZoom(custom),
     t,
-    active: isPointsCameraActive(custom, 'pts_flyer', layout.fontSize < 20),
+    active: layout.cameraActive,
     titleBox: titleCamBox,
   });
 
   withPointsCameraLayer(ctx, cam, { frameW: W, frameH: H, pixelScale: size.scale, bgMode }, (ctx) => {
 
-  // 3. Optional Title
+  // 3. Optional Title (static from t=0 in staticReveal mode)
   if (layout.titleLayout && layout.titleText.length > 0) {
-    const titleP = easeOutCubic(progress(t, 0.08, 0.45));
+    const titleP = staticReveal ? 1 : easeOutCubic(progress(t, 0.08, 0.45));
     if (titleP > 0.01) {
       ctx.save();
       ctx.globalAlpha = isGreen ? (titleP > 0.25 && masterAlpha > 0.25 ? 1 : 0) : titleP * masterAlpha;
@@ -6109,7 +7837,10 @@ export const renderPtsFlyer: PureStyleRenderer = (
     const itemT = t - slot.sched.startTime;
     if (itemT <= 0.001) continue; // Unrevealed point -> not drawn yet
 
-    const revealP = easeOutCubic(clamp(itemT / wipeDur, 0, 1));
+    const revealP = staticReveal
+      ? easeInOutSine(clamp(itemT / 0.32, 0, 1))
+      : easeOutCubic(clamp(itemT / wipeDur, 0, 1));
+    const textWipeP = staticReveal ? 1 : revealP;
     const nextStart =
       i + 1 < layout.items.length ? layout.items[i + 1].sched.startTime : Infinity;
     const dimP =
@@ -6142,7 +7873,7 @@ export const renderPtsFlyer: PureStyleRenderer = (
       // Marker badge / number
       if (slot.markerText) {
         const markerDur = Math.min(0.45, Math.max(0.22, wipeDur * 0.78));
-        const markerScale = easeOutBack(clamp(itemT / markerDur, 0, 1));
+        const markerScale = staticReveal ? 1 : easeOutBack(clamp(itemT / markerDur, 0, 1));
         ctx.save();
         ctx.translate(slot.markerCenterX, slot.markerCenterY);
         ctx.scale(markerScale, markerScale);
@@ -6167,13 +7898,13 @@ export const renderPtsFlyer: PureStyleRenderer = (
         ctx.restore();
       }
 
-      // Item text words with horizontal wipe & connected Arabic ligatures
+      // Item text words with horizontal wipe (or full static fade in staticReveal) & connected Arabic ligatures
       drawPointTextWithWipeAndKeywords({
         ctx,
         layout: slot.layout,
         originX: slot.textX,
         originY: slot.textY,
-        wipeProgress: revealP,
+        wipeProgress: textWipeP,
         textColor: primaryTextColor,
         keywordColor,
         underlineKeywords: true,
@@ -6185,52 +7916,62 @@ export const renderPtsFlyer: PureStyleRenderer = (
     ctx.restore();
   }
 
-  // 5. Trail & Flying Creature
-  const creatureScale = clamp(layout.fontSize / 34, 0.85, 1.32);
-  drawFlyerTrail(
-    ctx,
-    waypoints,
-    t,
-    schedule.exitStart,
-    schedule.totalDuration,
-    creature,
-    accentColor,
-    bgMode,
-    creatureScale,
-    custom.seed,
-    theme,
-    flightSpeed
-  );
+  // 5. Trail & Flying Creature (hidden when staticReveal is true)
+  if (!staticReveal) {
+    const creatureScale = clamp(layout.fontSize / 34, 0.85, 1.32);
+    drawFlyerTrail(
+      ctx,
+      waypoints,
+      t,
+      schedule.exitStart,
+      schedule.totalDuration,
+      creature,
+      accentColor,
+      bgMode,
+      creatureScale,
+      custom.seed,
+      theme,
+      flightSpeed
+    );
 
-  const st = sampleFlightWaypoints(
-    waypoints,
-    t,
-    schedule.exitStart,
-    schedule.totalDuration
-  );
-  if (st.visibleAlpha > 0.01) {
-    ctx.save();
-    ctx.globalAlpha = isGreen ? (st.visibleAlpha > 0.2 ? 1 : 0) : st.visibleAlpha;
-    if (ctx.globalAlpha > 0) {
-      drawFlyerCreature({
-        ctx,
-        creature,
-        x: st.x,
-        y: st.y,
-        vx: st.vx,
-        vy: st.vy,
-        speedNorm: st.speedNorm,
-        hoverBoost: st.hoverBoost,
-        t,
-        scale: creatureScale,
-        accentColor,
-        bgMode,
-        seed: custom.seed,
-        theme,
-        flightSpeed,
-      });
+    const st = sampleFlightWaypoints(
+      waypoints,
+      t,
+      schedule.exitStart,
+      schedule.totalDuration,
+      creature,
+      flightSpeed
+    );
+    if (st.visibleAlpha > 0.01) {
+      ctx.save();
+      ctx.globalAlpha = isGreen ? (st.visibleAlpha > 0.2 ? 1 : 0) : st.visibleAlpha;
+      if (ctx.globalAlpha > 0) {
+        drawFlyerCreature({
+          ctx,
+          creature,
+          x: st.x,
+          y: st.y,
+          vx: st.vx,
+          vy: st.vy,
+          ax: st.ax,
+          ay: st.ay,
+          speedNorm: st.speedNorm,
+          hoverBoost: st.hoverBoost,
+          t,
+          scale: creatureScale,
+          accentColor,
+          bgMode,
+          seed: custom.seed,
+          theme,
+          flightSpeed,
+          facing: st.facing,
+          wingPhase: st.wingPhase,
+          glideFactor: st.glideFactor,
+          landingFlare: st.landingFlare,
+        });
+      }
+      ctx.restore();
     }
-    ctx.restore();
   }
 
   }); // End Points camera content layer

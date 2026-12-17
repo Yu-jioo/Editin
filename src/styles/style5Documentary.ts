@@ -17,6 +17,7 @@ import {
   easeOutCubic,
   getEffectiveTimeline,
   hexToRgba,
+  isSplitScreenActive,
   lerp,
   mixHexColor,
   progress,
@@ -152,8 +153,9 @@ export const renderDocumentary: PureStyleRenderer = (
   const masterAlpha = 1 - easeInCubic(exitProgress);
   const frameIndex = Math.floor(t * 30);
 
-  // Subtle thin letterbox height (3.5% top and bottom) — removed on solid backgrounds
-  const letterboxH = isSolidBg ? 0 : Math.round(H * 0.035);
+  const splitActive = isSplitScreenActive(custom);
+  // Subtle thin letterbox height (3.5% top and bottom) — removed on solid backgrounds or Split Screen
+  const letterboxH = isSolidBg || splitActive ? 0 : Math.round(H * 0.035);
 
   ctx.save();
 
@@ -451,8 +453,8 @@ export const renderDocumentary: PureStyleRenderer = (
     ctx.restore();
   }
 
-  // 5. Subtle Thin Letterbox Bars (only in 'style' background mode)
-  if (!isSolidBg) {
+  // 5. Subtle Thin Letterbox Bars (only in 'style' background mode, hidden in Split Screen)
+  if (!isSolidBg && !splitActive) {
     ctx.fillStyle = '#060709';
     ctx.fillRect(0, 0, W, letterboxH);
     ctx.fillRect(0, H - letterboxH, W, letterboxH);

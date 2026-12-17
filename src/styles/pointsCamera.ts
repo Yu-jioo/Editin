@@ -1,11 +1,12 @@
 import { PointsCameraMode, PointsStyleId, StyleCustomization } from '../types';
-import { clamp, easeInOutCubic, lerp, PointsSceneSchedule } from '../utils/math';
+import { clamp, lerp, PointsSceneSchedule } from '../utils/math';
 
 export const DEFAULT_POINTS_CAMERA: PointsCameraMode = 'off';
 export const DEFAULT_POINTS_CAMERA_ZOOM = 1.3;
 export const POINTS_CAMERA_MIN_ZOOM = 1.1;
-export const POINTS_CAMERA_MAX_ZOOM = 1.6;
-export const POINTS_CAMERA_GLIDE_SEC = 0.8;
+export const POINTS_CAMERA_MAX_ZOOM = 2.2;
+export const POINTS_CAMERA_ANTICIPATION_SEC = 0.22;
+export const POINTS_CAMERA_GLIDE_SEC = 0.72;
 export const POINTS_CAMERA_END_HOLD_BEFORE_PULLBACK_SEC = 0.6;
 export const POINTS_CAMERA_PULLBACK_SEC = 1.0;
 export const POINTS_CAMERA_MIN_FULL_VIEW_SEC = 1.5;
@@ -33,6 +34,23 @@ export interface PointsCameraTransform {
   pullBackEnd: number;
 }
 
+export interface FramedCameraTarget {
+  focusX: number;
+  focusY: number;
+  scale: number;
+  maxSafeScale: number;
+  targetRect: PointsCameraBox;
+  padPx: number;
+}
+
+/**
+ * C2-continuous quintic ease (zero jerk at start and stop) for silky camera pans & zooms.
+ */
+export function smootherstep(u: number): number {
+  const t = clamp(u, 0, 1);
+  return t * t * t * (t * (t * 6 - 15) + 10);
+}
+
 /**
  * Resolves Points camera mode; always disabled ('off') in pts_ranking (single item on stage).
  */
@@ -52,7 +70,7 @@ export function resolvePointsCameraMode(
 }
 
 /**
- * Resolves Points camera zoom multiplier (1.1 - 1.6x, default 1.3).
+ * Resolves Points camera zoom multiplier (1.1 - 2.2x, default 1.3).
  */
 export function resolvePointsCameraZoom(
   custom?: Partial<StyleCustomization> | null
@@ -65,19 +83,54 @@ export function resolvePointsCameraZoom(
 }
 
 /**
+ * Unified smart heuristic for Auto camera activation across Multi-Points layouts:
+ * Triggers when font dips below minimum, hits tight readability margin, or layout has high item density.
+ */
+export function shouldTriggerAutoPointsCamera(params: {
+  belowMinFont: boolean;
+  finalFontSize?: number;
+  minFontSize?: number;
+  itemsCount?: number;
+  boxW?: number;
+  frameW?: number;
+  hasTightFit?: boolean;
+}): boolean {
+  if (params.belowMinFont || params.hasTightFit) return true;
+  if (
+    typeof params.finalFontSize === 'number' &&
+    typeof params.minFontSize === 'number' &&
+    params.finalFontSize <= params.minFontSize + 2
+  ) {
+    return true;
+  }
+  if (typeof params.itemsCount === 'number') {
+    if (params.itemsCount >= 6) return true;
+    if (
+      params.itemsCount >= 5 &&
+      typeof params.boxW === 'number' &&
+      typeof params.frameW === 'number' &&
+      params.boxW < params.frameW * 0.8
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
  * Determines whether the deterministic Points camera should activate for the current layout.
  * - 'follow': always active (except pts_ranking).
- * - 'auto': activates only when full list forces text below the style's minimum font size.
+ * - 'auto': activates when layout compression/density triggers `autoCondition`.
  * - 'off': never active.
  */
 export function isPointsCameraActive(
   custom: Partial<StyleCustomization> | undefined,
   styleId: PointsStyleId,
-  belowMinFont: boolean
+  autoCondition: boolean
 ): boolean {
   const mode = resolvePointsCameraMode(custom, styleId);
   if (mode === 'follow') return true;
-  if (mode === 'auto') return Boolean(belowMinFont);
+  if (mode === 'auto') return Boolean(autoCondition);
   return false;
 }
 
@@ -140,11 +193,284 @@ export function computeUnionBox(boxes: PointsCameraBox[]): PointsCameraBox {
 }
 
 /**
+ * Computes a clean, centered camera framing for `targetRect` inside `effBox` (respecting 6% safe margin).
+ * Uses generous overscan around `fullBounds` so edge cards truly center in frame instead of stalling
+ * near list center, while strictly preventing `targetRect + padPx` from ever clipping out of `effBox`.
+ */
+export function frameCameraTarget(params: {
+  targetRect: PointsCameraBox;
+  maxScale: number;
+  padPx: number;
+  effBox: PointsCameraBox;
+  fullBounds?: PointsCameraBox;
+  clampToFull?: boolean;
+  minScale?: number;
+}): FramedCameraTarget {
+  const { targetRect, maxScale, padPx, effBox, fullBounds, clampToFull, minScale = 0.42 } = params;
+  // Adaptive padding: when a wide strip/card already spans > 78% of effBox, use tighter outer pad so fitScale still zooms cleanly
+  const effPadX = targetRect.w > effBox.w * 0.78 ? Math.min(padPx, Math.max(8, Math.round(effBox.w * 0.014))) : padPx;
+  const effPadY = targetRect.h > effBox.h * 0.78 ? Math.min(padPx, Math.max(8, Math.round(effBox.h * 0.014))) : padPx;
+  const reqW = Math.max(60, targetRect.w + effPadX * 2);
+  const reqH = Math.max(40, targetRect.h + effPadY * 2);
+  const fitScale = Math.min(effBox.w / reqW, effBox.h / reqH);
+  const scale = clamp(Math.min(maxScale, fitScale), minScale, maxScale);
+  const maxSafeScale = Math.max(scale, Math.min(maxScale * 1.035, fitScale * 0.996));
+
+  const halfVisW = (effBox.w * 0.5) / scale;
+  const halfVisH = (effBox.h * 0.5) / scale;
+
+  let focusX = targetRect.x + targetRect.w * 0.5;
+  let focusY = targetRect.y + targetRect.h * 0.5;
+
+  if (clampToFull && fullBounds) {
+    // Allow generous cinematic overscan so edge items center naturally rather than stalling in the middle
+    const overscanX = Math.max(halfVisW * 0.42, 90);
+    const overscanY = Math.max(halfVisH * 0.42, 72);
+    const softLeft = fullBounds.x - overscanX;
+    const softRight = fullBounds.x + fullBounds.w + overscanX;
+    const softTop = fullBounds.y - overscanY;
+    const softBottom = fullBounds.y + fullBounds.h + overscanY;
+
+    if (softRight - softLeft > halfVisW * 2) {
+      focusX = clamp(focusX, softLeft + halfVisW, softRight - halfVisW);
+    }
+    if (softBottom - softTop > halfVisH * 2) {
+      focusY = clamp(focusY, softTop + halfVisH, softBottom - halfVisH);
+    }
+
+    // Hard guarantee: targetRect + effPad is NEVER clipped out of effBox at any scale <= maxSafeScale
+    const safeHalfW = (effBox.w * 0.5) / maxSafeScale;
+    const safeHalfH = (effBox.h * 0.5) / maxSafeScale;
+    const reqMinFx = targetRect.x + targetRect.w + effPadX - safeHalfW;
+    const reqMaxFx = targetRect.x - effPadX + safeHalfW;
+    if (reqMinFx <= reqMaxFx) {
+      focusX = clamp(focusX, reqMinFx, reqMaxFx);
+    } else {
+      focusX = targetRect.x + targetRect.w * 0.5;
+    }
+
+    const reqMinFy = targetRect.y + targetRect.h + effPadY - safeHalfH;
+    const reqMaxFy = targetRect.y - effPadY + safeHalfH;
+    if (reqMinFy <= reqMaxFy) {
+      focusY = clamp(focusY, reqMinFy, reqMaxFy);
+    } else {
+      focusY = targetRect.y + targetRect.h * 0.5;
+    }
+  }
+
+  return {
+    focusX,
+    focusY,
+    scale,
+    maxSafeScale,
+    targetRect,
+    padPx: Math.min(effPadX, effPadY),
+  };
+}
+
+function clampFocusForSafety(
+  focusX: number,
+  focusY: number,
+  scale: number,
+  target: FramedCameraTarget,
+  effBox: PointsCameraBox
+): { focusX: number; focusY: number } {
+  const halfW = (effBox.w * 0.5) / Math.max(0.2, scale);
+  const halfH = (effBox.h * 0.5) / Math.max(0.2, scale);
+  const { targetRect, padPx } = target;
+  const reqMinFx = targetRect.x + targetRect.w + padPx - halfW;
+  const reqMaxFx = targetRect.x - padPx + halfW;
+  const reqMinFy = targetRect.y + targetRect.h + padPx - halfH;
+  const reqMaxFy = targetRect.y - padPx + halfH;
+  return {
+    focusX: reqMinFx <= reqMaxFx ? clamp(focusX, reqMinFx, reqMaxFx) : targetRect.x + targetRect.w * 0.5,
+    focusY: reqMinFy <= reqMaxFy ? clamp(focusY, reqMinFy, reqMaxFy) : targetRect.y + targetRect.h * 0.5,
+  };
+}
+
+/**
+ * Analytical 2nd-order critically-damped step response:
+ * h(0) = 0, h'(0) = 0 (zero initial jerk), strictly monotone -> 1 with silky asymptotic settling
+ * and zero overshoot/ringing.
+ */
+function criticallyDampedStep(dt: number, omega: number): number {
+  if (dt <= 0) return 0;
+  const x = omega * dt;
+  if (x > 18) return 1;
+  return 1 - (1 + x) * Math.exp(-x);
+}
+
+export interface CameraStageTiming {
+  startTime: number;
+  view: FramedCameraTarget;
+  moveStartOverride?: number;
+  maxGlideSec?: number;
+}
+
+/**
+ * Shared deterministic cinematic camera evaluator for Points, Branching, and History timelines.
+ * - Uses analytical 2nd-order critically-damped gimbal superposition (C1 continuous everywhere,
+ *   zero abrupt stops, zero overshoot, flowing curved corners across waypoints)
+ * - Anticipatory lead-in before item reveal so lens glides calmly in sync with content
+ * - Gentle monotonic macro-creep during active sequence (no back-and-forth dwell zoom pumping)
+ * - Pulls back smoothly after last item settles and holds steady full view until exit
+ */
+export function evaluateCinematicCameraTrajectory(params: {
+  introView: FramedCameraTarget;
+  stages: CameraStageTiming[];
+  fullView: FramedCameraTarget;
+  pullBackStart: number;
+  pullBackEnd: number;
+  effBox: PointsCameraBox;
+  t: number;
+}): {
+  scale: number;
+  focusX: number;
+  focusY: number;
+  pullBackStart: number;
+  pullBackEnd: number;
+} {
+  const { introView, stages, fullView, pullBackStart, pullBackEnd, effBox, t } = params;
+  void effBox;
+
+  if (stages.length === 0) {
+    return {
+      scale: fullView.scale,
+      focusX: fullView.focusX,
+      focusY: fullView.focusY,
+      pullBackStart,
+      pullBackEnd,
+    };
+  }
+
+  interface GimbalImpulse {
+    triggerT: number;
+    omega: number;
+    dfx: number;
+    dfy: number;
+    ds: number;
+  }
+
+  const impulses: GimbalImpulse[] = [];
+  let prevTrigger = 0.04;
+  let prevFx = introView.focusX;
+  let prevFy = introView.focusY;
+  let prevScale = introView.scale;
+
+  for (let i = 0; i < stages.length; i++) {
+    const st = stages[i];
+    const desiredLead =
+      i === 0
+        ? 0.24
+        : Math.min(0.28, Math.max(0.08, (st.startTime - prevTrigger) * 0.34));
+    const rawTrigger =
+      st.moveStartOverride !== undefined
+        ? st.moveStartOverride
+        : Math.max(0.05, st.startTime - desiredLead);
+    const triggerT = Math.max(prevTrigger + 0.05, rawTrigger);
+    prevTrigger = triggerT;
+
+    const nextSt = i + 1 < stages.length ? stages[i + 1] : null;
+    const nextTriggerApprox = nextSt
+      ? nextSt.moveStartOverride !== undefined
+        ? nextSt.moveStartOverride
+        : Math.max(triggerT + 0.35, nextSt.startTime - 0.24)
+      : pullBackStart;
+    const availSpan = Math.max(0.45, nextTriggerApprox - triggerT);
+
+    // Calm, fluid critically-damped omega: ~5.2 rad/s on comfortable spans (serene ~1.0s settle),
+    // gently firmer on rapid intervals so items always arrive comfortably inside the 6% safe area
+    const maxGlideHint = st.maxGlideSec ?? 0.92;
+    const calmSpan = Math.min(availSpan, maxGlideHint * 1.15);
+    const omega = clamp(5.8 / Math.max(0.55, calmSpan), 5.0, 9.2);
+
+    impulses.push({
+      triggerT,
+      omega,
+      dfx: st.view.focusX - prevFx,
+      dfy: st.view.focusY - prevFy,
+      ds: st.view.scale - prevScale,
+    });
+
+    prevFx = st.view.focusX;
+    prevFy = st.view.focusY;
+    prevScale = st.view.scale;
+  }
+
+  const lastTrigger = impulses[impulses.length - 1].triggerT;
+  const effectivePullStart = Math.max(lastTrigger + 0.65, pullBackStart);
+  const effectivePullEnd = Math.max(effectivePullStart + 0.4, pullBackEnd);
+
+  const sampleGimbalAt = (time: number): { focusX: number; focusY: number; scale: number } => {
+    let fx = introView.focusX;
+    let fy = introView.focusY;
+    let sc = introView.scale;
+    const safeTime = Math.max(0, time);
+    for (let i = 0; i < impulses.length; i++) {
+      const imp = impulses[i];
+      if (safeTime <= imp.triggerT) break;
+      const h = criticallyDampedStep(safeTime - imp.triggerT, imp.omega);
+      fx += imp.dfx * h;
+      fy += imp.dfy * h;
+      sc += imp.ds * h;
+    }
+    // Gentle, strictly monotonic macro-breath (+1.8% smoothly over entire sequence — zero pumping!)
+    const macroP = smootherstep(clamp(safeTime / Math.max(0.5, effectivePullStart), 0, 1));
+    sc *= 0.985 + 0.018 * macroP;
+    return { focusX: fx, focusY: fy, scale: sc };
+  };
+
+  if (t <= 0) {
+    return {
+      scale: introView.scale * 0.985,
+      focusX: introView.focusX,
+      focusY: introView.focusY,
+      pullBackStart: effectivePullStart,
+      pullBackEnd: effectivePullEnd,
+    };
+  }
+
+  if (t < effectivePullStart) {
+    const g = sampleGimbalAt(t);
+    return {
+      scale: g.scale,
+      focusX: g.focusX,
+      focusY: g.focusY,
+      pullBackStart: effectivePullStart,
+      pullBackEnd: effectivePullEnd,
+    };
+  }
+
+  // Smooth quintic pull-back to full list after final item finishes & holds
+  if (t < effectivePullEnd) {
+    const startPose = sampleGimbalAt(effectivePullStart);
+    const u = smootherstep(
+      clamp((t - effectivePullStart) / Math.max(0.001, effectivePullEnd - effectivePullStart), 0, 1)
+    );
+    return {
+      scale: lerp(startPose.scale, fullView.scale, u),
+      focusX: lerp(startPose.focusX, fullView.focusX, u),
+      focusY: lerp(startPose.focusY, fullView.focusY, u),
+      pullBackStart: effectivePullStart,
+      pullBackEnd: effectivePullEnd,
+    };
+  }
+
+  // Steady full-view hold until exit
+  return {
+    scale: fullView.scale,
+    focusX: fullView.focusX,
+    focusY: fullView.focusY,
+    pullBackStart: effectivePullStart,
+    pullBackEnd: effectivePullEnd,
+  };
+}
+
+/**
  * Deterministic pan/zoom camera for Multi Points ("نقاط") mode.
- * - Pure deterministic function of t.
- * - Glides (easeInOutCubic, ~0.8s) to frame each item (with its marker and a touch of the previous item)
- *   as it starts appearing, holds while it appears, moves to the next, and pulls back to the full list
- *   ONLY after the last item finishes appearing (hold ~0.6s, ease out ~1.0s, full-view hold >= 1.5s).
+ * - Direct focus on each active item (with its marker/node) without diluting zoom via previous-item slices.
+ * - Anticipatory quintic glide (~0.20s lead-in) with continuous subtle push-in during dwells.
+ * - Pulls back to full list ONLY after the last item settles (~0.6s hold -> ~1.0s smooth ease-out -> >= 1.5s hold).
  * - Clamps scale & focus so no framed item is ever cut off and the 6% safe margin is respected.
  */
 export function samplePointsCamera(params: {
@@ -199,223 +525,72 @@ export function samplePointsCamera(params: {
 
   const targetZoom = clamp(zoom, POINTS_CAMERA_MIN_ZOOM, POINTS_CAMERA_MAX_ZOOM);
 
-  // Computes a clamped camera view framing targetRect inside effBox with guaranteed zero cutoff
-  const frameRect = (
-    targetRect: PointsCameraBox,
-    maxScale: number,
-    padPx: number,
-    clampToFull: boolean
-  ): { focusX: number; focusY: number; scale: number } => {
-    const reqW = Math.max(60, targetRect.w + padPx * 2);
-    const reqH = Math.max(40, targetRect.h + padPx * 2);
-    const fitScale = Math.min(effBox.w / reqW, effBox.h / reqH);
-    const scale = clamp(Math.min(maxScale, fitScale), 0.55, maxScale);
-
-    const halfVisW = (effBox.w * 0.5) / scale;
-    const halfVisH = (effBox.h * 0.5) / scale;
-
-    let focusX = targetRect.x + targetRect.w * 0.5;
-    let focusY = targetRect.y + targetRect.h * 0.5;
-
-    if (clampToFull) {
-      const fbPad = 14;
-      const fullLeft = fullBounds.x - fbPad;
-      const fullRight = fullBounds.x + fullBounds.w + fbPad;
-      const fullTop = fullBounds.y - fbPad;
-      const fullBottom = fullBounds.y + fullBounds.h + fbPad;
-
-      if (fullRight - fullLeft > halfVisW * 2) {
-        const minFx = fullLeft + halfVisW;
-        const maxFx = fullRight - halfVisW;
-        focusX = clamp(focusX, minFx, maxFx);
-      } else {
-        focusX = (fullLeft + fullRight) * 0.5;
-      }
-
-      if (fullBottom - fullTop > halfVisH * 2) {
-        const minFy = fullTop + halfVisH;
-        const maxFy = fullBottom - halfVisH;
-        focusY = clamp(focusY, minFy, maxFy);
-      } else {
-        focusY = (fullTop + fullBottom) * 0.5;
-      }
-
-      // Hard guarantee: targetRect + padPx is NEVER clipped out of effBox
-      const reqMinFx = targetRect.x + targetRect.w + padPx - halfVisW;
-      const reqMaxFx = targetRect.x - padPx + halfVisW;
-      if (reqMinFx <= reqMaxFx) {
-        focusX = clamp(focusX, reqMinFx, reqMaxFx);
-      } else {
-        focusX = targetRect.x + targetRect.w * 0.5;
-      }
-
-      const reqMinFy = targetRect.y + targetRect.h + padPx - halfVisH;
-      const reqMaxFy = targetRect.y - padPx + halfVisH;
-      if (reqMinFy <= reqMaxFy) {
-        focusY = clamp(focusY, reqMinFy, reqMaxFy);
-      } else {
-        focusY = targetRect.y + targetRect.h * 0.5;
-      }
-    }
-
-    return { focusX, focusY, scale };
-  };
-
-  // Full list view (wide shot at end hold)
-  const fullView = frameRect(fullBounds, 1.0, 10, false);
-
-  // Per-item view: frames item i (with its marker) plus a gentle slice of the previous item
-  const itemViews = items.map((item, idx) => {
-    let cluster: PointsCameraBox = {
-      x: item.x,
-      y: item.y,
-      w: item.w,
-      h: item.h,
-    };
-
-    if (idx > 0) {
-      const prev = items[idx - 1];
-      // Blend ~26% of the previous item's adjacent edge so a hint of the previous item stays visible
-      const prevCx = prev.x + prev.w * 0.5;
-      const prevCy = prev.y + prev.h * 0.5;
-      const curCx = item.x + item.w * 0.5;
-      const curCy = item.y + item.h * 0.5;
-      const dy = Math.abs(curCy - prevCy);
-      const dx = Math.abs(curCx - prevCx);
-
-      if (dy >= dx * 0.5) {
-        // Primarily vertical stacking: include bottom ~26% of previous item
-        const peekH = Math.min(prev.h * 0.34, Math.max(16, item.h * 0.28));
-        const peekY = prevCy < curCy ? prev.y + prev.h - peekH : prev.y;
-        cluster = computeUnionBox([
-          cluster,
-          { x: prev.x, y: peekY, w: prev.w, h: peekH },
-        ]);
-      } else {
-        // Primarily horizontal layout (e.g. timeline or horizontal cards): include adjacent ~24% of previous item
-        const peekW = Math.min(prev.w * 0.3, Math.max(20, item.w * 0.24));
-        const peekX = prevCx > curCx ? prev.x : prev.x + prev.w - peekW;
-        cluster = computeUnionBox([
-          cluster,
-          { x: peekX, y: prev.y, w: peekW, h: prev.h },
-        ]);
-      }
-    } else if (titleBox && titleBox.w > 0 && titleBox.h > 0) {
-      // For item 0, include bottom slice of optional title for visual continuity
-      const peekH = Math.min(titleBox.h, Math.max(18, titleBox.h * 0.5));
-      cluster = computeUnionBox([
-        cluster,
-        {
-          x: titleBox.x,
-          y: titleBox.y + titleBox.h - peekH,
-          w: titleBox.w,
-          h: peekH,
-        },
-      ]);
-    }
-
-    return frameRect(cluster, targetZoom, 18, true);
+  // Wide full-list view (end hold after pullback)
+  const fullView = frameCameraTarget({
+    targetRect: fullBounds,
+    maxScale: 1.0,
+    padPx: 10,
+    effBox,
+    clampToFull: false,
+    minScale: 0.42,
   });
 
+  // Direct active-item framing (no previous-item peek slice so zoom reaches requested targetZoom cleanly)
+  const itemViews = items.map((item) =>
+    frameCameraTarget({
+      targetRect: { x: item.x, y: item.y, w: item.w, h: item.h },
+      maxScale: targetZoom,
+      padPx: 20,
+      effBox,
+      fullBounds,
+      clampToFull: true,
+      minScale: 0.55,
+    })
+  );
+
   // Initial intro view before item 0 starts appearing
-  const introView =
+  const introView: FramedCameraTarget =
     titleBox && titleBox.w > 0 && titleBox.h > 0
-      ? frameRect(titleBox, Math.min(targetZoom, 1.24), 22, true)
+      ? frameCameraTarget({
+          targetRect: titleBox,
+          maxScale: Math.min(targetZoom, 1.38),
+          padPx: 22,
+          effBox,
+          fullBounds,
+          clampToFull: true,
+          minScale: 0.55,
+        })
       : {
-          focusX: lerp(fullView.focusX, itemViews[0].focusX, 0.72),
-          focusY: lerp(fullView.focusY, itemViews[0].focusY, 0.72),
-          scale: lerp(fullView.scale, itemViews[0].scale, 0.72),
+          focusX: lerp(fullView.focusX, itemViews[0].focusX, 0.65),
+          focusY: lerp(fullView.focusY, itemViews[0].focusY, 0.65),
+          scale: lerp(fullView.scale, itemViews[0].scale, 0.65),
+          maxSafeScale: itemViews[0].maxSafeScale,
+          targetRect: itemViews[0].targetRect,
+          padPx: 20,
         };
 
-  interface CamKeyframe {
-    time: number;
-    focusX: number;
-    focusY: number;
-    scale: number;
-  }
-
-  const keys: CamKeyframe[] = [{ time: 0, ...introView }];
-
-  const pushKey = (time: number, view: { focusX: number; focusY: number; scale: number }) => {
-    const prev = keys[keys.length - 1];
-    const safeT = Math.max(prev.time + 0.002, time);
-    keys.push({ time: safeT, ...view });
-  };
-
-  for (let i = 0; i < items.length; i++) {
-    const item = items[i];
-    const iv = itemViews[i];
-    const nextStart = i + 1 < items.length ? items[i + 1].startTime : pullBackStart;
-
-    const moveStart = i === 0 ? Math.max(0.06, item.startTime - 0.16) : item.startTime;
-    const prevView = i === 0 ? introView : itemViews[i - 1];
-    if (moveStart > keys[keys.length - 1].time + 0.01) {
-      pushKey(moveStart, prevView);
-    }
-
-    const availSpan = Math.max(0.16, nextStart - moveStart);
-    const glideDur = Math.min(POINTS_CAMERA_GLIDE_SEC, availSpan * 0.76);
-    const arriveT = moveStart + glideDur;
-    pushKey(arriveT, iv);
-
-    // Stay on item i while it appears until next item starts (or pullBackStart for the last item)
-    const holdUntil = i + 1 < items.length ? nextStart : pullBackStart;
-    if (holdUntil > arriveT + 0.01) {
-      pushKey(holdUntil, iv);
-    }
-  }
-
-  // Pull back to full list ONLY after the last item finishes appearing + ~0.6s hold
-  const effectivePullStart = Math.max(keys[keys.length - 1].time, pullBackStart);
-  if (effectivePullStart > keys[keys.length - 1].time + 0.005) {
-    pushKey(effectivePullStart, itemViews[itemViews.length - 1]);
-  }
-  const effectivePullEnd = Math.max(effectivePullStart + 0.25, pullBackEnd);
-  pushKey(effectivePullEnd, fullView);
-  pushKey(Math.max(effectivePullEnd + 0.5, schedule.totalDuration + 1), fullView);
-
-  // Piecewise easeInOutCubic sampling
-  if (t <= keys[0].time) {
-    return {
-      active: true,
-      scale: keys[0].scale,
-      focusX: keys[0].focusX,
-      focusY: keys[0].focusY,
-      viewportCenterX: vpCx,
-      viewportCenterY: vpCy,
-      pullBackStart: effectivePullStart,
-      pullBackEnd: effectivePullEnd,
-    };
-  }
-
-  for (let i = 0; i < keys.length - 1; i++) {
-    const k0 = keys[i];
-    const k1 = keys[i + 1];
-    if (t >= k0.time && t <= k1.time) {
-      const span = Math.max(0.001, k1.time - k0.time);
-      const u = easeInOutCubic(clamp((t - k0.time) / span, 0, 1));
-      return {
-        active: true,
-        scale: lerp(k0.scale, k1.scale, u),
-        focusX: lerp(k0.focusX, k1.focusX, u),
-        focusY: lerp(k0.focusY, k1.focusY, u),
-        viewportCenterX: vpCx,
-        viewportCenterY: vpCy,
-        pullBackStart: effectivePullStart,
-        pullBackEnd: effectivePullEnd,
-      };
-    }
-  }
+  const traj = evaluateCinematicCameraTrajectory({
+    introView,
+    stages: items.map((item, idx) => ({
+      startTime: item.startTime,
+      view: itemViews[idx],
+    })),
+    fullView,
+    pullBackStart,
+    pullBackEnd,
+    effBox,
+    t,
+  });
 
   return {
     active: true,
-    scale: fullView.scale,
-    focusX: fullView.focusX,
-    focusY: fullView.focusY,
+    scale: traj.scale,
+    focusX: traj.focusX,
+    focusY: traj.focusY,
     viewportCenterX: vpCx,
     viewportCenterY: vpCy,
-    pullBackStart: effectivePullStart,
-    pullBackEnd: effectivePullEnd,
+    pullBackStart: traj.pullBackStart,
+    pullBackEnd: traj.pullBackEnd,
   };
 }
 
@@ -426,7 +601,60 @@ let cachedFeatherCtx:
   | CanvasRenderingContext2D
   | OffscreenCanvasRenderingContext2D
   | null = null;
+let cachedMaskCanvas: HTMLCanvasElement | OffscreenCanvas | null = null;
+let cachedMaskKey = '';
 let featherLayerInUse = false;
+
+function getOrBuildCachedEdgeMask(
+  pixelW: number,
+  pixelH: number,
+  frameW: number,
+  frameH: number,
+  featherRatio: number
+): HTMLCanvasElement | OffscreenCanvas | null {
+  const w = clamp(Math.round(pixelW), 1, 4096);
+  const h = clamp(Math.round(pixelH), 1, 4096);
+  const key = `${w}x${h}:${frameW}x${frameH}:${featherRatio.toFixed(4)}`;
+  if (cachedMaskCanvas && cachedMaskKey === key) {
+    return cachedMaskCanvas;
+  }
+  try {
+    let canvas: HTMLCanvasElement | OffscreenCanvas | null = cachedMaskCanvas;
+    let mctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null = null;
+    if (!canvas) {
+      if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+        const c = document.createElement('canvas');
+        c.width = w;
+        c.height = h;
+        canvas = c;
+      } else if (typeof OffscreenCanvas !== 'undefined') {
+        canvas = new OffscreenCanvas(w, h);
+      }
+    } else if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+    }
+    if (!canvas) return null;
+    mctx = canvas.getContext('2d') as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
+    if (!mctx) return null;
+
+    mctx.setTransform(1, 0, 0, 1, 0, 0);
+    mctx.globalCompositeOperation = 'source-over';
+    mctx.globalAlpha = 1;
+    mctx.fillStyle = '#FFFFFF';
+    mctx.fillRect(0, 0, w, h);
+    mctx.save();
+    mctx.scale(w / Math.max(1, frameW), h / Math.max(1, frameH));
+    applyScreenEdgeFeatherMask(mctx, frameW, frameH, featherRatio);
+    mctx.restore();
+
+    cachedMaskCanvas = canvas;
+    cachedMaskKey = key;
+    return canvas;
+  } catch {
+    return null;
+  }
+}
 
 function acquireCachedFeatherLayer(
   pixelW: number,
@@ -633,13 +861,24 @@ export function withCameraLayer(
           lctx.restore();
         }
 
-        // Smooth 4-edge alpha fade near the real screen borders
-        applyScreenEdgeFeatherMask(
-          lctx,
-          opts.frameW,
-          opts.frameH,
-          opts.featherRatio ?? DEFAULT_CAMERA_EDGE_FEATHER_RATIO
-        );
+        // Fast cached 4-edge alpha mask (single drawImage blit instead of per-frame gradients & 2 full fills)
+        const featherRatio = opts.featherRatio ?? DEFAULT_CAMERA_EDGE_FEATHER_RATIO;
+        const bakedMask = getOrBuildCachedEdgeMask(actualW, actualH, opts.frameW, opts.frameH, featherRatio);
+        if (bakedMask) {
+          lctx.save();
+          lctx.globalCompositeOperation = 'destination-in';
+          lctx.globalAlpha = 1;
+          lctx.shadowBlur = 0;
+          lctx.drawImage(bakedMask, 0, 0, opts.frameW, opts.frameH);
+          lctx.restore();
+        } else {
+          applyScreenEdgeFeatherMask(
+            lctx,
+            opts.frameW,
+            opts.frameH,
+            featherRatio
+          );
+        }
         lctx.restore();
 
         // Composite onto main canvas (preserves mainCtx.globalAlpha and mainCtx transform)

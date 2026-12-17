@@ -22,6 +22,7 @@ import {
   getEffectiveTimeline,
   getImagePositionBox,
   getTypingConfigForCustomization,
+  isSplitScreenActive,
   lerp,
   progress,
   resolveBackgroundMode,
@@ -313,7 +314,7 @@ export const renderImgCinematic: PureStyleRenderer = (
     const barCurrentH = lerp(0, barTargetH, enterP);
 
     ctx.fillStyle = IMG_CINEMATIC_CONFIG.colors.letterboxBar;
-    if (barCurrentH > 1) {
+    if (!isSplitScreenActive(custom) && barCurrentH > 1) {
       ctx.fillRect(0, 0, W, barCurrentH);
       ctx.fillRect(0, H - barCurrentH, W, barCurrentH);
     }

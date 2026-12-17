@@ -1112,8 +1112,7 @@ export function getBrTreeEventTimes(
     timeline,
     custom,
     size,
-    BR_TREE_LAYOUT_OPTS,
-    'pop'
+    BR_TREE_LAYOUT_OPTS
   );
 }
 

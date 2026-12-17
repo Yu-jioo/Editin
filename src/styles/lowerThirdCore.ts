@@ -16,6 +16,7 @@ import {
 } from '../types';
 import {
   getDefaultPortraitCanvas,
+  getCachedLowerThirdBackdrop,
   drawCroppedImage,
 } from '../utils/assetCache';
 import {
@@ -260,52 +261,124 @@ export function drawLowerThirdBackdrop(
     return;
   }
 
-  // 'style' background: clean studio gradient tailored to style mood
-  if (styleVariant === 'ink') {
-    const grad = ctx.createLinearGradient(0, 0, W, H);
-    grad.addColorStop(0, '#E9E2D4');
-    grad.addColorStop(0.55, '#DDD3C0');
-    grad.addColorStop(1, '#CEC2AC');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, W, H);
-  } else if (styleVariant === 'broadcast') {
-    const grad = ctx.createLinearGradient(0, 0, 0, H);
-    grad.addColorStop(0, '#091428');
-    grad.addColorStop(0.55, '#0D1E3A');
-    grad.addColorStop(1, '#07101F');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, W, H);
-  } else if (styleVariant === 'glass') {
-    const grad = ctx.createLinearGradient(0, 0, W, H);
-    grad.addColorStop(0, '#0E172A');
-    grad.addColorStop(0.5, mixHexColor('#131E3A', accentHex, 0.16));
-    grad.addColorStop(1, '#080D1A');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, W, H);
-  } else {
-    const grad = ctx.createRadialGradient(
-      W * 0.5,
-      H * 0.42,
-      Math.min(W, H) * 0.08,
-      W * 0.5,
-      H * 0.5,
-      Math.max(W, H) * 0.85
-    );
-    grad.addColorStop(0, mixHexColor('#141C2F', accentHex, 0.08));
-    grad.addColorStop(0.65, '#0C111E');
-    grad.addColorStop(1, '#070A12');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, W, H);
-  }
+  // 'style' background: cached volumetric studio gradient tailored to style mood
+  const cachedBg = getCachedLowerThirdBackdrop(W, H, accentHex, styleVariant);
+  ctx.drawImage(cachedBg, 0, 0, W, H);
 
-  // Subtle ambient vignette / studio horizon on non-green, non-black previews
-  if (styleVariant !== 'ink') {
-    const bloom = ctx.createRadialGradient(W * 0.72, H * 0.72, 10, W * 0.72, H * 0.72, Math.max(W, H) * 0.45);
-    bloom.addColorStop(0, hexToRgba(accentHex, 0.1));
+  ctx.restore();
+}
+
+/**
+ * Shared luminous glass plate primitive for Lower Thirds styles.
+ * Guarantees 100% opaque chroma-safe surfaces in Green mode (zero shadowBlur / alpha edge bleed),
+ * high-contrast crisp glass borders in Black mode, and multi-stop refraction sheen in Style mode.
+ */
+export function drawLtGlassPlate(
+  ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
+  tracePath: () => void,
+  opts: {
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    bgMode: BackgroundMode;
+    accent: string;
+    panelBg: string;
+    anchorSide: 'right' | 'left' | 'center';
+    borderColor?: string;
+    borderWidth?: number;
+    tintAlpha?: number;
+    sheenStrength?: number;
+  }
+): void {
+  const isGreen = opts.bgMode === 'green';
+  const isBlack = opts.bgMode === 'black';
+  const { x, y, w, h, accent, panelBg, anchorSide } = opts;
+  if (w <= 2 || h <= 2) return;
+
+  ctx.save();
+  ctx.shadowBlur = 0;
+  ctx.shadowColor = 'transparent';
+
+  tracePath();
+  ctx.save();
+  ctx.clip();
+
+  if (isGreen) {
+    // 100% opaque solid gradient so chroma keying stays razor-sharp without green halo
+    const solidTop = mixHexColor(panelBg, '#17223B', 0.25);
+    const solidBot = mixHexColor(panelBg, '#070C17', 0.45);
+    const g = ctx.createLinearGradient(x, y, x, y + h);
+    g.addColorStop(0, solidTop);
+    g.addColorStop(1, solidBot);
+    ctx.fillStyle = g;
+    ctx.fillRect(x - 32, y - 4, w + 64, h + 8);
+
+    // Subtle opaque internal bevel along top edge
+    ctx.fillStyle = mixHexColor(solidTop, '#FFFFFF', 0.1);
+    ctx.fillRect(x - 32, y, w + 64, 2);
+  } else if (isBlack) {
+    const g = ctx.createLinearGradient(x, y, x + w, y + h);
+    g.addColorStop(0, mixHexColor(panelBg, '#1E293B', 0.28));
+    g.addColorStop(1, mixHexColor(panelBg, '#090E1A', 0.52));
+    ctx.fillStyle = g;
+    ctx.fillRect(x - 32, y - 4, w + 64, h + 8);
+
+    // Subtle luminous accent rim sheen on top
+    const topGlow = ctx.createLinearGradient(x, y, x + w, y);
+    topGlow.addColorStop(0, hexToRgba(accent, 0.14));
+    topGlow.addColorStop(0.5, hexToRgba(accent, 0.34));
+    topGlow.addColorStop(1, hexToRgba(accent, 0.14));
+    ctx.fillStyle = topGlow;
+    ctx.fillRect(x - 32, y, w + 64, 2);
+  } else {
+    // Luminous Frosted Glass base gradient (anchored light wash)
+    const tintA = opts.tintAlpha ?? 0.2;
+    const anchorXStart = anchorSide === 'left' ? x : x + w;
+    const anchorXEnd = anchorSide === 'left' ? x + w : x;
+    const baseG = ctx.createLinearGradient(anchorXStart, y, anchorXEnd, y + h);
+    baseG.addColorStop(0, hexToRgba(mixHexColor(panelBg, accent, 0.26), 0.86));
+    baseG.addColorStop(0.45, hexToRgba(mixHexColor(panelBg, '#0D1528', 0.4), 0.78));
+    baseG.addColorStop(1, hexToRgba('#070B16', 0.86));
+    ctx.fillStyle = baseG;
+    ctx.fillRect(x - 32, y - 4, w + 64, h + 8);
+
+    // Diagonal crystal glass sheen wash
+    const sheenAlpha = opts.sheenStrength ?? 0.14;
+    const diag = ctx.createLinearGradient(x, y, x + w * 0.65, y + h);
+    diag.addColorStop(0, `rgba(255, 255, 255, ${sheenAlpha.toFixed(3)})`);
+    diag.addColorStop(0.45, `rgba(255, 255, 255, ${(sheenAlpha * 0.25).toFixed(3)})`);
+    diag.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = diag;
+    ctx.fillRect(x - 32, y - 4, w + 64, h * 0.72);
+
+    // Subtle accent radial ambient bloom inside glass near anchor side
+    const bloomX = anchorSide === 'left' ? x + w * 0.12 : anchorSide === 'center' ? x + w * 0.5 : x + w * 0.88;
+    const bloom = ctx.createRadialGradient(bloomX, y + h * 0.5, 4, bloomX, y + h * 0.5, Math.max(w * 0.55, h * 1.4));
+    bloom.addColorStop(0, hexToRgba(accent, tintA));
     bloom.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = bloom;
-    ctx.fillRect(0, 0, W, H);
+    ctx.fillRect(x - 32, y - 4, w + 64, h + 8);
   }
+  ctx.restore();
+
+  // Crisp specular outer / inner border rim
+  tracePath();
+  if (isGreen) {
+    ctx.strokeStyle = opts.borderColor || accent;
+    ctx.lineWidth = opts.borderWidth ?? 2;
+  } else if (isBlack) {
+    ctx.strokeStyle = opts.borderColor || hexToRgba(accent, 0.78);
+    ctx.lineWidth = opts.borderWidth ?? 1.8;
+  } else {
+    const rimGrad = ctx.createLinearGradient(x, y, x, y + h);
+    rimGrad.addColorStop(0, 'rgba(255, 255, 255, 0.38)');
+    rimGrad.addColorStop(0.45, hexToRgba(accent, 0.28));
+    rimGrad.addColorStop(1, 'rgba(255, 255, 255, 0.12)');
+    ctx.strokeStyle = opts.borderColor || rimGrad;
+    ctx.lineWidth = opts.borderWidth ?? 1.5;
+  }
+  ctx.stroke();
 
   ctx.restore();
 }
@@ -667,10 +740,10 @@ export function resolveLowerThirdScene(
   const avatarP = computeEnvelope(
     t,
     avatarStart,
-    Math.max(avatarStart + 0.22, enterEnd * 0.78),
+    Math.max(avatarStart + 0.24, enterEnd * 0.8),
     avatarExitStart,
     totalDuration - exitSpan * 0.1,
-    'back'
+    'cubic'
   );
   const tagP = computeEnvelope(
     t,
@@ -851,6 +924,7 @@ export function drawLowerThirdAvatar(
     borderWidth?: number;
     scale?: number;
     alpha?: number;
+    haloRing?: boolean;
   }
 ): void {
   const { slotX, slotY, slotSize } = scene.geo;
@@ -868,12 +942,30 @@ export function drawLowerThirdAvatar(
   ctx.scale(scale, scale);
   ctx.translate(-cx, -cy);
 
+  // Delicate luminous outer ring in style/black modes (never outside silhouette on green mode)
+  if (!scene.isGreen && opts?.haloRing !== false) {
+    ctx.strokeStyle = hexToRgba(scene.colors.accent, 0.35);
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(slotX - 4, slotY - 4, slotSize + 8, slotSize + 8, radius + 4);
+    ctx.stroke();
+  }
+
   ctx.beginPath();
   ctx.roundRect(slotX, slotY, slotSize, slotSize, radius);
   ctx.save();
   ctx.clip();
   const src = scene.avatarSource || getDefaultPortraitCanvas();
   drawCroppedImage(ctx, src, scene.avatarCrop, slotX, slotY, slotSize, slotSize);
+
+  // Subtle top glass catchlight inside avatar frame (style mode only)
+  if (!scene.isGreen) {
+    const catchG = ctx.createLinearGradient(slotX, slotY, slotX, slotY + slotSize * 0.45);
+    catchG.addColorStop(0, 'rgba(255,255,255,0.16)');
+    catchG.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = catchG;
+    ctx.fillRect(slotX, slotY, slotSize, slotSize * 0.45);
+  }
   ctx.restore();
 
   const bw = opts?.borderWidth ?? 2.5;

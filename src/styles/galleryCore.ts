@@ -1034,8 +1034,7 @@ export function drawGalleryItemCaption(params: {
 }
 
 /**
- * Shared EventTimes calculation for all 5 Gallery styles:
- * returns { enterStart, itemTimes[], keywordTimes[], itemSfxStyle }.
+ * Shared EventTimes calculation for all Gallery styles.
  */
 export function computeGalleryEventTimes(
   ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
@@ -1090,7 +1089,6 @@ export function computeGalleryEventTimes(
     enterStart: 0.04,
     itemTimes: schedule.itemStarts,
     keywordTimes,
-    itemSfxStyle: custom.galleryItemSfxType || 'pop',
   };
 }
 

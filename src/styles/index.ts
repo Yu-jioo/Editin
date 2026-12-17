@@ -10,6 +10,21 @@ import {
   StyleMetadata,
   TimelineConfig,
 } from '../types';
+import { getStyleSfxProfile, STYLE_SFX_PROFILES } from '../utils/soundProfiles';
+import { getSoundEvents, type SoundSceneInput } from '../utils/soundEvents';
+import {
+  computeSplitScreenGeometry,
+  DEFAULT_SPLIT_SCREEN_SIZE_PCT,
+  isPointsStaticRevealActive,
+  isPointsStaticRevealSupportedStyle,
+  isSplitScreenActive,
+  isSplitScreenSupportedMode,
+  resolveSplitScreenRenderParams,
+  resolveSplitScreenSide,
+  resolveSplitScreenSizePct,
+  SPLIT_SCREEN_MAX_PCT,
+  SPLIT_SCREEN_MIN_PCT,
+} from '../utils/math';
 import {
   CHAT_MODERN_CONFIG,
   getChatModernEventTimes,
@@ -76,11 +91,6 @@ import {
   renderAnnotate,
 } from './phrase6Annotate';
 import {
-  getPtsCleanEventTimes,
-  PTS_CLEAN_CONFIG,
-  renderPtsClean,
-} from './points1Clean';
-import {
   getPtsTimelineEventTimes,
   PTS_TIMELINE_CONFIG,
   renderPtsTimeline,
@@ -92,6 +102,22 @@ import {
   renderPtsRanking,
   resolvePointsRankingTheme,
 } from './points6Ranking';
+import {
+  getPtsCinematicEventTimes,
+  getPtsCrystalEventTimes,
+  PTS_CINEMATIC_CONFIG,
+  PTS_CRYSTAL_CONFIG,
+  renderPtsCinematic,
+  renderPtsCrystal,
+} from './pointsVisualPackA';
+import {
+  getPtsOrbitEventTimes,
+  getPtsStepsEventTimes,
+  PTS_ORBIT_CONFIG,
+  PTS_STEPS_CONFIG,
+  renderPtsOrbit,
+  renderPtsSteps,
+} from './pointsVisualPackB';
 import {
   getMidnightBlueEventTimes,
   MIDNIGHT_BLUE_CONFIG,
@@ -383,10 +409,46 @@ import {
   QUIZ_CINEMA_CONFIG,
   renderQuizCinema,
 } from './quiz5Cinema';
+import {
+  getHistoryScrollEventTimes,
+  HIST_SCROLL_METADATA,
+  renderHistoryScroll,
+} from './history1Scroll';
+import {
+  getHistoryNeonEventTimes,
+  HIST_NEON_METADATA,
+  renderHistoryNeon,
+} from './history2Neon';
+import {
+  getHistoryPathEventTimes,
+  HIST_PATH_METADATA,
+  renderHistoryPath,
+} from './history3Path';
+import {
+  getHistoryFilmEventTimes,
+  HIST_FILM_METADATA,
+  renderHistoryFilm,
+} from './history4Film';
+import {
+  getHistoryYearsEventTimes,
+  HIST_YEARS_METADATA,
+  renderHistoryYears,
+} from './history5Years';
 
 export {
   BRANCH_CAMERA_MAX_ZOOM,
   BRANCH_CAMERA_MIN_ZOOM,
+  computeSplitScreenGeometry,
+  DEFAULT_SPLIT_SCREEN_SIZE_PCT,
+  isPointsStaticRevealActive,
+  isPointsStaticRevealSupportedStyle,
+  isSplitScreenActive,
+  isSplitScreenSupportedMode,
+  resolveSplitScreenRenderParams,
+  resolveSplitScreenSide,
+  resolveSplitScreenSizePct,
+  SPLIT_SCREEN_MAX_PCT,
+  SPLIT_SCREEN_MIN_PCT,
   buildHorizontalCardsFlyerPlan,
   DEFAULT_BRANCH_CAMERA,
   DEFAULT_BRANCH_CAMERA_ZOOM,
@@ -494,10 +556,13 @@ export const CHAT_STYLES_LIST: StyleMetadata[] = [
 ];
 
 export const POINTS_STYLES_LIST: StyleMetadata[] = [
-  PTS_CLEAN_CONFIG,
   PTS_TIMELINE_CONFIG,
   PTS_RANKING_CONFIG,
   PTS_FLYER_CONFIG,
+  PTS_CINEMATIC_CONFIG,
+  PTS_CRYSTAL_CONFIG,
+  PTS_ORBIT_CONFIG,
+  PTS_STEPS_CONFIG,
 ];
 
 export const IMAGE_STYLES_LIST: StyleMetadata[] = [
@@ -560,6 +625,14 @@ export const QUIZ_STYLES_LIST: StyleMetadata[] = [
   QUIZ_CINEMA_CONFIG,
 ];
 
+export const HISTORY_STYLES_LIST: StyleMetadata[] = [
+  HIST_SCROLL_METADATA,
+  HIST_NEON_METADATA,
+  HIST_PATH_METADATA,
+  HIST_FILM_METADATA,
+  HIST_YEARS_METADATA,
+];
+
 export const STYLES_LIST: StyleMetadata[] = QUOTE_STYLES_LIST;
 
 export const ALL_STYLES_LIST: StyleMetadata[] = [
@@ -574,7 +647,16 @@ export const ALL_STYLES_LIST: StyleMetadata[] = [
   ...STATS_STYLES_LIST,
   ...LOWERTHIRD_STYLES_LIST,
   ...QUIZ_STYLES_LIST,
+  ...HISTORY_STYLES_LIST,
 ];
+
+for (const styleMeta of ALL_STYLES_LIST) {
+  if (!styleMeta.sfxProfile) {
+    styleMeta.sfxProfile = getStyleSfxProfile(styleMeta.id, styleMeta.mode || 'quote');
+  }
+}
+
+export { getSoundEvents, getStyleSfxProfile, STYLE_SFX_PROFILES, type SoundSceneInput };
 
 export const STYLE_RENDERERS: Record<StyleId, PureStyleRenderer> = {
   'midnight-blue': renderMidnightBlue,
@@ -591,10 +673,13 @@ export const STYLE_RENDERERS: Record<StyleId, PureStyleRenderer> = {
   phrase_flyer: renderPhraseFlyer,
   chat_modern: renderChatModern,
   chat_terminal: renderChatTerminal,
-  pts_clean: renderPtsClean,
   pts_timeline: renderPtsTimeline,
   pts_ranking: renderPtsRanking,
   pts_flyer: renderPtsFlyer,
+  pts_cinematic: renderPtsCinematic,
+  pts_crystal: renderPtsCrystal,
+  pts_orbit: renderPtsOrbit,
+  pts_steps: renderPtsSteps,
   img_polaroid: renderImgPolaroid,
   img_browser: renderImgBrowser,
   img_newspaper: renderImgNewspaper,
@@ -634,6 +719,11 @@ export const STYLE_RENDERERS: Record<StyleId, PureStyleRenderer> = {
   quiz_blocks: renderQuizBlocks,
   quiz_paper: renderQuizPaper,
   quiz_cinema: renderQuizCinema,
+  hist_scroll: renderHistoryScroll,
+  hist_neon: renderHistoryNeon,
+  hist_path: renderHistoryPath,
+  hist_film: renderHistoryFilm,
+  hist_years: renderHistoryYears,
 };
 
 export type EventTimeGetter = (
@@ -659,10 +749,13 @@ export const STYLE_EVENT_TIME_GETTERS: Record<StyleId, EventTimeGetter> = {
   phrase_flyer: getPhraseFlyerEventTimes,
   chat_modern: getChatModernEventTimes,
   chat_terminal: getChatTerminalEventTimes,
-  pts_clean: getPtsCleanEventTimes,
   pts_timeline: getPtsTimelineEventTimes,
   pts_ranking: getPtsRankingEventTimes,
   pts_flyer: getPtsFlyerEventTimes,
+  pts_cinematic: getPtsCinematicEventTimes,
+  pts_crystal: getPtsCrystalEventTimes,
+  pts_orbit: getPtsOrbitEventTimes,
+  pts_steps: getPtsStepsEventTimes,
   img_polaroid: getImgPolaroidEventTimes,
   img_browser: getImgBrowserEventTimes,
   img_newspaper: getImgNewspaperEventTimes,
@@ -702,6 +795,11 @@ export const STYLE_EVENT_TIME_GETTERS: Record<StyleId, EventTimeGetter> = {
   quiz_blocks: getQuizBlocksEventTimes,
   quiz_paper: getQuizPaperEventTimes,
   quiz_cinema: getQuizCinemaEventTimes,
+  hist_scroll: getHistoryScrollEventTimes,
+  hist_neon: getHistoryNeonEventTimes,
+  hist_path: getHistoryPathEventTimes,
+  hist_film: getHistoryFilmEventTimes,
+  hist_years: getHistoryYearsEventTimes,
 };
 
 export const ARABIC_FONTS_LIST: { family: ArabicFontFamily; labelAr: string }[] = [
@@ -813,7 +911,31 @@ export function resolveQuizStyleId(
   return 'quiz_stage';
 }
 
+export function resolveHistoryStyleId(
+  styleId?: string | null
+): 'hist_scroll' | 'hist_neon' | 'hist_path' | 'hist_film' | 'hist_years' {
+  if (
+    styleId === 'hist_scroll' ||
+    styleId === 'hist_neon' ||
+    styleId === 'hist_path' ||
+    styleId === 'hist_film' ||
+    styleId === 'hist_years'
+  ) {
+    return styleId;
+  }
+  return 'hist_scroll';
+}
+
 export function resolveActiveStyleId(custom: StyleCustomization): StyleId {
+  if (custom.mode === 'history') {
+    if (custom.historyStyleId && custom.historyStyleId in STYLE_RENDERERS) {
+      return resolveHistoryStyleId(custom.historyStyleId);
+    }
+    if (custom.styleId in STYLE_RENDERERS && getStyleMetadata(custom.styleId).mode === 'history') {
+      return resolveHistoryStyleId(custom.styleId);
+    }
+    return 'hist_scroll';
+  }
   if (custom.mode === 'quiz') {
     if (custom.quizStyleId && custom.quizStyleId in STYLE_RENDERERS) {
       return resolveQuizStyleId(custom.quizStyleId);
@@ -884,7 +1006,7 @@ export function resolveActiveStyleId(custom: StyleCustomization): StyleId {
     if (custom.styleId in STYLE_RENDERERS && getStyleMetadata(custom.styleId).mode === 'points') {
       return custom.styleId;
     }
-    return 'pts_clean';
+    return 'pts_timeline';
   }
   if (custom.mode === 'chat') {
     if (custom.chatStyleId && custom.chatStyleId in STYLE_RENDERERS) {
@@ -921,9 +1043,10 @@ export function getSceneEventTimes(
   custom: StyleCustomization,
   size: RenderSize
 ): SceneEventTimes {
-  const activeId = resolveActiveStyleId(custom);
+  const split = resolveSplitScreenRenderParams(custom, size);
+  const activeId = resolveActiveStyleId(split.panelCustom);
   const getter = STYLE_EVENT_TIME_GETTERS[activeId] || getMidnightBlueEventTimes;
-  return getter(ctx, content, timeline, custom, size);
+  return getter(ctx, content, timeline, split.panelCustom, split.panelSize);
 }
 
 export interface SceneEventTimesInput {
@@ -1003,9 +1126,30 @@ export function renderQuoteFrame(
     ctx.scale(size.scale, size.scale);
   }
 
-  const activeId = resolveActiveStyleId(custom);
-  const renderer = STYLE_RENDERERS[activeId] || renderMidnightBlue;
-  renderer(ctx, t, content, timeline, custom, size);
+  const split = resolveSplitScreenRenderParams(custom, size);
+  if (split.active) {
+    // Fill full canvas with flat pure chroma green (#00FF00) before hard clipping to the panel
+    ctx.fillStyle = '#00FF00';
+    ctx.fillRect(0, 0, size.baseWidth, size.baseHeight);
+
+    const { panelRect, panelScale } = split.geometry;
+    ctx.beginPath();
+    ctx.rect(panelRect.x, panelRect.y, panelRect.w, panelRect.h);
+    ctx.clip();
+
+    ctx.translate(panelRect.x, panelRect.y);
+    if (panelScale !== 1) {
+      ctx.scale(panelScale, panelScale);
+    }
+
+    const activeId = resolveActiveStyleId(split.panelCustom);
+    const renderer = STYLE_RENDERERS[activeId] || renderMidnightBlue;
+    renderer(ctx, t, content, timeline, split.panelCustom, split.panelSize);
+  } else {
+    const activeId = resolveActiveStyleId(custom);
+    const renderer = STYLE_RENDERERS[activeId] || renderMidnightBlue;
+    renderer(ctx, t, content, timeline, custom, size);
+  }
 
   ctx.restore();
 }

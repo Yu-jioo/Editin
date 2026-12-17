@@ -7,13 +7,20 @@ import {
   StyleMetadata,
   TimelineConfig,
 } from '../types';
-import { clamp, easeOutCubic, hexToRgba, lerp } from '../utils/math';
+import {
+  clamp,
+  easeOutCubic,
+  hexToRgba,
+  lerp,
+  mixHexColor,
+} from '../utils/math';
 import { applyStudioCanvasTextProps, drawBidiWord } from '../utils/textLayout';
 import {
   computeQuizQuestionLayout,
   drawQuizArabicTextLayout,
   drawQuizBackdrop,
   drawQuizConfettiBurst,
+  drawQuizGlassPanel,
   drawQuizHeaderBadges,
   drawQuizQuestionImage,
   drawQuizResultMark,
@@ -54,7 +61,7 @@ export const QUIZ_CARDS_CONFIG: StyleMetadata = {
   mode: 'quiz',
   nameAr: 'بطاقات عصرية',
   nameEn: 'Modern Cards',
-  descriptionAr: 'بطاقات بيضاء نظيفة بشريط مؤقت خطي وظلال ناعمة حديثة',
+  descriptionAr: 'لوحات زجاجية نهارية مصقولة بعمق ناعم وشريط مؤقت انسيابي أنيق',
   defaultAccent: QUIZ_CARDS_THEME.defaultAccent,
   defaultKeywordColor: QUIZ_CARDS_THEME.defaultKeywordColor,
   defaultQuoteFont: QUIZ_CARDS_THEME.defaultFont,
@@ -104,19 +111,17 @@ export const renderQuizCards: PureStyleRenderer = (
 
   const isLightUi = bgMode !== 'black';
   const mainTextCol = isLightUi ? '#0F172A' : '#FFFFFF';
-  const cardSurface = isLightUi ? '#FFFFFF' : 'rgba(0,0,0,0)';
-  const cardBorder = isLightUi ? '#E2E8F0' : colors.accent;
 
   ctx.save();
   ctx.globalAlpha = state.sceneExitAlpha * state.questionFadeIn;
   ctx.translate(0, state.questionSlideOffset);
 
-  // Clean outer card container when compact on green
+  // Clean outer frosted frame when compact on green
   if (bgMode === 'green' && layout.isCompact) {
     ctx.save();
-    ctx.fillStyle = '#E8EDF6';
+    ctx.fillStyle = '#EEF3FB';
     ctx.strokeStyle = '#CBD5E1';
-    ctx.lineWidth = 2.5;
+    ctx.lineWidth = 2.4;
     ctx.beginPath();
     ctx.roundRect(layout.boxX, layout.boxY, layout.boxWidth, layout.boxHeight, 22);
     ctx.fill();
@@ -126,48 +131,66 @@ export const renderQuizCards: PureStyleRenderer = (
 
   // Header progress & category chips
   drawQuizHeaderBadges(ctx, layout, {
-    pillBg: bgMode === 'black' ? 'transparent' : '#FFFFFF',
+    pillBg:
+      bgMode === 'black'
+        ? 'transparent'
+        : bgMode === 'green'
+          ? '#FFFFFF'
+          : 'rgba(255, 255, 255, 0.88)',
     pillBorder: bgMode === 'black' ? colors.accent : '#CBD5E1',
     pillText: isLightUi ? '#0F172A' : '#FFFFFF',
-    catBg: bgMode === 'black' ? 'transparent' : hexToRgba(colors.accent, 0.14),
+    catBg:
+      bgMode === 'black'
+        ? 'transparent'
+        : bgMode === 'green'
+          ? mixHexColor('#FFFFFF', colors.accent, 0.14)
+          : hexToRgba(colors.accent, 0.12),
     catText: bgMode === 'black' ? colors.keyword : colors.accent,
     alpha: state.questionFadeIn,
     bgMode,
   });
 
-  // Slim linear progress bar + crisp countdown pill
+  // Sleek linear timer track + frosted gradient countdown pill
   {
-    const { cx, cy, radius, barX, barY, barW, barH } = layout.timerPos;
+    const { cx, cy, radius, barY, barW, barH } = layout.timerPos;
     const barColor = state.isRevealed
       ? colors.correct
       : state.isFinal3Sec
         ? colors.wrong
         : colors.accent;
 
-    // Linear bar spanning header
     const barTotalW = Math.max(80, Math.min(barW, layout.boxWidth * 0.42));
     const adjustedBarX =
       layout.direction === 'ltr'
         ? cx - radius - barTotalW - 14
         : cx + radius + 14;
-    if (adjustedBarX > layout.boxX + 12 && adjustedBarX + barTotalW < layout.boxX + layout.boxWidth - 12) {
+    if (
+      adjustedBarX > layout.boxX + 12 &&
+      adjustedBarX + barTotalW < layout.boxX + layout.boxWidth - 12
+    ) {
       ctx.save();
-      ctx.fillStyle = bgMode === 'black' ? 'rgba(255,255,255,0.18)' : '#CBD5E1';
+      ctx.fillStyle =
+        bgMode === 'black'
+          ? 'rgba(255,255,255,0.16)'
+          : bgMode === 'green'
+            ? '#CBD5E1'
+            : 'rgba(148, 163, 184, 0.34)';
       ctx.beginPath();
       ctx.roundRect(adjustedBarX, barY, barTotalW, barH, barH * 0.5);
       ctx.fill();
 
       const fillW = Math.max(barH, barTotalW * state.countdownFraction);
       if (state.countdownFraction > 0.005) {
-        ctx.fillStyle = barColor;
+        const fx =
+          layout.direction === 'ltr'
+            ? adjustedBarX
+            : adjustedBarX + barTotalW - fillW;
+        const barGrad = ctx.createLinearGradient(fx, barY, fx + fillW, barY);
+        barGrad.addColorStop(0, mixHexColor(barColor, '#FFFFFF', 0.18));
+        barGrad.addColorStop(1, barColor);
+        ctx.fillStyle = barGrad;
         ctx.beginPath();
-        ctx.roundRect(
-          layout.direction === 'ltr' ? adjustedBarX : adjustedBarX + barTotalW - fillW,
-          barY,
-          fillW,
-          barH,
-          barH * 0.5
-        );
+        ctx.roundRect(fx, barY, fillW, barH, barH * 0.5);
         ctx.fill();
       }
       ctx.restore();
@@ -177,9 +200,19 @@ export const renderQuizCards: PureStyleRenderer = (
     ctx.save();
     ctx.translate(cx + state.shakeX, cy + state.shakeY);
     ctx.scale(state.pulseScale, state.pulseScale);
-    ctx.fillStyle = bgMode === 'black' ? 'transparent' : barColor;
-    ctx.strokeStyle = barColor;
-    ctx.lineWidth = 2.5;
+    if (bgMode === 'black') {
+      ctx.fillStyle = 'transparent';
+    } else if (bgMode === 'green') {
+      ctx.fillStyle = barColor;
+    } else {
+      const pg = ctx.createLinearGradient(0, -radius * 0.72, 0, radius * 0.72);
+      pg.addColorStop(0, mixHexColor(barColor, '#FFFFFF', 0.16));
+      pg.addColorStop(1, barColor);
+      ctx.fillStyle = pg;
+    }
+    ctx.strokeStyle =
+      bgMode === 'style' ? 'rgba(255,255,255,0.55)' : barColor;
+    ctx.lineWidth = bgMode === 'black' ? 2.2 : 1.6;
     ctx.beginPath();
     ctx.roundRect(-radius, -radius * 0.72, radius * 2, radius * 1.44, 14);
     if (bgMode !== 'black') ctx.fill();
@@ -210,28 +243,60 @@ export const renderQuizCards: PureStyleRenderer = (
     state.questionFadeIn
   );
 
-  // Question rounded white card
+  // Frosted pearl glass question card
   if (bgMode !== 'black') {
     const qb = layout.questionBoxRect;
-    ctx.save();
+    const qx = qb.x - 10;
+    const qy = qb.y - 6;
+    const qw = qb.w + 20;
+    const qh = qb.h + 12;
+
     if (bgMode === 'style') {
+      ctx.save();
       ctx.shadowColor = 'rgba(15, 23, 42, 0.08)';
-      ctx.shadowBlur = 22;
-      ctx.shadowOffsetY = 8;
+      ctx.shadowBlur = 18;
+      ctx.shadowOffsetY = 6;
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.roundRect(qx, qy, qw, qh, 20);
+      ctx.fill();
+      ctx.restore();
     } else if (bgMode === 'green') {
+      ctx.save();
       ctx.fillStyle = '#CBD5E1';
       ctx.beginPath();
-      ctx.roundRect(qb.x - 6, qb.y - 2, qb.w + 16, qb.h + 12, 18);
+      ctx.roundRect(qx + 3, qy + 4, qw, qh, 20);
       ctx.fill();
+      ctx.restore();
     }
-    ctx.fillStyle = cardSurface;
-    ctx.strokeStyle = cardBorder;
-    ctx.lineWidth = 2;
+
+    drawQuizGlassPanel(
+      ctx,
+      () => {
+        ctx.beginPath();
+        ctx.roundRect(qx, qy, qw, qh, 20);
+      },
+      {
+        x: qx,
+        y: qy,
+        w: qw,
+        h: qh,
+        bgMode,
+        accent: colors.accent,
+        isLightTheme: true,
+        borderColor: bgMode === 'green' ? '#CBD5E1' : undefined,
+        borderWidth: 1.6,
+      }
+    );
+
+    // Subtle top editorial accent bar inside question panel
+    ctx.save();
+    const accentW = Math.min(qw * 0.24, 110);
+    const accentX = qx + (qw - accentW) * 0.5;
+    ctx.fillStyle = bgMode === 'green' ? colors.accent : hexToRgba(colors.accent, 0.72);
     ctx.beginPath();
-    ctx.roundRect(qb.x - 10, qb.y - 6, qb.w + 20, qb.h + 12, 18);
+    ctx.roundRect(accentX, qy + 2, accentW, 3.5, 2);
     ctx.fill();
-    ctx.shadowBlur = 0;
-    ctx.stroke();
     ctx.restore();
   }
 
@@ -242,15 +307,15 @@ export const renderQuizCards: PureStyleRenderer = (
     revealStartSec: state.activeQ.questionEnterTime,
   });
 
-  // Suspense beat dim
+  // Gentle suspense veil
   if (state.isSuspense && bgMode !== 'green') {
     ctx.save();
-    ctx.fillStyle = `rgba(15, 23, 42, ${(state.suspenseDimAlpha * 0.65).toFixed(3)})`;
+    ctx.fillStyle = `rgba(15, 23, 42, ${(state.suspenseDimAlpha * 0.45).toFixed(3)})`;
     ctx.fillRect(layout.boxX, layout.boxY, layout.boxWidth, layout.boxHeight);
     ctx.restore();
   }
 
-  // Option cards
+  // Frosted pearl glass option cards
   const isLtr = layout.direction === 'ltr';
   for (let oi = 0; oi < layout.optionSlots.length; oi++) {
     const slot = layout.optionSlots[oi];
@@ -258,17 +323,17 @@ export const renderQuizCards: PureStyleRenderer = (
     if (pop <= 0.01) continue;
 
     const isCorrect = oi === q.correctIndex;
-    let optScale = clamp(pop, 0, 1.15);
+    let optScale = lerp(0.96, 1, pop);
     let optAlpha = clamp(pop, 0, 1);
 
     if (state.isSuspense) {
-      optAlpha *= 0.82;
+      optAlpha *= 0.85;
     } else if (state.isRevealed) {
       if (isCorrect) {
-        optScale *= lerp(1, 1.038, state.revealProgress);
+        optScale *= lerp(1, 1.03, state.revealProgress);
       } else {
-        optScale *= lerp(1, 0.96, state.revealProgress);
-        optAlpha *= lerp(1, 0.45, state.revealProgress);
+        optScale *= lerp(1, 0.965, state.revealProgress);
+        optAlpha *= lerp(1, 0.46, state.revealProgress);
       }
     }
 
@@ -279,57 +344,76 @@ export const renderQuizCards: PureStyleRenderer = (
     ctx.translate(-slot.centerX, -slot.centerY);
 
     if (bgMode === 'style') {
-      ctx.shadowColor = isCorrect && state.isRevealed
-        ? hexToRgba(colors.correct, 0.25)
-        : 'rgba(15, 23, 42, 0.07)';
-      ctx.shadowBlur = 18;
-      ctx.shadowOffsetY = 6;
+      ctx.save();
+      ctx.shadowColor =
+        isCorrect && state.isRevealed
+          ? hexToRgba(colors.correct, 0.22)
+          : 'rgba(15, 23, 42, 0.06)';
+      ctx.shadowBlur = 16;
+      ctx.shadowOffsetY = 5;
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.roundRect(slot.x, slot.y, slot.w, slot.h, 16);
+      ctx.fill();
+      ctx.restore();
     } else if (bgMode === 'green') {
+      ctx.save();
       ctx.fillStyle = '#94A3B8';
       ctx.beginPath();
-      ctx.roundRect(slot.x + 3, slot.y + 4, slot.w, slot.h, 16);
+      ctx.roundRect(slot.x + 2, slot.y + 3, slot.w, slot.h, 16);
       ctx.fill();
+      ctx.restore();
     }
 
-    ctx.beginPath();
-    ctx.roundRect(slot.x, slot.y, slot.w, slot.h, 16);
-    if (bgMode === 'black') {
-      ctx.fillStyle =
-        state.isRevealed && isCorrect
-          ? hexToRgba(colors.correct, 0.24)
-          : 'rgba(0,0,0,0)';
-    } else if (state.isRevealed && isCorrect) {
-      ctx.fillStyle = colors.correct;
-    } else {
-      ctx.fillStyle = '#FFFFFF';
-    }
-    ctx.fill();
-    ctx.shadowBlur = 0;
+    drawQuizGlassPanel(
+      ctx,
+      () => {
+        ctx.beginPath();
+        ctx.roundRect(slot.x, slot.y, slot.w, slot.h, 16);
+      },
+      {
+        x: slot.x,
+        y: slot.y,
+        w: slot.w,
+        h: slot.h,
+        bgMode,
+        accent: colors.accent,
+        isLightTheme: true,
+        isHighlighted: state.isRevealed && isCorrect,
+        highlightColor: colors.correct,
+        isWrongDimmed: state.isRevealed && !isCorrect,
+        wrongColor: colors.wrong,
+        borderWidth: state.isRevealed ? 2.4 : 1.6,
+      }
+    );
 
-    ctx.strokeStyle =
-      state.isRevealed && isCorrect
-        ? colors.correct
-        : state.isRevealed && !isCorrect
-          ? colors.wrong
-          : cardBorder;
-    ctx.lineWidth = state.isRevealed ? 2.8 : 2;
-    ctx.stroke();
-
-    // Letter badge
+    // Letter badge with subtle frosted rim
     const br = layout.badgeRadius;
     const badgeCx = isLtr ? slot.x + br + 16 : slot.x + slot.w - br - 16;
     const badgeCy = slot.centerY;
 
     ctx.beginPath();
-    ctx.roundRect(badgeCx - br, badgeCy - br, br * 2, br * 2, 10);
+    ctx.roundRect(badgeCx - br, badgeCy - br, br * 2, br * 2, 11);
     if (state.isRevealed && isCorrect) {
       ctx.fillStyle = '#FFFFFF';
     } else if (state.isRevealed && !isCorrect) {
       ctx.fillStyle = hexToRgba(colors.wrong, 0.14);
     } else {
-      ctx.fillStyle = hexToRgba(colors.accent, 0.12);
+      ctx.fillStyle =
+        bgMode === 'green'
+          ? mixHexColor('#FFFFFF', colors.accent, 0.15)
+          : hexToRgba(colors.accent, 0.11);
     }
     ctx.fill();
+
+    ctx.strokeStyle =
+      state.isRevealed && isCorrect
+        ? 'rgba(255,255,255,0.6)'
+        : state.isRevealed && !isCorrect
+          ? hexToRgba(colors.wrong, 0.35)
+          : hexToRgba(colors.accent, 0.25);
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
 
     if (state.isRevealed) {
       drawQuizResultMark(
@@ -378,7 +462,7 @@ export const renderQuizCards: PureStyleRenderer = (
     ctx.restore();
   }
 
-  // Confetti burst (style & black only)
+  // Calm confetti burst (style & black only)
   const correctSlot = layout.optionSlots[q.correctIndex];
   if (state.isRevealed && correctSlot) {
     drawQuizConfettiBurst(ctx, {
@@ -393,19 +477,38 @@ export const renderQuizCards: PureStyleRenderer = (
     });
   }
 
-  // Explanation card
+  // Frosted pearl explanation card with RTL/LTR start-edge accent bar
   if (layout.explanationLayout && layout.explanationRect && state.explanationAlpha > 0.01) {
     const er = layout.explanationRect;
     ctx.save();
     ctx.globalAlpha *= state.explanationAlpha;
     if (bgMode !== 'black') {
-      ctx.fillStyle = '#FFFFFF';
-      ctx.strokeStyle = colors.correct;
-      ctx.lineWidth = 2;
+      drawQuizGlassPanel(
+        ctx,
+        () => {
+          ctx.beginPath();
+          ctx.roundRect(er.x, er.y, er.w, er.h, 14);
+        },
+        {
+          x: er.x,
+          y: er.y,
+          w: er.w,
+          h: er.h,
+          bgMode,
+          accent: colors.correct,
+          isLightTheme: true,
+          borderColor: colors.correct,
+          borderWidth: 1.8,
+        }
+      );
+
+      // Clean vertical accent ribbon on reading start side
+      ctx.fillStyle = colors.correct;
+      const barW = 4.5;
+      const barX = isLtr ? er.x + 8 : er.x + er.w - 8 - barW;
       ctx.beginPath();
-      ctx.roundRect(er.x, er.y, er.w, er.h, 14);
+      ctx.roundRect(barX, er.y + 8, barW, Math.max(12, er.h - 16), 3);
       ctx.fill();
-      ctx.stroke();
     }
     drawQuizArabicTextLayout(ctx, layout.explanationLayout, {
       baseColor: isLightUi ? '#1E293B' : '#FFFFFF',

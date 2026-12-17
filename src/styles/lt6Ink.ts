@@ -104,7 +104,7 @@ export const renderLtInk: PureStyleRenderer = (ctx, t, content, timeline, custom
   ctx.drawImage(brushCanvas, barX - bleedPadX, barY - bleedPadY);
   ctx.restore();
 
-  // Optional Avatar OR calligraphic chapter numeral with vermilion seal frame
+  // Optional Avatar OR Imperial Double-Framed Vermilion Seal for Chapter Numeral
   if (geo.slotType === 'chapter' && prog.avatar > 0.02) {
     const { slotX, slotY, slotSize } = geo;
     const s = clamp(prog.avatar, 0, 1);
@@ -113,13 +113,26 @@ export const renderLtInk: PureStyleRenderer = (ctx, t, content, timeline, custom
     ctx.scale(s, s);
     ctx.translate(-(slotX + slotSize * 0.5), -(slotY + slotSize * 0.5));
 
+    if (!isGreen) {
+      ctx.fillStyle = 'rgba(200, 62, 43, 0.07)';
+      ctx.beginPath();
+      ctx.roundRect(slotX + 2, slotY + 2, slotSize - 4, slotSize - 4, 12);
+      ctx.fill();
+    }
+
     ctx.strokeStyle = colors.accent;
-    ctx.lineWidth = 3;
+    ctx.lineWidth = 2.6;
     ctx.beginPath();
-    ctx.roundRect(slotX + 3, slotY + 3, slotSize - 6, slotSize - 6, 12);
+    ctx.roundRect(slotX + 2, slotY + 2, slotSize - 4, slotSize - 4, 12);
     ctx.stroke();
 
-    const numSize = clamp(Math.round(slotSize * 0.56), 24, 68);
+    ctx.strokeStyle = colors.accent;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(slotX + 6, slotY + 6, slotSize - 12, slotSize - 12, 8);
+    ctx.stroke();
+
+    const numSize = clamp(Math.round(slotSize * 0.54), 24, 64);
     applyStudioCanvasTextProps(ctx, scene.fontFamily, 700, numSize, 'rtl');
     ctx.fillStyle = colors.accent;
     ctx.textAlign = 'center';
@@ -130,10 +143,11 @@ export const renderLtInk: PureStyleRenderer = (ctx, t, content, timeline, custom
     drawLowerThirdAvatar(ctx, scene, {
       borderColor: colors.accent,
       borderWidth: 2.5,
+      haloRing: false,
     });
   }
 
-  // Vermilion stamp tag seal
+  // Vermilion double-rimmed wax seal tag
   if (geo.tagChip.visible && prog.tag > 0.02) {
     const tc = geo.tagChip;
     const s = clamp(prog.tag, 0, 1);
@@ -144,8 +158,14 @@ export const renderLtInk: PureStyleRenderer = (ctx, t, content, timeline, custom
 
     ctx.fillStyle = colors.accent;
     ctx.beginPath();
-    ctx.roundRect(tc.x, tc.y, tc.w, tc.h, 4);
+    ctx.roundRect(tc.x, tc.y, tc.w, tc.h, 5);
     ctx.fill();
+
+    ctx.strokeStyle = 'rgba(253, 248, 240, 0.52)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(tc.x + 2.5, tc.y + 2.5, Math.max(2, tc.w - 5), Math.max(2, tc.h - 5), 3);
+    ctx.stroke();
 
     applyStudioCanvasTextProps(ctx, scene.secFontFamily, 700, tc.fontSize, scene.direction);
     ctx.fillStyle = '#FDF8F0';

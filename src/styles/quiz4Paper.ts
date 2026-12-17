@@ -53,7 +53,7 @@ export const QUIZ_PAPER_CONFIG: StyleMetadata = {
   mode: 'quiz',
   nameAr: 'ورقة امتحان',
   nameEn: 'Exam Paper',
-  descriptionAr: 'ورقة اختبار كريمية بخط رقعة وحبر أحمر يرسم دائرة حول الإجابة الصحيحة',
+  descriptionAr: 'مخطوطة كريمية مصقولة بساعة نحاسية وقلم حبر يطوّق الإجابة الصحيحة',
   defaultAccent: QUIZ_PAPER_THEME.defaultAccent,
   defaultKeywordColor: QUIZ_PAPER_THEME.defaultKeywordColor,
   defaultQuoteFont: QUIZ_PAPER_THEME.defaultFont,
@@ -154,14 +154,14 @@ export const renderQuizPaper: PureStyleRenderer = (
     hasQuizQuestionImage(content, q)
   );
 
-  // Use classic red pen stroke unless user customized a non-green highlight or green-safe blue swap applies
+  // Use classic red pen stroke unless green-safe blue swap applies in green mode
   const rawCorrectWasGreen = isGreenishColor(custom.quizCorrectColor || '#22C55E');
   const penColor =
     bgMode === 'green' && rawCorrectWasGreen
       ? colors.correct // #2F6BFF in green mode if green was requested
       : '#DC2626';
 
-  const paperTiltDeg = layout.isCompact ? -0.9 : -1.4;
+  const paperTiltDeg = layout.isCompact ? -0.9 : -1.35;
   const paperTiltRad = (paperTiltDeg * Math.PI) / 180;
   const sheetCenterX = layout.boxX + layout.boxWidth * 0.5;
   const sheetCenterY = layout.boxY + layout.boxHeight * 0.5;
@@ -175,12 +175,12 @@ export const renderQuizPaper: PureStyleRenderer = (
   ctx.rotate(paperTiltRad);
   ctx.translate(-sheetCenterX, -sheetCenterY);
 
-  // Crisp paper shadow (hard offset in green mode, soft drop shadow in style mode)
+  // Archival paper shadow (strictly zero shadowBlur in green mode)
   if (bgMode === 'style') {
     ctx.save();
     ctx.shadowColor = 'rgba(0, 0, 0, 0.42)';
-    ctx.shadowBlur = 32;
-    ctx.shadowOffsetY = 14;
+    ctx.shadowBlur = 28;
+    ctx.shadowOffsetY = 12;
     ctx.fillStyle = '#F9F3E1';
     ctx.fillRect(layout.boxX, layout.boxY, layout.boxWidth, layout.boxHeight);
     ctx.restore();
@@ -198,45 +198,84 @@ export const renderQuizPaper: PureStyleRenderer = (
   );
   ctx.drawImage(sheetCanvas, layout.boxX, layout.boxY, layout.boxWidth, layout.boxHeight);
 
-  // Header badges styled like ink stamp on exam sheet
+  // Subtle brass archival corner seal border on paper sheet
+  ctx.save();
+  ctx.strokeStyle = bgMode === 'green' ? '#D4C3A1' : 'rgba(180, 145, 95, 0.42)';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(
+    layout.boxX + 8,
+    layout.boxY + 8,
+    layout.boxWidth - 16,
+    layout.boxHeight - 16
+  );
+  ctx.restore();
+
+  // Header badges styled like refined archival ink stamps
   drawQuizHeaderBadges(ctx, layout, {
-    pillBg: 'rgba(29, 78, 216, 0.08)',
+    pillBg: bgMode === 'green' ? '#EEF2FF' : 'rgba(29, 78, 216, 0.08)',
     pillBorder: '#1D4ED8',
     pillText: '#1E293B',
-    catBg: 'rgba(185, 28, 28, 0.09)',
+    catBg: bgMode === 'green' ? '#FEF2F2' : 'rgba(185, 28, 28, 0.09)',
     catText: '#991B1B',
     alpha: state.questionFadeIn,
     bgMode,
   });
 
-  // Hand-drawn clock dial timer in header
+  // Brass pocket-watch dial timer in header
   {
     const { cx, cy, radius } = layout.timerPos;
-    const dialCol = state.isFinal3Sec ? '#DC2626' : '#1E293B';
+    const dialCol = state.isFinal3Sec ? '#DC2626' : '#92400E';
     ctx.save();
     ctx.translate(cx + state.shakeX, cy + state.shakeY);
     ctx.scale(state.pulseScale, state.pulseScale);
 
+    // Outer brass bezel ring
     ctx.beginPath();
-    ctx.arc(0, 0, radius, 0, Math.PI * 2);
-    ctx.fillStyle = '#FFFDF7';
-    ctx.fill();
-    ctx.strokeStyle = dialCol;
-    ctx.lineWidth = 2.6;
+    ctx.arc(0, 0, radius + 3.5, 0, Math.PI * 2);
+    ctx.strokeStyle = bgMode === 'green' ? '#B45309' : 'rgba(180, 83, 9, 0.35)';
+    ctx.lineWidth = 1.5;
     ctx.stroke();
 
-    // Sweeping clock hand / countdown arc
+    // Cream dial face
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, 0, Math.PI * 2);
+    if (bgMode === 'green') {
+      ctx.fillStyle = '#FFFDF7';
+    } else {
+      const df = ctx.createRadialGradient(0, -radius * 0.2, 2, 0, 0, radius);
+      df.addColorStop(0, '#FFFDF7');
+      df.addColorStop(1, '#F5EBD4');
+      ctx.fillStyle = df;
+    }
+    ctx.fill();
+    ctx.strokeStyle = dialCol;
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+
+    // 12 subtle pocket-watch dial ticks
+    ctx.strokeStyle = 'rgba(30, 41, 59, 0.28)';
+    ctx.lineWidth = 1.2;
+    for (let ti = 0; ti < 12; ti++) {
+      const ang = (ti / 12) * Math.PI * 2 - Math.PI * 0.5;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(ang) * radius * 0.72, Math.sin(ang) * radius * 0.72);
+      ctx.lineTo(Math.cos(ang) * radius * 0.84, Math.sin(ang) * radius * 0.84);
+      ctx.stroke();
+    }
+
+    // Smooth sweeping ink arc
     if (state.countdownFraction > 0.005) {
       ctx.beginPath();
       ctx.arc(
         0,
         0,
-        radius - 5,
+        radius - 4.5,
         -Math.PI * 0.5,
         -Math.PI * 0.5 + Math.PI * 2 * state.countdownFraction
       );
       ctx.strokeStyle = penColor;
-      ctx.lineWidth = 3.5;
+      ctx.lineWidth = 3.4;
+      ctx.lineCap = 'round';
       ctx.stroke();
     }
 
@@ -244,7 +283,7 @@ export const renderQuizPaper: PureStyleRenderer = (
       ctx,
       layout.fontFamily,
       700,
-      Math.round(radius * 0.9),
+      Math.round(radius * 0.88),
       'ltr'
     );
     ctx.fillStyle = state.isFinal3Sec ? '#DC2626' : '#0F172A';
@@ -272,7 +311,7 @@ export const renderQuizPaper: PureStyleRenderer = (
     revealStartSec: state.activeQ.questionEnterTime,
   });
 
-  // Options on exam paper
+  // Vellum glass option strips on exam sheet
   const isLtr = layout.direction === 'ltr';
   for (let oi = 0; oi < layout.optionSlots.length; oi++) {
     const slot = layout.optionSlots[oi];
@@ -281,7 +320,7 @@ export const renderQuizPaper: PureStyleRenderer = (
 
     const isCorrect = oi === q.correctIndex;
     let optAlpha = clamp(pop, 0, 1);
-    if (state.isSuspense) optAlpha *= 0.8;
+    if (state.isSuspense) optAlpha *= 0.85;
     else if (state.isRevealed && !isCorrect) {
       optAlpha *= lerp(1, 0.52, state.revealProgress);
     }
@@ -289,27 +328,64 @@ export const renderQuizPaper: PureStyleRenderer = (
     ctx.save();
     ctx.globalAlpha *= optAlpha;
     ctx.translate(slot.centerX, slot.centerY);
-    const s = clamp(pop, 0, 1.1) * (state.isRevealed && isCorrect ? lerp(1, 1.03, state.revealProgress) : 1);
+    const s =
+      lerp(0.96, 1, pop) *
+      (state.isRevealed && isCorrect ? lerp(1, 1.028, state.revealProgress) : 1);
     ctx.scale(s, s);
     ctx.translate(-slot.centerX, -slot.centerY);
 
-    // Faint pencil box outline on exam sheet
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
-    ctx.strokeStyle = 'rgba(71, 85, 105, 0.35)';
-    ctx.lineWidth = 1.6;
+    // Translucent vellum card over ruled sheet (100% opaque cream in green mode)
     ctx.beginPath();
-    ctx.roundRect(slot.x, slot.y, slot.w, slot.h, 10);
+    ctx.roundRect(slot.x, slot.y, slot.w, slot.h, 11);
+    if (bgMode === 'green') {
+      ctx.fillStyle =
+        state.isRevealed && isCorrect ? '#F0F6FF' : '#FFFDF9';
+    } else {
+      const vg = ctx.createLinearGradient(slot.x, slot.y, slot.x, slot.y + slot.h);
+      vg.addColorStop(0, 'rgba(255, 255, 255, 0.78)');
+      vg.addColorStop(1, 'rgba(252, 248, 236, 0.62)');
+      ctx.fillStyle = vg;
+    }
     ctx.fill();
+
+    // Subtle top specular hairline on vellum
+    if (bgMode === 'style') {
+      ctx.save();
+      ctx.clip();
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
+      ctx.fillRect(slot.x + 8, slot.y + 1, Math.max(0, slot.w - 16), 1.5);
+      ctx.restore();
+    }
+
+    ctx.beginPath();
+    ctx.roundRect(slot.x, slot.y, slot.w, slot.h, 11);
+    ctx.strokeStyle =
+      state.isRevealed && isCorrect
+        ? penColor
+        : bgMode === 'green'
+          ? '#CBD5E1'
+          : 'rgba(100, 116, 139, 0.36)';
+    ctx.lineWidth = state.isRevealed && isCorrect ? 2.2 : 1.5;
     ctx.stroke();
 
-    // Letter circle marker (a, b, c, d)
+    // Crisp letter circle marker
     const br = layout.badgeRadius;
     const badgeCx = isLtr ? slot.x + br + 14 : slot.x + slot.w - br - 14;
     const badgeCy = slot.centerY;
     ctx.beginPath();
-    ctx.arc(badgeCx, badgeCy, br * 0.9, 0, Math.PI * 2);
-    ctx.strokeStyle = '#1E293B';
-    ctx.lineWidth = 2;
+    ctx.arc(badgeCx, badgeCy, br * 0.88, 0, Math.PI * 2);
+    ctx.fillStyle =
+      bgMode === 'green'
+        ? state.isRevealed && isCorrect
+          ? penColor
+          : '#EFF4FB'
+        : state.isRevealed && isCorrect
+          ? hexToRgba(penColor, 0.14)
+          : 'rgba(29, 78, 216, 0.08)';
+    ctx.fill();
+    ctx.strokeStyle =
+      state.isRevealed && isCorrect ? penColor : '#1E293B';
+    ctx.lineWidth = 1.8;
     ctx.stroke();
 
     applyStudioCanvasTextProps(
@@ -319,7 +395,10 @@ export const renderQuizPaper: PureStyleRenderer = (
       Math.round(br * 0.95),
       'ltr'
     );
-    ctx.fillStyle = '#1E293B';
+    ctx.fillStyle =
+      bgMode === 'green' && state.isRevealed && isCorrect
+        ? '#FFFFFF'
+        : '#1E293B';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(slot.markerText, badgeCx, badgeCy + 1);
@@ -339,7 +418,7 @@ export const renderQuizPaper: PureStyleRenderer = (
       }
     }
 
-    // Animated red/blue pen circle on correct OR brisk cross-out strike on wrong!
+    // Animated red/blue pen circle on correct OR calm pen strike on wrong
     if (state.isRevealed) {
       const pAnim = easeOutCubic(clamp(state.revealProgress * 1.3, 0, 1));
       if (isCorrect) {
@@ -354,10 +433,9 @@ export const renderQuizPaper: PureStyleRenderer = (
           (custom.seed || 1042) + state.activeIndex * 31
         );
       } else {
-        // Cross out wrong option with slanted pen stroke
         ctx.save();
         ctx.strokeStyle = colors.wrong;
-        ctx.lineWidth = 3;
+        ctx.lineWidth = 2.8;
         ctx.lineCap = 'round';
         const sx = slot.x + 14;
         const ex = lerp(sx, slot.x + slot.w - 14, pAnim);
@@ -372,7 +450,7 @@ export const renderQuizPaper: PureStyleRenderer = (
     ctx.restore();
   }
 
-  // Confetti burst (style only — quiz_paper doesn't allow black & green hides particles)
+  // Calm confetti burst (style only — quiz_paper doesn't allow black & green hides particles)
   const correctSlot = layout.optionSlots[q.correctIndex];
   if (state.isRevealed && correctSlot) {
     drawQuizConfettiBurst(ctx, {
@@ -384,22 +462,30 @@ export const renderQuizPaper: PureStyleRenderer = (
       seed: (custom.seed || 1042) + state.activeIndex * 71,
       bgMode,
       colors: [penColor, '#1D4ED8', '#F59E0B', '#B91C1C'],
-      count: 20,
+      count: 18,
     });
   }
 
-  // Teacher's margin note explanation after reveal
+  // Teacher's margin annotation card after reveal
   if (layout.explanationLayout && layout.explanationRect && state.explanationAlpha > 0.01) {
     const er = layout.explanationRect;
     ctx.save();
     ctx.globalAlpha *= state.explanationAlpha;
-    ctx.fillStyle = hexToRgba(penColor, 0.08);
-    ctx.strokeStyle = hexToRgba(penColor, 0.65);
+    ctx.fillStyle = bgMode === 'green' ? '#FFFDF8' : hexToRgba(penColor, 0.08);
+    ctx.strokeStyle = bgMode === 'green' ? penColor : hexToRgba(penColor, 0.65);
     ctx.lineWidth = 1.8;
     ctx.beginPath();
-    ctx.roundRect(er.x, er.y, er.w, er.h, 8);
+    ctx.roundRect(er.x, er.y, er.w, er.h, 10);
     ctx.fill();
     ctx.stroke();
+
+    // Accent pen rule along reading start side
+    ctx.fillStyle = penColor;
+    const markX = isLtr ? er.x + 8 : er.x + er.w - 12;
+    ctx.beginPath();
+    ctx.roundRect(markX, er.y + 7, 4, Math.max(10, er.h - 14), 2);
+    ctx.fill();
+
     drawQuizArabicTextLayout(ctx, layout.explanationLayout, {
       baseColor: penColor,
       keywordColor: '#1E293B',

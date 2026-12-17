@@ -214,6 +214,7 @@ export function buildBrFlyerCalmFlightPlan(
     W,
     H,
     seed: custom.seed,
+    creature: resolveFlyerCreature(custom.flyerCreature),
   });
 }
 
@@ -230,7 +231,7 @@ export function getBrFlyerEventTimes(
     size,
     ...BR_FLYER_LAYOUT_OPTS,
   });
-  return buildBranchSceneEventTimes(plan, 'chime');
+  return buildBranchSceneEventTimes(plan);
 }
 
 export const renderBrFlyer: PureStyleRenderer = (
@@ -533,6 +534,8 @@ export const renderBrFlyer: PureStyleRenderer = (
         y: st.y,
         vx: st.vx,
         vy: st.vy,
+        ax: st.ax,
+        ay: st.ay,
         speedNorm: st.speedNorm,
         hoverBoost: st.hoverBoost,
         t,
@@ -543,6 +546,10 @@ export const renderBrFlyer: PureStyleRenderer = (
         theme,
         flightSpeed: calmSpeed,
         calmMode: true,
+        facing: st.facing,
+        wingPhase: st.wingPhase,
+        glideFactor: st.glideFactor,
+        landingFlare: st.landingFlare,
       });
     }
     ctx.restore();

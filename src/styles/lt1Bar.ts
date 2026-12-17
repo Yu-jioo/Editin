@@ -13,6 +13,7 @@ import {
   drawLineWipeReveal,
   drawLowerThirdAvatar,
   drawLowerThirdBackdrop,
+  drawLtGlassPlate,
   getLowerThirdEventTimes,
   LowerThirdFontSpec,
   resolveLowerThirdScene,
@@ -23,7 +24,7 @@ export const LT_BAR_CONFIG: StyleMetadata = {
   mode: 'lowerthird',
   nameAr: 'شريط نظيف',
   nameEn: 'Clean Bar',
-  descriptionAr: 'شريط عربي نظيف بعمود تمييز جانبي ولوحة منزلقة وشارة أنيقة',
+  descriptionAr: 'لوح زجاجي أردوازي فاخر بعمود إضاءة جانبي متدرج ولمعة حافة علوية دقيقة',
   defaultAccent: '#38BDF8',
   defaultKeywordColor: '#FBBF24',
   defaultQuoteFont: 'Cairo',
@@ -72,95 +73,115 @@ export const renderLtBar: PureStyleRenderer = (ctx, t, content, timeline, custom
 
   const isFromLeft = anchorSide === 'left';
   const wipeP = easeOutCubic(clamp(prog.shape * 1.15, 0, 1));
-  const panelP = easeOutCubic(clamp((prog.shape - 0.14) / 0.86, 0, 1));
-  const cornerR = 10;
+  const panelP = easeOutCubic(clamp((prog.shape - 0.12) / 0.88, 0, 1));
+  const cornerR = 12;
 
-  // Hard crisp shadow on green, soft drop shadow off green
-  if (panelP > 0.05) {
-    ctx.save();
-    ctx.globalAlpha = panelP * (isGreen ? 1 : 0.42);
-    ctx.fillStyle = isGreen ? '#070B12' : '#020617';
-    const curW = Math.max(12, barW * panelP);
-    const sx = isFromLeft ? barX : anchorSide === 'center' ? barX + (barW - curW) * 0.5 : barX + barW - curW;
-    ctx.beginPath();
-    ctx.roundRect(sx + (isGreen ? -6 : 0), barY + (isGreen ? 6 : 8), curW, barH, cornerR);
-    ctx.fill();
-    ctx.restore();
-  }
-
-  // Sliding solid background panel
-  const panelCurW = Math.max(12, barW * panelP);
+  const panelCurW = Math.max(14, barW * panelP);
   const panelCurX = isFromLeft
     ? barX
     : anchorSide === 'center'
       ? barX + (barW - panelCurW) * 0.5
       : barX + barW - panelCurW;
 
-  ctx.save();
-  ctx.beginPath();
-  ctx.roundRect(panelCurX, barY, panelCurW, barH, cornerR);
-  ctx.clip();
+  // Hard opaque drop shadow in green mode, crisp dark base silhouette in style mode
+  if (panelP > 0.05) {
+    ctx.save();
+    ctx.globalAlpha = panelP * (isGreen ? 1 : 0.36);
+    ctx.fillStyle = isGreen ? '#060A12' : '#020617';
+    ctx.beginPath();
+    ctx.roundRect(panelCurX + (isGreen ? -5 : 0), barY + (isGreen ? 5 : 8), panelCurW, barH, cornerR);
+    ctx.fill();
+    ctx.restore();
+  }
 
-  const panelFill = isGreen
-    ? mixHexColor(colors.panelBg, '#0F172A', 0.2)
-    : isBlack
-      ? colors.panelBg
-      : mixHexColor(colors.panelBg, '#0B1220', 0.25);
-  ctx.fillStyle = panelFill;
-  ctx.fillRect(panelCurX, barY, panelCurW, barH);
+  // Luminous glass slate plate
+  drawLtGlassPlate(
+    ctx,
+    () => {
+      ctx.beginPath();
+      ctx.roundRect(panelCurX, barY, panelCurW, barH, cornerR);
+    },
+    {
+      x: panelCurX,
+      y: barY,
+      w: panelCurW,
+      h: barH,
+      bgMode,
+      accent: colors.accent,
+      panelBg: colors.panelBg,
+      anchorSide,
+      borderColor: isBlack ? colors.border : isGreen ? colors.accent : undefined,
+      borderWidth: isBlack || isGreen ? 2 : 1.5,
+      tintAlpha: 0.22,
+      sheenStrength: 0.15,
+    }
+  );
 
-  // Subtle top highlight edge
-  ctx.fillStyle = isBlack ? hexToRgba(colors.accent, 0.28) : 'rgba(255,255,255,0.08)';
-  ctx.fillRect(panelCurX, barY, panelCurW, 2);
-
-  // Crisp divider line between main and secondary text when both present
-  if (geo.secLayout && panelP > 0.4 && geo.mainLayout.lines.length > 0) {
+  // Subtle horizontal gradient divider between main and secondary text
+  if (geo.secLayout && panelP > 0.42 && geo.mainLayout.lines.length > 0) {
     const divY =
       geo.mainLayout.lines[geo.mainLayout.lines.length - 1].bottomY +
-      Math.max(2, Math.round(geo.mainLayout.fontSize * 0.08));
-    const divW = Math.min(geo.textColW * 0.85, Math.max(geo.mainLayout.maxLineWidth, 120)) * clamp((panelP - 0.35) / 0.65, 0, 1);
+      Math.max(3, Math.round(geo.mainLayout.fontSize * 0.1));
+    const divP = clamp((panelP - 0.42) / 0.58, 0, 1);
+    const divW = Math.min(geo.textColW * 0.88, Math.max(geo.mainLayout.maxLineWidth, 128)) * divP;
     const divX =
       anchorSide === 'center'
         ? geo.textColX + (geo.textColW - divW) * 0.5
         : isFromLeft
           ? geo.textColX
           : geo.textColX + geo.textColW - divW;
-    ctx.fillStyle = hexToRgba(colors.accent, 0.55);
-    ctx.fillRect(divX, divY, divW, 2);
+    const divGrad = ctx.createLinearGradient(divX, divY, divX + divW, divY);
+    if (anchorSide === 'center') {
+      divGrad.addColorStop(0, hexToRgba(colors.accent, 0));
+      divGrad.addColorStop(0.5, hexToRgba(colors.accent, 0.78));
+      divGrad.addColorStop(1, hexToRgba(colors.accent, 0));
+    } else if (isFromLeft) {
+      divGrad.addColorStop(0, hexToRgba(colors.accent, 0.82));
+      divGrad.addColorStop(0.7, 'rgba(255,255,255,0.28)');
+      divGrad.addColorStop(1, 'rgba(255,255,255,0)');
+    } else {
+      divGrad.addColorStop(0, 'rgba(255,255,255,0)');
+      divGrad.addColorStop(0.3, 'rgba(255,255,255,0.28)');
+      divGrad.addColorStop(1, hexToRgba(colors.accent, 0.82));
+    }
+    ctx.fillStyle = divGrad;
+    ctx.fillRect(divX, divY, divW, 1.8);
   }
-  ctx.restore();
 
-  // Outer subtle border on black/style/green
-  if (panelP > 0.15) {
-    ctx.save();
-    ctx.strokeStyle = isBlack ? colors.border : isGreen ? colors.accent : 'rgba(255,255,255,0.14)';
-    ctx.lineWidth = isBlack ? 2 : 1.5;
+  // Luminous gradient accent spine on anchor edge (or centered bottom underline for opening)
+  const accentStripW = ltType === 'chapter' ? Math.max(11, Math.round(geo.slotSize * 0.2)) : 9;
+  if (anchorSide === 'center') {
+    const stripW = barW * 0.72 * wipeP;
+    const stripX = barX + (barW - stripW) * 0.5;
+    const ruleGrad = ctx.createLinearGradient(stripX, 0, stripX + stripW, 0);
+    ruleGrad.addColorStop(0, hexToRgba(colors.accent, isGreen ? 1 : 0.1));
+    ruleGrad.addColorStop(0.5, mixHexColor(colors.accent, '#FFFFFF', 0.28));
+    ruleGrad.addColorStop(1, hexToRgba(colors.accent, isGreen ? 1 : 0.1));
+    ctx.fillStyle = isGreen ? colors.accent : ruleGrad;
     ctx.beginPath();
-    ctx.roundRect(panelCurX, barY, panelCurW, barH, cornerR);
+    ctx.roundRect(stripX, barY + barH - 5, stripW, 5, 2.5);
+    ctx.fill();
+  } else {
+    const stripX = isFromLeft ? barX : barX + barW - accentStripW;
+    const stripH = (barH - 12) * wipeP;
+    const stripY = barY + (barH - stripH) * 0.5;
+    const spineGrad = ctx.createLinearGradient(stripX, stripY, stripX, stripY + stripH);
+    spineGrad.addColorStop(0, mixHexColor(colors.accent, '#FFFFFF', 0.35));
+    spineGrad.addColorStop(0.5, colors.accent);
+    spineGrad.addColorStop(1, mixHexColor(colors.accent, '#08101E', 0.25));
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(stripX, stripY, accentStripW, stripH, 4.5);
+    ctx.fillStyle = isGreen ? colors.accent : spineGrad;
+    ctx.fill();
+    // Crisp specular edge hairline along spine
+    ctx.strokeStyle = 'rgba(255,255,255,0.42)';
+    ctx.lineWidth = 1;
     ctx.stroke();
     ctx.restore();
   }
 
-  // Solid accent wipe bar on anchor edge (or centered bottom strip for opening)
-  const accentStripW = ltType === 'chapter' ? Math.max(12, Math.round(geo.slotSize * 0.22)) : 10;
-  if (anchorSide === 'center') {
-    const stripW = barW * wipeP;
-    const stripX = barX + (barW - stripW) * 0.5;
-    ctx.fillStyle = colors.accent;
-    ctx.fillRect(stripX, barY + barH - 6, stripW, 6);
-  } else {
-    const stripX = isFromLeft ? barX : barX + barW - accentStripW;
-    const stripH = barH * wipeP;
-    const stripY = barY + (barH - stripH) * 0.5;
-    ctx.save();
-    ctx.beginPath();
-    ctx.roundRect(stripX, stripY, accentStripW, stripH, 4);
-    ctx.fillStyle = colors.accent;
-    ctx.fill();
-    ctx.restore();
-  }
-
-  // Slot: Avatar OR Big Chapter Numeral inside solid accent block
+  // Slot: Avatar OR Glass Jewel Chapter Block
   if (geo.slotType === 'chapter' && prog.avatar > 0.02) {
     const { slotX, slotY, slotSize } = geo;
     const s = clamp(prog.avatar, 0, 1);
@@ -168,10 +189,29 @@ export const renderLtBar: PureStyleRenderer = (ctx, t, content, timeline, custom
     ctx.translate(slotX + slotSize * 0.5, slotY + slotSize * 0.5);
     ctx.scale(s, s);
     ctx.translate(-(slotX + slotSize * 0.5), -(slotY + slotSize * 0.5));
-    ctx.fillStyle = colors.accent;
+
+    const chGrad = ctx.createLinearGradient(slotX, slotY, slotX + slotSize, slotY + slotSize);
+    chGrad.addColorStop(0, mixHexColor(colors.accent, '#FFFFFF', 0.24));
+    chGrad.addColorStop(0.55, colors.accent);
+    chGrad.addColorStop(1, mixHexColor(colors.accent, '#091122', 0.3));
+    ctx.fillStyle = isGreen ? colors.accent : chGrad;
     ctx.beginPath();
-    ctx.roundRect(slotX, slotY, slotSize, slotSize, 8);
+    ctx.roundRect(slotX, slotY, slotSize, slotSize, 10);
     ctx.fill();
+
+    if (!isGreen) {
+      ctx.save();
+      ctx.clip();
+      ctx.fillStyle = 'rgba(255,255,255,0.22)';
+      ctx.fillRect(slotX, slotY, slotSize, slotSize * 0.45);
+      ctx.restore();
+    }
+
+    ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(slotX, slotY, slotSize, slotSize, 10);
+    ctx.stroke();
 
     const numSize = clamp(Math.round(slotSize * 0.54), 22, 64);
     applyStudioCanvasTextProps(ctx, scene.fontFamily, 800, numSize, 'rtl');
@@ -184,10 +224,11 @@ export const renderLtBar: PureStyleRenderer = (ctx, t, content, timeline, custom
     drawLowerThirdAvatar(ctx, scene, {
       borderColor: colors.accent,
       borderWidth: 2.5,
+      haloRing: !isGreen,
     });
   }
 
-  // Tag chip block
+  // Tag chip with refined frosted tint & inner highlight
   if (geo.tagChip.visible && prog.tag > 0.02) {
     const tc = geo.tagChip;
     const tw = tc.w * clamp(prog.tag, 0, 1);
@@ -199,9 +240,20 @@ export const renderLtBar: PureStyleRenderer = (ctx, t, content, timeline, custom
           : tc.x + tc.w - tw;
     ctx.save();
     ctx.beginPath();
-    ctx.roundRect(tx, tc.y, Math.max(4, tw), tc.h, 5);
-    ctx.fillStyle = colors.accent;
-    ctx.fill();
+    ctx.roundRect(tx, tc.y, Math.max(4, tw), tc.h, 6);
+    if (isGreen) {
+      ctx.fillStyle = colors.accent;
+      ctx.fill();
+    } else {
+      const chipG = ctx.createLinearGradient(tx, tc.y, tx + tc.w, tc.y + tc.h);
+      chipG.addColorStop(0, mixHexColor(colors.accent, '#FFFFFF', 0.22));
+      chipG.addColorStop(1, colors.accent);
+      ctx.fillStyle = chipG;
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.4)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
     if (prog.tag > 0.35) {
       ctx.clip();
       ctx.globalAlpha = clamp((prog.tag - 0.35) / 0.65, 0, 1);

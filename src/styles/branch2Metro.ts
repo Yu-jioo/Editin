@@ -527,8 +527,7 @@ export function getBrMetroEventTimes(
     timeline,
     custom,
     size,
-    BR_METRO_LAYOUT_OPTS,
-    'pop'
+    BR_METRO_LAYOUT_OPTS
   );
 }
 

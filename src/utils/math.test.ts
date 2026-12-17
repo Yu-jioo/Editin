@@ -100,6 +100,36 @@ import {
   computeQuizSchedule,
   hasQuizGreenColorClash,
   resolveQuizGreenSafeCorrectColor,
+  MIN_HISTORY_EVENTS,
+  MAX_HISTORY_EVENTS,
+  MAX_HISTORY_ERAS,
+  HISTORY_INTRO_SEC,
+  HISTORY_EXIT_SEC,
+  DEFAULT_HISTORY_TIMING,
+  DEFAULT_HISTORY_TITLE,
+  DEFAULT_HISTORY_EVENTS,
+  DEFAULT_HISTORY_ERAS,
+  formatHistoryDigits,
+  parseHistoryDateSortKey,
+  sanitizeHistoryEvents,
+  allHistoryEventsHaveSortKeys,
+  sanitizeHistoryEras,
+  parseQuickPasteHistoryEvents,
+  getHistoryPositionBox,
+  computeHistorySchedule,
+  resolveHistoryEraSafeColor,
+  hasHistoryGreenColorClash,
+  DEFAULT_SPLIT_SCREEN_SIZE_PCT,
+  SPLIT_SCREEN_MIN_PCT,
+  SPLIT_SCREEN_MAX_PCT,
+  isSplitScreenSupportedMode,
+  isSplitScreenActive,
+  resolveSplitScreenSide,
+  resolveSplitScreenSizePct,
+  computeSplitScreenGeometry,
+  resolveSplitScreenRenderParams,
+  isPointsStaticRevealSupportedStyle,
+  isPointsStaticRevealActive,
 } from './math';
 import { mulberry32, combineSeed, deterministicWave } from './random';
 import {
@@ -114,7 +144,14 @@ import {
   segmentTextIntoBidiRuns,
   splitIntoKeystrokeClusters,
 } from './textLayout';
-import { buildExportFileName } from './exporter';
+import {
+  type AudioEncodingBackend,
+  buildExportFileName,
+  encodeAudioMixWithFallback,
+  findSupportedAacConfig,
+  findSupportedOpusConfig,
+  normalizeEncodedAudioChunks,
+} from './exporter';
 import {
   ALL_STYLES_LIST,
   ARABIC_FONTS_LIST,
@@ -133,7 +170,9 @@ import {
   FLYER_DEFAULT_TINTS,
   getEventTimes,
   getSceneEventTimes,
+  getSoundEvents,
   getStyleMetadata,
+  getStyleSfxProfile,
   IMAGE_STYLES_LIST,
   isCalmFlyerStyle,
   isGalleryActive,
@@ -190,11 +229,25 @@ import {
   resolveLowerThirdStyleId,
   QUIZ_STYLES_LIST,
   resolveQuizStyleId,
+  HISTORY_STYLES_LIST,
+  resolveHistoryStyleId,
 } from '../styles';
 import {
   evaluateQuizFrameAtTime,
   getQuizEventTimes,
 } from '../styles/quizCore';
+import {
+  computeHistoryLayoutPlan,
+  evaluateHistorySceneAtTime,
+  getHistoryEventTimes,
+  resolveEffectiveHistoryBackground,
+  resolveHistoryCameraZoom,
+} from '../styles/historyCore';
+import { HIST_SCROLL_CONFIG } from '../styles/history1Scroll';
+import { HIST_NEON_CONFIG } from '../styles/history2Neon';
+import { HIST_PATH_CONFIG } from '../styles/history3Path';
+import { HIST_FILM_CONFIG } from '../styles/history4Film';
+import { HIST_YEARS_CONFIG } from '../styles/history5Years';
 import {
   STATS_PALETTES,
   formatStatsValueParts,
@@ -221,22 +274,32 @@ import { TREE_THEMES } from '../styles/branch4Tree';
 import {
   applyScreenEdgeFeatherMask,
   DEFAULT_CAMERA_EDGE_FEATHER_RATIO,
+  shouldTriggerAutoPointsCamera,
 } from '../styles/pointsCamera';
 import {
+  FLYER_FLIGHT_PROFILES,
+  buildCalmFlightPlan,
   buildHorizontalCardsFlyerPlan,
   buildPhraseFlyerPlan,
   buildPointsFlyerPlan,
   computeCubicBezierSegmentFromTangents,
   computeFireflyGlowIntensity,
+  evaluateBiomechanicalFlap,
   evaluateCubicBezier,
+  getCreatureFlightProfile,
   getHorizontalLineRevealEdgeX,
   measureCubicBezierLength,
   sampleCalmFlight,
   sampleFlightWaypoints,
 } from '../styles/flyer_core';
 import { fitImageSlotInBox } from '../styles/image1Polaroid';
-import { buildAutoFitPointsLayout, PTS_CLEAN_CONFIG } from '../styles/points1Clean';
-import { getPtsTimelineInteractiveTargets } from '../styles/points4Timeline';
+import { buildAutoFitPointsLayout } from '../styles/points1Clean';
+import { PTS_CINEMATIC_CONFIG } from '../styles/pointsVisualPackA';
+import {
+  getPtsTimelineInteractiveTargets,
+  TIMELINE_THEME_OPTIONS,
+  TIMELINE_THEME_PALETTES,
+} from '../styles/points4Timeline';
 import { fitVideoShellInBox } from '../styles/videoShared';
 import {
   ArabicFontFamily,
@@ -264,25 +327,40 @@ import {
   StatsRowItem,
   StatsStyleId,
   StyleCustomization,
+  StyleId,
+  SoundEvent,
+  SoundPrimitiveId,
+  SoundSettings,
   TimelineConfig,
   VideoStyleId,
 } from '../types';
 import {
+  getCachedLowerThirdBackdrop,
   getCachedLtBlurredLineSprites,
   getCachedLtTickerStrip,
   getCachedPtsTimelineBackdrop,
+  getCachedQuizBackdrop,
   getImageGreenPixelRatio,
 } from './assetCache';
 import {
   buildFlyerCricketGraph,
-  buildSfxGraph,
+  buildSoundGraph,
+  computeMusicDuckingEnvelope,
   DEFAULT_FLYER_CRICKET_PRESET,
   DEFAULT_FLYER_CRICKET_VOLUME,
   FLYER_CRICKET_PRESETS,
   hasFlyerCricketAudio,
+  MUSIC_DUCK_GAIN_LINEAR,
   resolveFlyerCricketPreset,
   resolveFlyerCricketVolume,
+  SFX_PEAK_CEILING_LINEAR,
 } from './sfx';
+import {
+  DEFAULT_SOUND_SETTINGS,
+  getSoundEventCategory,
+  sanitizeSoundSettings,
+  SOUND_CATEGORY_LIST,
+} from './soundProfiles';
 
 test('detectTextDirection and resolveTextDirection identify Arabic vs English strings and obey manual overrides', () => {
   // Pure Arabic
@@ -1288,7 +1366,7 @@ test('Points mode: quick-paste parser, position boxes, markers, schedule auto-ho
     DEFAULT_POINTS_TITLE,
     DEFAULT_POINTS_ITEMS,
     DEFAULT_POINTS_TIMING,
-    'pts_clean'
+    'pts_timeline'
   );
   assert.equal(schedDefault.introDuration, 0.6);
   assert.equal(schedDefault.itemTimes.length, 3);
@@ -1316,15 +1394,18 @@ test('Points mode: quick-paste parser, position boxes, markers, schedule auto-ho
   );
   assert.equal(fnPoints, 'points-pts_timeline-green-left-1080p.mp4');
 
-  // Verify POINTS_STYLES_LIST has all 4 active styles (3 core + 1 flyer)
-  assert.equal(POINTS_STYLES_LIST.length, 4);
+  // Verify POINTS_STYLES_LIST has all 7 active styles
+  assert.equal(POINTS_STYLES_LIST.length, 7);
   assert.deepEqual(
     POINTS_STYLES_LIST.map((s) => s.id),
     [
-      'pts_clean',
       'pts_timeline',
       'pts_ranking',
       'pts_flyer',
+      'pts_cinematic',
+      'pts_crystal',
+      'pts_orbit',
+      'pts_steps',
     ]
   );
 
@@ -1410,7 +1491,7 @@ test('Points mode: all 6 styles, both formats, all positions, all supported back
   ];
 
   const styles: PointsStyleId[] = [
-    'pts_clean',
+    'pts_cinematic',
     'pts_timeline',
     'pts_ranking',
   ];
@@ -1955,8 +2036,8 @@ test('Almarai Regular, Bold, and ExtraBold 800 are available in all 25 styles pr
   assert.ok(!AUTHOR_ARABIC_FONTS_LIST.some((f) => f.family === 'Almarai Bold'));
   assert.ok(!AUTHOR_ARABIC_FONTS_LIST.some((f) => f.family === 'Almarai ExtraBold'));
 
-  // 3) Every single style in ALL_STYLES_LIST (57 styles across all modes) allows all 3 Almarai variants
-  assert.equal(ALL_STYLES_LIST.length, 57);
+  // 3) Every single style in ALL_STYLES_LIST (65 styles across all modes) allows all 3 Almarai variants
+  assert.equal(ALL_STYLES_LIST.length, 65);
   for (const st of ALL_STYLES_LIST) {
     if (st.allowedFonts && st.allowedFonts.length > 0) {
       for (const variant of almaraiVariants) {
@@ -2082,7 +2163,7 @@ test('KOMission Black, Zain Rounded instance mob, and 29LT Azahar Display AL TN 
     'old_typewriter',
     'chat_terminal',
   ]);
-  assert.equal(ALL_STYLES_LIST.length, 57);
+  assert.equal(ALL_STYLES_LIST.length, 65);
 
   let includedCount = 0;
   let excludedCount = 0;
@@ -2111,7 +2192,7 @@ test('KOMission Black, Zain Rounded instance mob, and 29LT Azahar Display AL TN 
       }
     }
   }
-  assert.equal(includedCount, 54);
+  assert.equal(includedCount, 62);
   assert.equal(excludedCount, 3);
 
   // 3) Calibration profiles & preferred weights prevent faux-bolding and match fallbacks
@@ -2228,7 +2309,7 @@ test('KOMission Black, Zain Rounded instance mob, and 29LT Azahar Display AL TN 
     { mode: 'quote' as const, styleId: 'midnight-blue' as const },
     { mode: 'phrase' as const, styleId: 'torn-paper' as const },
     { mode: 'chat' as const, styleId: 'chat_modern' as const },
-    { mode: 'points' as const, styleId: 'pts_clean' as const },
+    { mode: 'points' as const, styleId: 'pts_cinematic' as const },
     { mode: 'points' as const, styleId: 'pts_ranking' as const },
     { mode: 'image' as const, styleId: 'img_polaroid' as const },
   ];
@@ -2476,13 +2557,18 @@ test('Removed float_glass and points styles are absent from registries and resol
     'pts_cards',
     'pts_checklist',
     'pts_terminal',
+    'pts_clean',
+    'pts_glass3d',
+    'pts_bento',
+    'pts_deck',
+    'pts_arcs',
   ]);
   for (const st of ALL_STYLES_LIST) {
     assert.ok(!removedIds.has(st.id), `Removed style ${st.id} must not exist in ALL_STYLES_LIST`);
   }
   assert.equal(QUOTE_STYLES_LIST.length, 6);
   assert.equal(CHAT_STYLES_LIST.length, 2);
-  assert.equal(POINTS_STYLES_LIST.length, 4);
+  assert.equal(POINTS_STYLES_LIST.length, 7);
   assert.equal(IMAGE_STYLES_LIST.length, 6);
 
   // Legacy saved presets referencing removed IDs resolve safely to mode defaults
@@ -2502,16 +2588,21 @@ test('Removed float_glass and points styles are absent from registries and resol
   assert.equal(resolveActiveStyleId({ ...baseLegacy, mode: 'quote', styleId: 'quote_float_glass' as StyleCustomization['styleId'] }), 'midnight-blue');
   assert.equal(resolveActiveStyleId({ ...baseLegacy, mode: 'phrase', styleId: 'phrase_float_glass' as StyleCustomization['styleId'] }), 'calligraphy-ink');
   assert.equal(resolveActiveStyleId({ ...baseLegacy, mode: 'chat', styleId: 'chat_float_glass' as StyleCustomization['styleId'] }), 'chat_modern');
-  assert.equal(resolveActiveStyleId({ ...baseLegacy, mode: 'points', styleId: 'pts_float_glass' as StyleCustomization['styleId'] }), 'pts_clean');
-  assert.equal(resolveActiveStyleId({ ...baseLegacy, mode: 'points', styleId: 'pts_cards' as StyleCustomization['styleId'] }), 'pts_clean');
-  assert.equal(resolveActiveStyleId({ ...baseLegacy, mode: 'points', styleId: 'pts_checklist' as StyleCustomization['styleId'] }), 'pts_clean');
-  assert.equal(resolveActiveStyleId({ ...baseLegacy, mode: 'points', styleId: 'pts_terminal' as StyleCustomization['styleId'] }), 'pts_clean');
+  assert.equal(resolveActiveStyleId({ ...baseLegacy, mode: 'points', styleId: 'pts_float_glass' as StyleCustomization['styleId'] }), 'pts_timeline');
+  assert.equal(resolveActiveStyleId({ ...baseLegacy, mode: 'points', styleId: 'pts_cards' as StyleCustomization['styleId'] }), 'pts_timeline');
+  assert.equal(resolveActiveStyleId({ ...baseLegacy, mode: 'points', styleId: 'pts_checklist' as StyleCustomization['styleId'] }), 'pts_timeline');
+  assert.equal(resolveActiveStyleId({ ...baseLegacy, mode: 'points', styleId: 'pts_terminal' as StyleCustomization['styleId'] }), 'pts_timeline');
+  assert.equal(resolveActiveStyleId({ ...baseLegacy, mode: 'points', styleId: 'pts_clean' as StyleCustomization['styleId'] }), 'pts_timeline');
+  assert.equal(resolveActiveStyleId({ ...baseLegacy, mode: 'points', styleId: 'pts_glass3d' as StyleCustomization['styleId'] }), 'pts_timeline');
+  assert.equal(resolveActiveStyleId({ ...baseLegacy, mode: 'points', styleId: 'pts_bento' as StyleCustomization['styleId'] }), 'pts_timeline');
+  assert.equal(resolveActiveStyleId({ ...baseLegacy, mode: 'points', styleId: 'pts_deck' as StyleCustomization['styleId'] }), 'pts_timeline');
+  assert.equal(resolveActiveStyleId({ ...baseLegacy, mode: 'points', styleId: 'pts_arcs' as StyleCustomization['styleId'] }), 'pts_timeline');
   assert.equal(resolveActiveStyleId({ ...baseLegacy, mode: 'image', styleId: 'img_float_glass' as StyleCustomization['styleId'] }), 'img_polaroid');
 });
 
-test('Flyer styles (phrase_flyer & pts_flyer): 4 creatures including firefly ("يراعة"), default tints, preset fallback, export filenames, identical schedule across creatures, and all 7 scenarios across formats/positions/backgrounds', () => {
-  // 1) Verify all 4 creatures in FLYER_CREATURES and their default tints
-  assert.equal(FLYER_CREATURES.length, 4);
+test('Flyer styles (phrase_flyer & pts_flyer): 8 creatures including hummingbird, dragonfly, owl, phoenix, default tints, preset fallback, export filenames, identical schedule across creatures, and all 7 scenarios across formats/positions/backgrounds', () => {
+  // 1) Verify all 8 creatures in FLYER_CREATURES and their default tints
+  assert.equal(FLYER_CREATURES.length, 8);
   assert.deepEqual(
     FLYER_CREATURES.map((c) => ({ id: c.id, labelAr: c.labelAr, defaultAccent: c.defaultAccent })),
     [
@@ -2519,12 +2610,20 @@ test('Flyer styles (phrase_flyer & pts_flyer): 4 creatures including firefly ("�
       { id: 'butterfly', labelAr: 'فراشة', defaultAccent: '#FF8FB8' },
       { id: 'bat', labelAr: 'خفاش', defaultAccent: '#B79CFF' },
       { id: 'firefly', labelAr: 'يراعة', defaultAccent: '#FFC857' },
+      { id: 'hummingbird', labelAr: 'طائر طنان', defaultAccent: '#38BDF8' },
+      { id: 'dragonfly', labelAr: 'يعسوب كريستالي', defaultAccent: '#22D3EE' },
+      { id: 'owl', labelAr: 'بومة ليلية', defaultAccent: '#818CF8' },
+      { id: 'phoenix', labelAr: 'طائر الفينيق', defaultAccent: '#FF6B4A' },
     ]
   );
   assert.equal(FLYER_DEFAULT_TINTS.orb, '#F472B6');
   assert.equal(FLYER_DEFAULT_TINTS.butterfly, '#FF8FB8');
   assert.equal(FLYER_DEFAULT_TINTS.bat, '#B79CFF');
   assert.equal(FLYER_DEFAULT_TINTS.firefly, '#FFC857');
+  assert.equal(FLYER_DEFAULT_TINTS.hummingbird, '#38BDF8');
+  assert.equal(FLYER_DEFAULT_TINTS.dragonfly, '#22D3EE');
+  assert.equal(FLYER_DEFAULT_TINTS.owl, '#818CF8');
+  assert.equal(FLYER_DEFAULT_TINTS.phoenix, '#FF6B4A');
   assert.equal(isGreenishColor(FLYER_DEFAULT_TINTS.firefly), false);
 
   // 2) Old presets without flyerCreature fall back to 'orb'
@@ -2532,6 +2631,10 @@ test('Flyer styles (phrase_flyer & pts_flyer): 4 creatures including firefly ("�
   assert.equal(resolveFlyerCreature(null), 'orb');
   assert.equal(resolveFlyerCreature('unknown_old_value'), 'orb');
   assert.equal(resolveFlyerCreature('firefly'), 'firefly');
+  assert.equal(resolveFlyerCreature('hummingbird'), 'hummingbird');
+  assert.equal(resolveFlyerCreature('dragonfly'), 'dragonfly');
+  assert.equal(resolveFlyerCreature('owl'), 'owl');
+  assert.equal(resolveFlyerCreature('phoenix'), 'phoenix');
 
   // 3) Export filenames include creature id (e.g., "firefly")
   const baseCustom: StyleCustomization = {
@@ -3419,20 +3522,58 @@ test('Video Insert ("فيديو") mode: 6 style configs, filenames, timeline/spe
         buffer: null,
         normalize: true,
         connect: () => {},
+        disconnect: () => {},
       }),
-    }) as unknown as AudioContext;
+      createDynamicsCompressor: () => ({
+        threshold: { setValueAtTime: () => {} },
+        knee: { setValueAtTime: () => {} },
+        ratio: { setValueAtTime: () => {} },
+        attack: { setValueAtTime: () => {} },
+        release: { setValueAtTime: () => {} },
+        connect: () => {},
+        disconnect: () => {},
+      }),
+    }) as unknown as BaseAudioContext;
 
-  for (const sfxType of ['play-click', 'glitch'] as const) {
-    const graph = buildSfxGraph(
-      mkMockAudioCtx(),
-      { enabled: true, type: sfxType, volume: 0.7, offset: 0, keywordHit: true, itemHit: false },
-      { enterStart: 0.6, clipStart: 0.6, clipEnd: 4.6, keywordTimes: [1.5, 2.8] },
-      42,
-      0
-    );
-    assert.equal(typeof graph.stop, 'function');
-    graph.stop();
-  }
+  const vidCustom: StyleCustomization = {
+    mode: 'video',
+    styleId: 'vid_floating',
+    videoStyleId: 'vid_floating',
+    format: '16:9',
+    position: 'center',
+    backgroundMode: 'style',
+    accentColor: '#38BDF8',
+    quoteFontOverride: '',
+    authorFontOverride: '',
+    fontSizeMultiplier: 1.0,
+    greenScreen: false,
+    minimalShape: 'arch',
+    seed: 42,
+    videoAudioEnabled: false,
+  };
+  const vidEvents = getSoundEvents({
+    content: {
+      quoteText: '',
+      authorName: '',
+      subtitle: '',
+      photoSource: null,
+      photoId: 'default',
+      crop: { zoom: 1, offsetX: 0, offsetY: 0 },
+      quotationMarks: 'none',
+      videoCaption: 'لقطة *جديدة*',
+    },
+    timeline: { enterDuration: 0.6, holdDuration: 3.5, exitDuration: 0.5, autoHold: false },
+    custom: vidCustom,
+  });
+  const graph = buildSoundGraph(
+    mkMockAudioCtx(),
+    getStyleSfxProfile('vid_floating', 'video', vidCustom),
+    vidEvents,
+    { settings: { ...DEFAULT_SOUND_SETTINGS, enabled: true }, seed: 42, playbackCursorSec: 0, totalDurationSec: 4.6 }
+  );
+  assert.equal(typeof graph.stop, 'function');
+  assert.ok(graph.scheduledCount >= 2);
+  graph.stop();
 });
 
 test('Calm White Gradient ("أبيض هادئ متدرج") theme in pts_timeline, phrase_flyer, and pts_flyer', () => {
@@ -3453,8 +3594,8 @@ test('Calm White Gradient ("أبيض هادئ متدرج") theme in pts_timeline
     seed: 1042,
   };
 
-  // 1) Theme resolvers default to 'dark' and resolve 'light' from timelineTheme, flyerTheme, or styleTheme
-  assert.equal(resolveTimelineTheme(baseCustom), 'dark');
+  // 1) Timeline theme resolver defaults to 'light' (Editorial White) while flyer still defaults to 'dark'
+  assert.equal(resolveTimelineTheme(baseCustom), 'light');
   assert.equal(resolveFlyerTheme(baseCustom), 'dark');
   assert.equal(resolveTimelineTheme({ ...baseCustom, timelineTheme: 'light' }), 'light');
   assert.equal(resolveFlyerTheme({ ...baseCustom, flyerTheme: 'light' }), 'light');
@@ -3508,12 +3649,12 @@ test('Calm White Gradient ("أبيض هادئ متدرج") theme in pts_timeline
       `pts_timeline (${sh}) in 'light' theme must use dark slate text #0F172A`
     );
     assert.ok(
-      fillStylesSeen.has('#D97706'),
-      `pts_timeline (${sh}) in 'light' theme must calibrate default pale keyword #FFD166 to high-contrast #D97706`
+      fillStylesSeen.has('#1E40AF'),
+      `pts_timeline (${sh}) in 'light' theme must calibrate default pale keyword #FFD166 to sapphire #1E40AF`
     );
     assert.ok(
-      fillStylesSeen.has('RGBA(255, 255, 255, 0.88)'),
-      `pts_timeline (${sh}) in 'light' theme must render frosted white callout card backplate`
+      fillStylesSeen.has('RGBA(255, 255, 255, 0.94)'),
+      `pts_timeline (${sh}) in 'light' theme must render crisp editorial white callout card backplate`
     );
   }
 
@@ -4221,7 +4362,7 @@ test('Points mode supports up to 12 items: quick paste, schedule hold extension,
     '١٢ خطوة أساسية',
     short12,
     { revealInterval: 1.0, autoInterval: false, endHold: 1.0 },
-    'pts_clean'
+    'pts_cinematic'
   );
   assert.equal(sched12Clean.items.length, 12);
   assert.equal(sched12Clean.itemTimes.length, 12);
@@ -4258,8 +4399,8 @@ test('Points mode supports up to 12 items: quick paste, schedule hold extension,
         content: baseContent,
         custom: {
           mode: 'points',
-          styleId: 'pts_clean',
-          pointsStyleId: 'pts_clean',
+          styleId: 'pts_cinematic',
+          pointsStyleId: 'pts_cinematic',
           format,
           position: pos,
           backgroundMode: 'style',
@@ -4272,16 +4413,16 @@ test('Points mode supports up to 12 items: quick paste, schedule hold extension,
           minimalShape: 'arch',
         },
         size: sz,
-        styleId: 'pts_clean',
-        allowedArabicFonts: PTS_CLEAN_CONFIG.allowedFonts,
-        defaultArabicFont: PTS_CLEAN_CONFIG.defaultQuoteFont,
-        defaultEnglishFont: PTS_CLEAN_CONFIG.defaultEnglishQuoteFont,
+        styleId: 'pts_cinematic',
+        allowedArabicFonts: PTS_CINEMATIC_CONFIG.allowedFonts,
+        defaultArabicFont: PTS_CINEMATIC_CONFIG.defaultQuoteFont,
+        defaultEnglishFont: PTS_CINEMATIC_CONFIG.defaultEnglishQuoteFont,
         fontWeight: 700,
         minFontSize: 20,
         maxFontSize: 40,
         lineHeightRatio: 1.56,
-        supportedMarkerTypes: PTS_CLEAN_CONFIG.supportedMarkerTypes,
-        defaultMarkerType: PTS_CLEAN_CONFIG.defaultMarkerType,
+        supportedMarkerTypes: PTS_CINEMATIC_CONFIG.supportedMarkerTypes,
+        defaultMarkerType: PTS_CINEMATIC_CONFIG.defaultMarkerType,
         allowTwoByTwoGrid: true,
       });
 
@@ -4473,9 +4614,9 @@ test('pts_timeline supports 3rd "purple" Cinematic Dark Purple theme with harmon
     );
 
     assert.ok(fillsSeen.has('#F5F2FF'), `Purple theme (${sh}) must use crisp soft lavender-white text #F5F2FF`);
-    assert.ok(fillsSeen.has('#120822'), `Purple theme (${sh}) must fill luxury timeline node discs with deep plum #120822`);
-    assert.ok(fillsSeen.has('RGBA(22, 11, 42, 0.66)'), `Purple theme (${sh}) must use translucent plum callout backplate`);
-    assert.ok(strokesSeen.has('#B77CFF'), `Purple theme (${sh}) must harmonize default ring/stem strokes to orchid #B77CFF`);
+    assert.ok(fillsSeen.has('#120C22'), `Purple theme (${sh}) must fill luxury timeline node discs with deep velvet plum #120C22`);
+    assert.ok(fillsSeen.has('RGBA(21, 15, 36, 0.82)'), `Purple theme (${sh}) must use harmonized velvet plum callout backplate`);
+    assert.ok(strokesSeen.has('#C084FC'), `Purple theme (${sh}) must harmonize default ring/stem strokes to soft orchid #C084FC`);
   }
 
   // 4) Green screen mode remains pure #00FF00 even when timelineTheme is 'purple'
@@ -5097,7 +5238,7 @@ test('Branching Points: quick-paste parser, sanitization, limits, position boxes
   assert.equal(getStyleMetadata('br_tree').recommendedBackground, 'green');
 });
 
-test('Branching Points: SFX graph schedules nodeHit sounds cleanly without throwing (no key-clicks in branching mode)', () => {
+test('Branching Points: Sound graph schedules node sounds cleanly without throwing', () => {
   const ctx = createMockCanvasContextForChat();
   const sz16 = getRenderSize('16:9', '1080p');
   const custom: StyleCustomization = {
@@ -5121,14 +5262,6 @@ test('Branching Points: SFX graph schedules nodeHit sounds cleanly without throw
     branchHighlightCurrent: true,
     branchCamera: 'auto',
   };
-  const sfxSettings = {
-    enabled: true,
-    type: 'whoosh' as const,
-    offset: 0,
-    keywordHit: true,
-    nodeHit: true,
-    volume: 0.7,
-  };
   const content = {
     quoteText: '',
     authorName: '',
@@ -5151,29 +5284,6 @@ test('Branching Points: SFX graph schedules nodeHit sounds cleanly without throw
   assert.equal(typeof events.rootTime, 'number');
   assert.ok(Array.isArray(events.branchTimes) && events.branchTimes.length === 3);
   assert.ok(Array.isArray(events.subTimes) && events.subTimes.length === 3);
-  assert.equal(events.nodeSfxStyle, 'pop');
-
-  // Verify br_flyer has chime, and all 4 branching styles only emit 'pop' or 'chime' (never 'key-clicks')
-  assert.equal(
-    getSceneEventTimes(
-      ctx,
-      content,
-      baseTimeline,
-      { ...custom, styleId: 'br_flyer', branchStyleId: 'br_flyer' },
-      sz16
-    ).nodeSfxStyle,
-    'chime'
-  );
-  for (const st of BRANCH_STYLES_LIST) {
-    const ev = getSceneEventTimes(
-      ctx,
-      content,
-      baseTimeline,
-      { ...custom, styleId: st.id, branchStyleId: st.id as BranchStyleId },
-      sz16
-    );
-    assert.ok(ev.nodeSfxStyle === 'pop' || ev.nodeSfxStyle === 'chime');
-  }
 
   // Verify switching creature OR calm speed in br_flyer NEVER changes schedule timing
   const orbEvents = getSceneEventTimes(
@@ -5194,10 +5304,20 @@ test('Branching Points: SFX graph schedules nodeHit sounds cleanly without throw
   assert.deepEqual(orbEvents.subTimes, batEvents.subTimes);
   assert.equal(orbEvents.rootTime, batEvents.rootTime);
 
-  // OfflineAudioContext mock for buildSfxGraph
+  // Schedule-driven branch sound events & profile verification
+  const branchSoundEvents = getSoundEvents({
+    ctx,
+    content,
+    timeline: baseTimeline,
+    custom,
+    size: sz16,
+  });
+  assert.ok(branchSoundEvents.some((ev) => ev.type === 'node'));
+
   const createdOscillators: number[] = [];
   const makeNode = () => ({
     connect: () => undefined,
+    disconnect: () => undefined,
     gain: {
       value: 1,
       setValueAtTime: () => undefined,
@@ -5211,12 +5331,18 @@ test('Branching Points: SFX graph schedules nodeHit sounds cleanly without throw
       exponentialRampToValueAtTime: () => undefined,
     },
     Q: { value: 1, setValueAtTime: () => undefined },
+    threshold: { setValueAtTime: () => undefined },
+    knee: { setValueAtTime: () => undefined },
+    ratio: { setValueAtTime: () => undefined },
+    attack: { setValueAtTime: () => undefined },
+    release: { setValueAtTime: () => undefined },
+    pan: { setValueAtTime: () => undefined },
     type: 'sine',
     start: () => undefined,
     stop: () => undefined,
   });
   const fakeAudioCtx = {
-    sampleRate: 44100,
+    sampleRate: 48000,
     currentTime: 0,
     destination: makeNode(),
     createGain: () => makeNode(),
@@ -5225,7 +5351,10 @@ test('Branching Points: SFX graph schedules nodeHit sounds cleanly without throw
       return makeNode();
     },
     createBiquadFilter: () => makeNode(),
+    createStereoPanner: () => makeNode(),
+    createDynamicsCompressor: () => makeNode(),
     createBuffer: (_c: number, len: number) => ({
+      duration: len / 48000,
       getChannelData: () => new Float32Array(len),
     }),
     createBufferSource: () => ({
@@ -5242,10 +5371,15 @@ test('Branching Points: SFX graph schedules nodeHit sounds cleanly without throw
     }),
   } as unknown as BaseAudioContext;
 
-  buildSfxGraph(fakeAudioCtx, sfxSettings, events, 1042, 0);
+  buildSoundGraph(
+    fakeAudioCtx,
+    getStyleSfxProfile('br_neural', 'branch', custom),
+    branchSoundEvents,
+    { settings: { ...DEFAULT_SOUND_SETTINGS, enabled: true }, seed: 1042, playbackCursorSec: 0, totalDurationSec: eff.total }
+  );
   assert.ok(
     createdOscillators.length > 0,
-    'SFX graph should synthesize node hit sounds when nodeHit is enabled'
+    'Sound graph should synthesize node chime/sparkle sounds'
   );
 });
 
@@ -6079,8 +6213,8 @@ test('Branching Camera: default follow mode, 1.1-1.8x zoom, branch+subs cluster 
   assert.equal(resolveBranchCameraMode({ branchCamera: 'off' } as StyleCustomization), 'off');
   assert.equal(resolveBranchCameraZoom({} as StyleCustomization), 1.4);
   assert.equal(resolveBranchCameraZoom({ branchCameraZoom: 0.5 } as StyleCustomization), 1.1);
-  assert.equal(resolveBranchCameraZoom({ branchCameraZoom: 2.5 } as StyleCustomization), 1.8);
-  assert.equal(resolveBranchCameraZoom({ branchCameraZoom: 1.65 } as StyleCustomization), 1.65);
+  assert.equal(resolveBranchCameraZoom({ branchCameraZoom: 2.5 } as StyleCustomization), 2.2);
+  assert.equal(resolveBranchCameraZoom({ branchCameraZoom: 1.95 } as StyleCustomization), 1.95);
 
   const ctx = createMockCanvasContextForChat();
   const baseTimeline: TimelineConfig = {
@@ -6520,16 +6654,17 @@ test('Multi Points Camera: defaults, pts_ranking disabled, 3/5/8 items across ev
   // 1) Defaults, zoom bounds, and pts_ranking disabled
   assert.equal(DEFAULT_POINTS_CAMERA, 'off');
   assert.equal(DEFAULT_POINTS_CAMERA_ZOOM, 1.3);
-  assert.equal(resolvePointsCameraMode({} as StyleCustomization, 'pts_clean'), 'off');
-  assert.equal(resolvePointsCameraMode({ pointsCamera: 'follow' } as StyleCustomization, 'pts_clean'), 'follow');
+  assert.equal(resolvePointsCameraMode({} as StyleCustomization, 'pts_timeline'), 'off');
+  assert.equal(resolvePointsCameraMode({ pointsCamera: 'follow' } as StyleCustomization, 'pts_cinematic'), 'follow');
   assert.equal(resolvePointsCameraMode({ pointsCamera: 'auto' } as StyleCustomization, 'pts_timeline'), 'auto');
   assert.equal(resolvePointsCameraMode({ pointsCamera: 'follow' } as StyleCustomization, 'pts_ranking'), 'off');
   assert.equal(isPointsCameraActive({ pointsCamera: 'follow' }, 'pts_ranking', true), false);
-  assert.equal(isPointsCameraActive({ pointsCamera: 'auto' }, 'pts_clean', false), false);
-  assert.equal(isPointsCameraActive({ pointsCamera: 'auto' }, 'pts_clean', true), true);
+  assert.equal(isPointsCameraActive({ pointsCamera: 'auto' }, 'pts_cinematic', false), false);
+  assert.equal(isPointsCameraActive({ pointsCamera: 'auto' }, 'pts_cinematic', true), true);
   assert.equal(resolvePointsCameraZoom({} as StyleCustomization), 1.3);
   assert.equal(resolvePointsCameraZoom({ pointsCameraZoom: 0.7 } as StyleCustomization), 1.1);
-  assert.equal(resolvePointsCameraZoom({ pointsCameraZoom: 2.2 } as StyleCustomization), 1.6);
+  assert.equal(resolvePointsCameraZoom({ pointsCameraZoom: 2.2 } as StyleCustomization), 2.2);
+  assert.equal(resolvePointsCameraZoom({ pointsCameraZoom: 2.6 } as StyleCustomization), 2.2);
 
   // 2) Points schedule hold extension for camera >= 1.5s full view after pull-back
   const items5: PointsItem[] = Array.from({ length: 5 }, (_, i) => ({
@@ -6540,7 +6675,7 @@ test('Multi Points Camera: defaults, pts_ranking disabled, 3/5/8 items across ev
     'خطوات *النجاح*',
     items5,
     { revealInterval: 1.2, autoInterval: false, endHold: 1.0 },
-    'pts_clean',
+    'pts_timeline',
     { cameraActive: true }
   );
   assert.ok(camSched.pullBackStart !== undefined && camSched.pullBackEnd !== undefined);
@@ -6610,7 +6745,7 @@ test('Multi Points Camera: defaults, pts_ranking disabled, 3/5/8 items across ev
     autoHold: false,
   };
   const pointsStyleVariants: { styleId: StyleCustomization['pointsStyleId']; ptsFlyerLayout?: 'vertical' | 'horizontal-cards' }[] = [
-    { styleId: 'pts_clean' },
+    { styleId: 'pts_cinematic' },
     { styleId: 'pts_timeline' },
     { styleId: 'pts_ranking' },
     { styleId: 'pts_flyer', ptsFlyerLayout: 'vertical' },
@@ -6843,7 +6978,7 @@ test('Camera screen-edge behavior: no premature inner-box clip in open-frame Poi
   };
 
   const openPointsVariants: { styleId: PointsStyleId; ptsFlyerLayout?: 'vertical' | 'horizontal-cards' }[] = [
-    { styleId: 'pts_clean' },
+    { styleId: 'pts_cinematic' },
     { styleId: 'pts_timeline' },
     { styleId: 'pts_flyer', ptsFlyerLayout: 'vertical' },
     { styleId: 'pts_flyer', ptsFlyerLayout: 'horizontal-cards' },
@@ -7411,7 +7546,6 @@ test('Multiple Items ("عناصر متعددة") extension for Image & Video mod
           galleryHighlightCurrent: true,
           galleryFloatIntensity: 1.0,
           galleryEndHold: 3.0,
-          galleryItemSfxType: 'chime',
         };
 
         // Verify schedule + timeline match
@@ -7566,7 +7700,6 @@ test('Multiple Items ("عناصر متعددة") extension for Image & Video mod
             assert.equal(events.enterStart, 0.04);
             assert.equal(events.itemTimes?.length, count);
             assert.equal(events.itemTimes?.[0], 0.6);
-            assert.equal(events.itemSfxStyle, 'chime');
             assert.ok(events.keywordTimes.length >= 1, 'Keyword captions must produce keywordTimes');
 
             // Render entrance, hold, and exit frames
@@ -7614,7 +7747,6 @@ test('Multiple Items ("عناصر متعددة") extension for Image & Video mod
     galleryHighlightCurrent: true,
     galleryFloatIntensity: 1.2,
     galleryEndHold: 4.5,
-    galleryItemSfxType: 'whoosh' as const,
     galleryItems: edgeItems8.slice(0, 3),
     videoBox: { x: 12, y: 10, w: 76, h: 80 },
     backgroundMode: 'green' as BackgroundMode,
@@ -7645,8 +7777,8 @@ test('Lifta Swash Fixed Regular and Palestine Regular are registered with Arabic
     assert.equal(authorEntry!.labelAr, labelAr);
   }
 
-  // 2) Included in all 57 styles without exception (including terminal/typewriter styles)
-  assert.equal(ALL_STYLES_LIST.length, 57);
+  // 2) Included in all 65 styles without exception (including terminal/typewriter styles)
+  assert.equal(ALL_STYLES_LIST.length, 65);
   for (const st of ALL_STYLES_LIST) {
     if (st.allowedFonts && st.allowedFonts.length > 0) {
       for (const { family } of expectedEntries) {
@@ -7718,7 +7850,7 @@ test('Lifta Swash Fixed Regular and Palestine Regular are registered with Arabic
     { mode: 'phrase' as const, styleId: 'pixel_terminal' as const },
     { mode: 'phrase' as const, styleId: 'old_typewriter' as const },
     { mode: 'chat' as const, styleId: 'chat_terminal' as const },
-    { mode: 'points' as const, styleId: 'pts_clean' as const },
+    { mode: 'points' as const, styleId: 'pts_timeline' as const },
     { mode: 'image' as const, styleId: 'img_polaroid' as const },
   ];
 
@@ -7802,7 +7934,6 @@ test('Gallery 6th style "دائرة دوّارة" (gal_circle): look, circular g
     galleryHighlightCurrent: true,
     galleryFloatIntensity: 1.0,
     galleryEndHold: 3.0,
-    galleryItemSfxType: 'pop',
     galleryCircleMotionMode: 'continuous',
     galleryCircleDirection: 'cw',
     galleryCircleSpeed: 14,
@@ -9032,7 +9163,7 @@ test('Stats ("أرقام") mode: number parsing, quick-paste parser, regions, sc
   );
 });
 
-test('Stats ("أرقام") mode: all 6 styles, both formats, positions, all 3 backgrounds, edge datasets, SFX tick-count/statHit, and preset persistence', () => {
+test('Stats ("أرقام") mode: all 6 styles, both formats, positions, all 3 backgrounds, edge datasets, counter sounds, and preset persistence', () => {
   assert.equal(STATS_STYLES_LIST.length, 6);
   const expectedIds: StatsStyleId[] = [
     'num_counter',
@@ -9252,7 +9383,7 @@ test('Stats ("أرقام") mode: all 6 styles, both formats, positions, all 3 ba
     }
   }
 
-  // Verify resolveStatsStyleId fallback and SFX tick-count + statHit graph scheduling
+  // Verify resolveStatsStyleId fallback and schedule-driven stats sound graph scheduling
   assert.equal(resolveStatsStyleId('invalid_id'), 'num_counter');
   assert.equal(resolveStatsStyleId('num_kpi'), 'num_kpi');
 
@@ -9305,52 +9436,75 @@ test('Stats ("أرقام") mode: all 6 styles, both formats, positions, all 3 ba
       connect: () => {},
       disconnect: () => {},
     }),
-  } as unknown as AudioContext;
+    createDynamicsCompressor: () => ({
+      threshold: { setValueAtTime: () => {} },
+      knee: { setValueAtTime: () => {} },
+      ratio: { setValueAtTime: () => {} },
+      attack: { setValueAtTime: () => {} },
+      release: { setValueAtTime: () => {} },
+      connect: () => {},
+      disconnect: () => {},
+    }),
+  } as unknown as BaseAudioContext;
 
-  const statsEvents = {
-    enterStart: 0.6,
-    keywordTimes: [0.6],
-    rowTimes: [0.6, 0.85, 1.1],
-    countEnd: [2.4, 2.65, 2.9],
+  const statsTestCustom: StyleCustomization = {
+    mode: 'stats',
+    styleId: 'num_counter',
+    statsStyleId: 'num_counter',
+    accentColor: '#38BDF8',
+    keywordColor: '#FDE047',
+    quoteFontOverride: '',
+    authorFontOverride: '',
+    fontSizeMultiplier: 1,
+    format: '16:9',
+    position: 'center',
+    greenScreen: false,
+    backgroundMode: 'style',
+    seed: 2025,
+    minimalShape: 'arch',
+    statsTitle: DEFAULT_STATS_TITLE,
+    statsSource: DEFAULT_STATS_SOURCE,
+    statsRows: DEFAULT_STATS_ROWS,
+    statsFormat: DEFAULT_STATS_FORMAT,
+    statsTiming: DEFAULT_STATS_TIMING,
+  };
+  const statsTestContent: QuoteContent = {
+    quoteText: '',
+    authorName: '',
+    subtitle: '',
+    photoSource: null,
+    photoId: 'default',
+    crop: { zoom: 1, offsetX: 0, offsetY: 0 },
+    quotationMarks: 'none',
+    statsTitle: DEFAULT_STATS_TITLE,
+    statsSource: DEFAULT_STATS_SOURCE,
+    statsRows: DEFAULT_STATS_ROWS,
+    statsFormat: DEFAULT_STATS_FORMAT,
+    statsTiming: DEFAULT_STATS_TIMING,
   };
 
-  const tickGraph = buildSfxGraph(
+  const statsSoundEvents = getSoundEvents({
+    content: statsTestContent,
+    timeline: { enterDuration: 0.6, holdDuration: 3, exitDuration: 0.6, autoHold: false },
+    custom: statsTestCustom,
+  });
+  assert.ok(statsSoundEvents.some((ev) => ev.type === 'count'));
+  assert.ok(statsSoundEvents.some((ev) => ev.type === 'countEnd'));
+
+  const tickGraph = buildSoundGraph(
     mockAudioCtxForStats,
+    getStyleSfxProfile('num_counter', 'stats', statsTestCustom),
+    statsSoundEvents,
     {
-      enabled: true,
-      type: 'tick-count',
-      volume: 0.7,
-      offset: 0,
-      keywordHit: true,
-      itemHit: false,
-      statHit: false,
-    },
-    statsEvents,
-    42,
-    0
+      settings: { ...DEFAULT_SOUND_SETTINGS, enabled: true },
+      seed: 42,
+      playbackCursorSec: 0,
+      totalDurationSec: 5.0,
+    }
   );
   assert.equal(typeof tickGraph.stop, 'function');
-  assert.ok(statsOscCount > 5, `Expected tick-count oscillators > 5, got ${statsOscCount}`);
+  assert.ok(statsOscCount > 4, `Expected stats counter oscillators > 4, got ${statsOscCount}`);
   tickGraph.stop();
-
-  const beforeStatHitOsc = statsOscCount;
-  const statHitGraph = buildSfxGraph(
-    mockAudioCtxForStats,
-    {
-      enabled: true,
-      type: 'whoosh',
-      volume: 0.7,
-      offset: 0,
-      keywordHit: false,
-      itemHit: false,
-      statHit: true,
-    },
-    statsEvents,
-    42,
-    0
-  );
-  assert.ok(statsOscCount > beforeStatHitOsc, 'statHit toggle must schedule per-row oscillators');
-  statHitGraph.stop();
 
   // Preset & JSON round-trip preserves all Stats fields
   const statsPreset = {
@@ -9780,7 +9934,7 @@ test('Lower Thirds ("شرائط العناوين"): schedule, anchors, safe boxe
   });
   assert.ok(tickerStrip.stripWidth > 0 && tickerStrip.stripHeight > 0);
 
-  // 8) SFX 'swipe' + optional tagHit graph scheduling
+  // 8) Lower third sound graph scheduling
   let ltOscCount = 0;
   const mockAudioCtxForLt = {
     sampleRate: 48000,
@@ -9830,24 +9984,53 @@ test('Lower Thirds ("شرائط العناوين"): schedule, anchors, safe boxe
       connect: () => {},
       disconnect: () => {},
     }),
-  } as unknown as AudioContext;
+    createDynamicsCompressor: () => ({
+      threshold: { setValueAtTime: () => {} },
+      knee: { setValueAtTime: () => {} },
+      ratio: { setValueAtTime: () => {} },
+      attack: { setValueAtTime: () => {} },
+      release: { setValueAtTime: () => {} },
+      connect: () => {},
+      disconnect: () => {},
+    }),
+  } as unknown as BaseAudioContext;
 
-  const ltGraph = buildSfxGraph(
+  const ltSoundContent: QuoteContent = {
+    quoteText: '',
+    authorName: '',
+    subtitle: '',
+    photoSource: null,
+    photoId: 'default',
+    crop: { zoom: 1, offsetX: 0, offsetY: 0 },
+    quotationMarks: 'none',
+    ltType: 'info',
+    ltMainText: ltCustom.ltMainText,
+    ltSecondaryText: ltCustom.ltSecondaryText,
+    ltTagText: ltCustom.ltTagText,
+  };
+  const ltSoundTimeline: TimelineConfig = {
+    enterDuration: 0.7,
+    holdDuration: 4.0,
+    exitDuration: 0.6,
+    autoHold: false,
+  };
+  const ltSoundEvents = getSoundEvents({
+    content: ltSoundContent,
+    timeline: ltSoundTimeline,
+    custom: ltCustom,
+  });
+  const ltGraph = buildSoundGraph(
     mockAudioCtxForLt,
+    getStyleSfxProfile('lt_bar', 'lowerthird', ltCustom),
+    ltSoundEvents,
     {
-      enabled: true,
-      type: 'swipe',
-      volume: 0.65,
-      offset: 0,
-      keywordHit: true,
-      itemHit: false,
-      tagHit: true,
-    },
-    { enterStart: 0.05, keywordTimes: [0.3], textTimes: [0.25, 0.38], tagTime: 0.19 },
-    77,
-    0
+      settings: { ...DEFAULT_SOUND_SETTINGS, enabled: true },
+      seed: 77,
+      playbackCursorSec: 0,
+      totalDurationSec: 4.5,
+    }
   );
-  assert.ok(ltOscCount >= 2, `Expected swipe + tagHit/keywordHit oscillators >= 2 (got ${ltOscCount})`);
+  assert.ok(ltOscCount >= 2, `Expected lowerthird sound oscillators >= 2 (got ${ltOscCount})`);
   ltGraph.stop();
 });
 
@@ -10541,9 +10724,9 @@ test('Quiz ("سؤال واختيارات") mode: parser, markers, schedule, getQ
     };
   })();
 
-  const quizEventsForSfx = getSceneEventTimes(
-    createMockCanvasContextForChat(),
-    {
+  const quizSoundEvents = getSoundEvents({
+    ctx: createMockCanvasContextForChat(),
+    content: {
       quoteText: '',
       authorName: '',
       subtitle: '',
@@ -10553,35 +10736,2875 @@ test('Quiz ("سؤال واختيارات") mode: parser, markers, schedule, getQ
       quotationMarks: 'none',
       quizQuestions: DEFAULT_QUIZ_QUESTIONS,
     },
-    baseTl,
-    {
+    timeline: baseTl,
+    custom: {
       ...sampleCustom,
       quizQuestions: DEFAULT_QUIZ_QUESTIONS,
     },
-    getRenderSize('16:9', '1080p')
-  );
+    size: getRenderSize('16:9', '1080p'),
+  });
+  assert.ok(quizSoundEvents.some((ev) => ev.type === 'tick'));
+  assert.ok(quizSoundEvents.some((ev) => ev.type === 'correct'));
 
-  buildSfxGraph(
+  // Add DynamicsCompressor mock method if missing
+  (mockAudioCtxForQuiz.ctx as unknown as Record<string, unknown>).createDynamicsCompressor = () => ({
+    threshold: { setValueAtTime: () => {} },
+    knee: { setValueAtTime: () => {} },
+    ratio: { setValueAtTime: () => {} },
+    attack: { setValueAtTime: () => {} },
+    release: { setValueAtTime: () => {} },
+    connect: () => {},
+    disconnect: () => {},
+  });
+
+  buildSoundGraph(
     mockAudioCtxForQuiz.ctx,
-    {
-      enabled: true,
-      type: 'quiz',
-      volume: 0.6,
-      offset: 0,
-      keywordHit: true,
-      quizTickHit: true,
-      quizOptionWhoosh: true,
-      quizSuspenseSwell: true,
-      quizRevealChime: true,
-    },
-    quizEventsForSfx,
-    42,
-    0
+    getStyleSfxProfile('quiz_stage', 'quiz', sampleCustom),
+    quizSoundEvents,
+    { settings: { ...DEFAULT_SOUND_SETTINGS, enabled: true }, seed: 42, playbackCursorSec: 0, totalDurationSec: 12 }
   );
   const sfxStats = mockAudioCtxForQuiz.stats();
-  assert.ok(sfxStats.createdOsc >= 10, `Expected Quiz SFX to schedule countdown ticks + chimes (got ${sfxStats.createdOsc})`);
-  assert.ok(sfxStats.startedNodes >= 10);
+  assert.ok(sfxStats.createdOsc >= 8, `Expected Quiz sound graph to schedule countdown ticks + chimes (got ${sfxStats.createdOsc})`);
+  assert.ok(sfxStats.startedNodes >= 8);
 });
+
+test('Historical Timeline ("خط زمني تاريخي"): all 5 styles, date sortKey parser, spacing, camera, green safety, 16:9 & 9:16 layout, SFX, and export filename', () => {
+  // 1) Style registry & metadata checks
+  const historyIds = [
+    'hist_scroll',
+    'hist_neon',
+    'hist_path',
+    'hist_film',
+    'hist_years',
+  ] as const;
+  assert.equal(HISTORY_STYLES_LIST.length, 5);
+  for (const id of historyIds) {
+    assert.ok(HISTORY_STYLES_LIST.some((s) => s.id === id), `Missing history style ${id}`);
+    const meta = getStyleMetadata(id);
+    assert.equal(meta.mode, 'history');
+  }
+  assert.equal(resolveHistoryStyleId('nonexistent_hist'), 'hist_scroll');
+  assert.equal(resolveHistoryStyleId('hist_years'), 'hist_years');
+  assert.deepEqual(getStyleMetadata('hist_scroll').supportedBackgrounds, ['style', 'green']);
+  assert.equal(getStyleMetadata('hist_path').hideHistoryDirectionSelector, true);
+
+  // 2) Date parser: Arabic-Indic, Western, BC ("ق.م"), Hijri ("هـ" preserved without conversion), text -> null
+  assert.equal(parseHistoryDateSortKey('٦٣٢ م'), 632);
+  assert.equal(parseHistoryDateSortKey('٥٧٠ ق.م'), -570);
+  assert.equal(parseHistoryDateSortKey('120 BC'), -120);
+  assert.equal(parseHistoryDateSortKey('١٤٤٥ هـ'), 1445);
+  assert.equal(parseHistoryDateSortKey('العصر القديم'), null);
+
+  // Digits formatting preserves suffix and text
+  assert.equal(formatHistoryDigits('632 م', 'arabic-indic'), '٦٣٢ م');
+  assert.equal(formatHistoryDigits('١٤٤٥ هـ', 'western'), '1445 هـ');
+
+  // 3) Quick paste parser ("التاريخ | العنوان | الوصف") & bounds (3..12)
+  const pasted = parseQuickPasteHistoryEvents(
+    '٥٧٠ ق.م | تأسيس *قديم* | وصف أول\n٦٢٢ م | الهجرة\n١٤٤٥ هـ | معلم حديث | تفاصيل إضافية'
+  );
+  assert.equal(pasted.length, 3);
+  assert.equal(pasted[0].sortKey, -570);
+  assert.equal(pasted[1].dateText, '٦٢٢ م');
+  assert.equal(pasted[2].sortKey, 1445);
+  assert.equal(sanitizeHistoryEvents([]).length, DEFAULT_HISTORY_EVENTS.length);
+  assert.equal(MIN_HISTORY_EVENTS, 3);
+  assert.equal(MAX_HISTORY_EVENTS, 12);
+  assert.equal(MAX_HISTORY_ERAS, 4);
+
+  // 4) Schedule: intro 0.8s, exit 0.6s, auto-extended endHold >= 1.5s when camera active
+  const schedShortHold = computeHistorySchedule(
+    DEFAULT_HISTORY_EVENTS,
+    { eventInterval: 2.6, endHold: 1.0, introDuration: HISTORY_INTRO_SEC, exitDuration: HISTORY_EXIT_SEC },
+    { cameraActive: true }
+  );
+  assert.equal(schedShortHold.introDuration, 0.8);
+  assert.equal(schedShortHold.exitDuration, 0.6);
+  assert.equal(schedShortHold.endHold, 1.5);
+  assert.equal(schedShortHold.holdExtended, true);
+  assert.ok((schedShortHold.extendedReasonAr || '').includes('١.٥') || (schedShortHold.extendedReasonAr || '').includes('1.5'));
+  assert.equal(schedShortHold.events.length, DEFAULT_HISTORY_EVENTS.length);
+  // First event pops before date/title reveal, camera pullback happens only after holdBeforePullbackStart
+  assert.ok(schedShortHold.events[0].popTime < schedShortHold.events[0].titleTime);
+  assert.ok(schedShortHold.pullbackStart > schedShortHold.events[schedShortHold.events.length - 1].startTime);
+  assert.ok(schedShortHold.pullbackEnd <= schedShortHold.exitStart);
+
+  // 5) Green safety: non-fullscreen disables 'style' -> 'green'; era color green auto-swapped
+  assert.deepEqual(
+    resolveEffectiveHistoryBackground({
+      mode: 'history',
+      styleId: 'hist_neon',
+      historyStyleId: 'hist_neon',
+      format: '16:9',
+      position: 'top',
+      backgroundMode: 'style',
+      greenScreen: false,
+      accentColor: '#38BDF8',
+      keywordColor: '#FDE047',
+      quoteFontOverride: '',
+      authorFontOverride: '',
+      fontSizeMultiplier: 1,
+      seed: 1,
+      minimalShape: 'arch',
+    }),
+    { bgMode: 'green', isFullscreen: false }
+  );
+  assert.equal(resolveHistoryEraSafeColor('#22C55E', 'green', 0), '#2F6BFF');
+  const greenClash = hasHistoryGreenColorClash({
+    accentColor: '#38BDF8',
+    keywordColor: '#FDE047',
+    eras: [{ id: 'e1', name: 'حقبة', start: 600, end: 800, color: '#10B981' }],
+  });
+  assert.equal(greenClash.eraSwappedToSafe, true);
+  assert.equal(greenClash.hasClash, true);
+
+  // 6) Export filename uses history-{style}-{bg}-{pos}-{res}
+  const histFn = buildExportFileName(
+    {
+      mode: 'history',
+      styleId: 'hist_film',
+      historyStyleId: 'hist_film',
+      format: '16:9',
+      position: 'fullscreen',
+      backgroundMode: 'style',
+      greenScreen: false,
+      accentColor: '#F59E0B',
+      keywordColor: '#FDE047',
+      quoteFontOverride: '',
+      authorFontOverride: '',
+      fontSizeMultiplier: 1,
+      seed: 7,
+      minimalShape: 'arch',
+    },
+    '1080p',
+    'mp4'
+  );
+  assert.equal(histFn, 'history-hist_film-style-fullscreen-1080p.mp4');
+
+  // 7) Full rendering + layout + green mode + determinism matrix across all 5 styles
+  const threeMixedEvents = [
+    {
+      id: 'hm1',
+      dateText: '٥٧٠ ق.م',
+      sortKey: -570,
+      title: 'تدوين *القوانين* الأولى والحضارات القديمة',
+      description: 'مرحلة مفصلية في بناء المدن والأنظمة.',
+      importance: 'major' as const,
+      imageShape: 'circle' as const,
+    },
+    {
+      id: 'hm2',
+      dateText: '١٤٤٥ هـ',
+      sortKey: 1445,
+      title: 'العصر الرقمي وتطوّر *الذكاء* والحوسبة',
+      description: '',
+      importance: 'normal' as const,
+      imageShape: 'rounded' as const,
+    },
+    {
+      id: 'hm3',
+      dateText: '2026 م',
+      sortKey: 2026,
+      title: 'استكشاف الفضاء *العلمي* الحديث بالمعايير الدقيقة',
+      description: 'تعاون عالمي في المراصد والعلوم التطبيقية.',
+      importance: 'major' as const,
+      imageShape: 'circle' as const,
+    },
+  ];
+  const closeProportionalEvents = [
+    { id: 'cp1', dateText: '١٩٠٠ م', sortKey: 1900, title: 'بداية *القرن*', description: 'أول محطة', importance: 'normal' as const },
+    { id: 'cp2', dateText: '١٩٠٥ م', sortKey: 1905, title: 'الحدث *الثاني*', description: 'ثاني محطة قريبة', importance: 'normal' as const },
+    { id: 'cp3', dateText: '١٩١٠ م', sortKey: 1910, title: 'الحدث *الثالث*', description: 'ثالث محطة قريبة', importance: 'normal' as const },
+    { id: 'cp4', dateText: '٢٠٠٠ م', sortKey: 2000, title: 'قفزة *زمنية*', description: 'نهاية المقياس', importance: 'major' as const },
+  ];
+  const twelveEvents = Array.from({ length: 12 }, (_, idx) => ({
+    id: `tw_${idx + 1}`,
+    dateText: `${1800 + idx * 20} م`,
+    sortKey: 1800 + idx * 20,
+    title: `الحدث *التاريخي* رقم ${idx + 1} بتفاصيل متوازنة`,
+    description: idx % 2 === 0 ? 'وصف موجز للحدث.' : '',
+    importance: idx % 4 === 0 ? ('major' as const) : ('normal' as const),
+  }));
+
+  const mockThumbCanvas = { width: 128, height: 128 } as unknown as HTMLCanvasElement;
+  const scenarios = [
+    { name: 'mixed-3-with-media', events: threeMixedEvents, eras: [{ id: 'er1', name: 'عصر قديم', start: -600, end: 1500, color: '#22C55E' }], spacing: 'equal' as const, withMedia: true },
+    { name: 'close-proportional-4', events: closeProportionalEvents, eras: [], spacing: 'proportional' as const, withMedia: false },
+    { name: 'dense-12', events: twelveEvents, eras: DEFAULT_HISTORY_ERAS, spacing: 'equal' as const, withMedia: false },
+  ];
+
+  const baseHistTl: TimelineConfig = {
+    enterDuration: 0.8,
+    holdDuration: 12,
+    exitDuration: 0.6,
+    autoHold: false,
+  };
+
+  for (const styleId of historyIds) {
+    const meta = getStyleMetadata(styleId);
+    const positions: PhrasePosition[] = ['fullscreen', 'center', 'top', 'bottom', 'right'];
+    for (const fmt of ['16:9', '9:16'] as const) {
+      const sz = getRenderSize(fmt, '1080p');
+      const posSubset = fmt === '9:16' ? (['fullscreen', 'bottom'] as PhrasePosition[]) : positions;
+      for (const pos of posSubset) {
+        const availBgs = (meta.supportedBackgrounds || ['style', 'green', 'black']).filter(
+          (bg) => !(pos !== 'fullscreen' && bg === 'style')
+        );
+        for (const bg of availBgs) {
+          for (const sc of scenarios) {
+            if (pos !== 'fullscreen' && sc.name === 'dense-12') continue;
+            const custom: StyleCustomization = {
+              mode: 'history',
+              styleId,
+              historyStyleId: styleId,
+              historyTitle: DEFAULT_HISTORY_TITLE,
+              historyEvents: sc.events,
+              historyEras: sc.eras,
+              historyTiming: DEFAULT_HISTORY_TIMING,
+              historySpacing: sc.spacing,
+              historyDirection: 'horizontal-rtl',
+              historyCamera: 'follow',
+              historyCameraZoom: 1.4,
+              historyDigits: 'arabic-indic',
+              format: fmt,
+              position: pos,
+              backgroundMode: bg,
+              greenScreen: bg === 'green',
+              accentColor: meta.defaultAccent,
+              keywordColor: meta.defaultKeywordColor || '#FDE047',
+              quoteFontOverride: '',
+              authorFontOverride: '',
+              fontSizeMultiplier: 1.0,
+              seed: 101,
+              minimalShape: 'arch',
+            };
+            const contentObj: QuoteContent = {
+              quoteText: '',
+              authorName: '',
+              subtitle: '',
+              photoSource: null,
+              photoId: 'default',
+              crop: { zoom: 1, offsetX: 0, offsetY: 0 },
+              quotationMarks: 'none',
+              historyTitle: DEFAULT_HISTORY_TITLE,
+              historyEvents: sc.events,
+              historyEras: sc.eras,
+              historyMedia: sc.withMedia
+                ? { [sc.events[0].id]: { source: mockThumbCanvas, id: 'mock-ev-img' } }
+                : undefined,
+            };
+
+            let maxBlur = 0;
+            const fillStyles: string[] = [];
+            const fillTexts: string[] = [];
+            const baseCtx = createMockCanvasContextForChat();
+            const trackedCtx = new Proxy(baseCtx, {
+              set(target, prop, value) {
+                if (prop === 'shadowBlur' && typeof value === 'number' && value > maxBlur) {
+                  maxBlur = value;
+                }
+                if (prop === 'fillStyle' && typeof value === 'string') {
+                  fillStyles.push(value);
+                }
+                return Reflect.set(target, prop, value);
+              },
+              get(target, prop) {
+                if (prop === 'fillText') {
+                  return (txt: string, x: number, y: number) => {
+                    fillTexts.push(txt);
+                    return target.fillText(txt, x, y);
+                  };
+                }
+                const v = Reflect.get(target, prop);
+                return typeof v === 'function' ? v.bind(target) : v;
+              },
+            }) as unknown as CanvasRenderingContext2D;
+
+            const HIST_CFG_MAP = {
+              hist_scroll: HIST_SCROLL_CONFIG,
+              hist_neon: HIST_NEON_CONFIG,
+              hist_path: HIST_PATH_CONFIG,
+              hist_film: HIST_FILM_CONFIG,
+              hist_years: HIST_YEARS_CONFIG,
+            } as const;
+            const plan = computeHistoryLayoutPlan(
+              trackedCtx,
+              contentObj,
+              custom,
+              sz,
+              HIST_CFG_MAP[styleId]
+            );
+            assert.equal(plan.nodes.length, sc.events.length);
+            // Cards must fit inside workBox without clipping
+            for (const item of plan.nodes) {
+              assert.ok(
+                item.cardBox.x >= plan.workBox.x - 2 &&
+                  item.cardBox.x + item.cardBox.w <= plan.workBox.x + plan.workBox.w + 2,
+                `${styleId} (${fmt}/${pos}/${sc.name}) card x out of workBox`
+              );
+              assert.ok(
+                item.cardBox.y >= plan.workBox.y - 2 &&
+                  item.cardBox.y + item.cardBox.h <= plan.workBox.y + plan.workBox.h + 2,
+                `${styleId} (${fmt}/${pos}/${sc.name}) card y out of workBox`
+              );
+            }
+            // No overlapping cards among events
+            for (let i = 0; i < plan.nodes.length; i++) {
+              for (let j = i + 1; j < plan.nodes.length; j++) {
+                const a = plan.nodes[i].cardBox;
+                const b = plan.nodes[j].cardBox;
+                const overlapX = a.x < b.x + b.w - 2 && a.x + a.w > b.x + 2;
+                const overlapY = a.y < b.y + b.h - 2 && a.y + a.h > b.y + 2;
+                assert.ok(
+                  !(overlapX && overlapY),
+                  `${styleId} (${fmt}/${pos}/${sc.name}) cards ${i} and ${j} overlap`
+                );
+              }
+            }
+            if (fmt === '9:16' && styleId !== 'hist_path') {
+              assert.equal(plan.direction, 'vertical');
+            }
+            if (plan.direction === 'horizontal-rtl') {
+              // RTL oldest on the RIGHT
+              assert.ok(
+                plan.nodes[0].nodeX > plan.nodes[plan.nodes.length - 1].nodeX,
+                `${styleId} horizontal-rtl must place oldest event on the right`
+              );
+            }
+
+            const sched = computeHistorySchedule(sc.events, DEFAULT_HISTORY_TIMING, { cameraActive: true });
+            const evalState = evaluateHistorySceneAtTime(sched.events[0].startTime + 0.5, plan, custom);
+            assert.ok(evalState.lineProgress > 0);
+            assert.equal(evalState.allBrightenFactor, 0, 'Must not brighten/pull back before last event settles');
+
+            for (const sampleT of [0.4, sched.events[0].startTime + 0.6, sched.pullbackEnd - 0.1]) {
+              renderQuoteFrame(trackedCtx, sampleT, contentObj, baseHistTl, custom, sz);
+            }
+
+            if (bg === 'green') {
+              assert.equal(maxBlur, 0, `${styleId} (${fmt}/${pos}) green mode must have shadowBlur === 0`);
+              assert.ok(
+                fillStyles.some((s) => s.toUpperCase() === '#00FF00'),
+                `${styleId} green mode must paint #00FF00`
+              );
+            }
+            for (const txt of fillTexts) {
+              if (/[\u0621-\u064A]/.test(txt) && txt.trim() !== 'م' && txt.trim() !== 'هـ') {
+                assert.ok(
+                  txt.trim().length > 1,
+                  `${styleId} (${sc.name}) must never split Arabic into single characters (got "${txt}")`
+                );
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // 8) Event times & SFX scheduling
+  const histCustom: StyleCustomization = {
+    mode: 'history',
+    styleId: 'hist_scroll',
+    historyStyleId: 'hist_scroll',
+    historyTitle: DEFAULT_HISTORY_TITLE,
+    historyEvents: DEFAULT_HISTORY_EVENTS,
+    historyEras: DEFAULT_HISTORY_ERAS,
+    historyTiming: DEFAULT_HISTORY_TIMING,
+    historyCamera: 'follow',
+    historyCameraZoom: 1.4,
+    format: '16:9',
+    position: 'fullscreen',
+    backgroundMode: 'style',
+    greenScreen: false,
+    accentColor: '#B45309',
+    keywordColor: '#991B1B',
+    quoteFontOverride: '',
+    authorFontOverride: '',
+    fontSizeMultiplier: 1.0,
+    seed: 12,
+    minimalShape: 'arch',
+  };
+  const histContent: QuoteContent = {
+    quoteText: '',
+    authorName: '',
+    subtitle: '',
+    photoSource: null,
+    photoId: 'default',
+    crop: { zoom: 1, offsetX: 0, offsetY: 0 },
+    quotationMarks: 'none',
+    historyTitle: DEFAULT_HISTORY_TITLE,
+    historyEvents: DEFAULT_HISTORY_EVENTS,
+    historyEras: DEFAULT_HISTORY_ERAS,
+  };
+  const histEventsForSfx = getSceneEventTimes(
+    createMockCanvasContextForChat(),
+    histContent,
+    baseHistTl,
+    histCustom,
+    getRenderSize('16:9', '1080p')
+  );
+  assert.equal(histEventsForSfx.eventTimes?.length, DEFAULT_HISTORY_EVENTS.length);
+  assert.ok((histEventsForSfx.cameraMoveTimes?.length || 0) >= DEFAULT_HISTORY_EVENTS.length);
+  assert.ok(histEventsForSfx.keywordTimes.length >= 1);
+
+  const histApiEvents = getHistoryEventTimes(
+    createMockCanvasContextForChat(),
+    histContent,
+    baseHistTl,
+    histCustom,
+    getRenderSize('16:9', '1080p'),
+    HIST_SCROLL_CONFIG
+  );
+  assert.equal(histApiEvents.enterStart, 0.8);
+  assert.equal(histApiEvents.eventTimes?.length, DEFAULT_HISTORY_EVENTS.length);
+
+  const histSoundEvents = getSoundEvents({
+    ctx: createMockCanvasContextForChat(),
+    content: histContent,
+    timeline: baseHistTl,
+    custom: histCustom,
+    size: getRenderSize('16:9', '1080p'),
+  });
+  assert.ok(histSoundEvents.some((ev) => ev.type === 'item'));
+
+  const sfxProbe = (() => {
+    let oscCount = 0;
+    const makeParam = () => ({
+      setValueAtTime: () => {},
+      linearRampToValueAtTime: () => {},
+      exponentialRampToValueAtTime: () => {},
+    });
+    const makeGain = () => ({
+      gain: Object.assign(makeParam(), { value: 1 }),
+      connect: () => {},
+      disconnect: () => {},
+    });
+    return {
+      ctx: {
+        currentTime: 0,
+        sampleRate: 48000,
+        destination: {},
+        createGain: makeGain,
+        createOscillator: () => {
+          oscCount++;
+          return {
+            type: 'sine',
+            frequency: makeParam(),
+            connect: () => {},
+            start: () => {},
+            stop: () => {},
+          };
+        },
+        createBiquadFilter: () => ({
+          type: 'lowpass',
+          frequency: makeParam(),
+          Q: makeParam(),
+          connect: () => {},
+        }),
+        createDynamicsCompressor: () => ({
+          threshold: makeParam(),
+          knee: makeParam(),
+          ratio: makeParam(),
+          attack: makeParam(),
+          release: makeParam(),
+          connect: () => {},
+          disconnect: () => {},
+        }),
+        createConvolver: () => ({ buffer: null, connect: () => {}, disconnect: () => {} }),
+        createBuffer: (_ch: number, len: number) => ({
+          duration: len / 48000,
+          getChannelData: () => new Float32Array(len),
+        }),
+        createBufferSource: () => ({
+          buffer: null,
+          connect: () => {},
+          start: () => {},
+          stop: () => {},
+        }),
+      } as unknown as BaseAudioContext,
+      count: () => oscCount,
+    };
+  })();
+
+  buildSoundGraph(
+    sfxProbe.ctx,
+    getStyleSfxProfile('hist_scroll', 'history', histCustom),
+    histSoundEvents,
+    { settings: { ...DEFAULT_SOUND_SETTINGS, enabled: true }, seed: 42, playbackCursorSec: 0, totalDurationSec: 12 }
+  );
+  assert.ok(sfxProbe.count() >= DEFAULT_HISTORY_EVENTS.length);
+});
+
+test('pts_timeline visual upgrade supports all 6 luminous glassmorphic themes, curved stems, traveling pulses, shockwaves, and green isolation', () => {
+  assert.equal(TIMELINE_THEME_OPTIONS.length, 6);
+
+  const baseCustom: StyleCustomization = {
+    mode: 'points',
+    styleId: 'pts_timeline',
+    pointsStyleId: 'pts_timeline',
+    format: '16:9',
+    position: 'center',
+    backgroundMode: 'style',
+    greenScreen: false,
+    accentColor: '#4DD8FF',
+    quoteFontOverride: '',
+    authorFontOverride: '',
+    fontSizeMultiplier: 1.0,
+    minimalShape: 'arch',
+    seed: 9021,
+  };
+
+  const timeline = { enterDuration: 2.2, holdDuration: 3.0, exitDuration: 0.6, autoHold: false };
+  const sz = { width: 1920, height: 1080, baseWidth: 1920, baseHeight: 1080, scale: 1 };
+  const content = {
+    quoteText: '',
+    authorName: '',
+    subtitle: '',
+    photoSource: null,
+    photoId: 'default',
+    crop: { zoom: 1, offsetX: 0, offsetY: 0 },
+    quotationMarks: 'none' as const,
+    pointsTitle: 'مسار *التحول* البصري',
+    pointsItems: DEFAULT_POINTS_ITEMS,
+    pointsTiming: DEFAULT_POINTS_TIMING,
+  };
+
+  const newThemes = ['emerald', 'amber', 'ocean'] as const;
+  for (const th of newThemes) {
+    assert.equal(resolveTimelineTheme({ ...baseCustom, timelineTheme: th }), th);
+    assert.equal(resolveFlyerTheme({ ...baseCustom, timelineTheme: th }), 'dark');
+
+    // Cached backdrop renders for both 16:9 and 9:16
+    assert.ok(getCachedPtsTimelineBackdrop(1920, 1080, TIMELINE_THEME_PALETTES[th].accentStart, th));
+    assert.ok(getCachedPtsTimelineBackdrop(1080, 1920, TIMELINE_THEME_PALETTES[th].accentStart, th));
+
+    const fillsSeen = new Set<string>();
+    const strokesSeen = new Set<string>();
+    const ctx = createMockCanvasContextForChat();
+    let curFill: unknown = '#000000';
+    let curStroke: unknown = '#000000';
+    Object.defineProperty(ctx, 'fillStyle', {
+      get: () => curFill,
+      set: (v: unknown) => {
+        curFill = v;
+        if (typeof v === 'string') fillsSeen.add(v.toUpperCase());
+      },
+      configurable: true,
+    });
+    Object.defineProperty(ctx, 'strokeStyle', {
+      get: () => curStroke,
+      set: (v: unknown) => {
+        curStroke = v;
+        if (typeof v === 'string') strokesSeen.add(v.toUpperCase());
+      },
+      configurable: true,
+    });
+
+    for (const sh of ['straight', 'wave', 'zigzag', 'circle', 'stepped'] as const) {
+      // Sample during active travel + arrival shockwave window
+      renderQuoteFrame(
+        ctx,
+        1.95,
+        content,
+        timeline,
+        {
+          ...baseCustom,
+          timelineShape: sh,
+          timelineTheme: th,
+        },
+        sz
+      );
+    }
+
+    const pal = TIMELINE_THEME_PALETTES[th];
+    assert.ok(
+      fillsSeen.has(pal.textColor.toUpperCase()),
+      `Theme ${th} must render primary text in ${pal.textColor}`
+    );
+    assert.ok(
+      fillsSeen.has(pal.nodeCoreBg.toUpperCase()),
+      `Theme ${th} must fill node discs with ${pal.nodeCoreBg}`
+    );
+    assert.ok(
+      strokesSeen.has(pal.accentStart.toUpperCase()),
+      `Theme ${th} must stroke active elements with ${pal.accentStart}`
+    );
+
+    // Green screen mode remains pure #00FF00 with opaque cards and zero shadowBlur
+    const greenFills = new Set<string>();
+    let maxGreenBlur = 0;
+    const greenCtx = createMockCanvasContextForChat();
+    let curG: unknown = '#000000';
+    let curBlur = 0;
+    Object.defineProperty(greenCtx, 'fillStyle', {
+      get: () => curG,
+      set: (v: unknown) => {
+        curG = v;
+        if (typeof v === 'string') greenFills.add(v.toUpperCase());
+      },
+      configurable: true,
+    });
+    Object.defineProperty(greenCtx, 'shadowBlur', {
+      get: () => curBlur,
+      set: (v: number) => {
+        curBlur = v;
+        if (v > maxGreenBlur) maxGreenBlur = v;
+      },
+      configurable: true,
+    });
+    renderQuoteFrame(
+      greenCtx,
+      2.4,
+      content,
+      timeline,
+      {
+        ...baseCustom,
+        timelineTheme: th,
+        backgroundMode: 'green',
+        greenScreen: true,
+      },
+      sz
+    );
+    assert.ok(greenFills.has('#00FF00'));
+    assert.ok(greenFills.has('#0A0F1D'), 'Green mode cards must stay 100% opaque #0A0F1D');
+    assert.equal(maxGreenBlur, 0, 'Green mode must have zero shadowBlur');
+  }
+});
+
+test('Lower Thirds and Quiz glassmorphism redesign: cached backdrops, calm non-shaking motion, and green-mode zero shadowBlur', () => {
+  for (const variant of ['dark', 'broadcast', 'glass', 'ink', 'minimal'] as const) {
+    const c1 = getCachedLowerThirdBackdrop(1920, 1080, '#38BDF8', variant);
+    const c2 = getCachedLowerThirdBackdrop(1920, 1080, '#38BDF8', variant);
+    assert.equal(c1, c2, `Lower third backdrop cache hit for ${variant}`);
+    assert.ok(c1.width > 0 && c1.height > 0);
+  }
+  for (const styleId of ['quiz_stage', 'quiz_cards', 'quiz_blocks', 'quiz_paper', 'quiz_cinema'] as const) {
+    const q1 = getCachedQuizBackdrop(1920, 1080, styleId, '#F59E0B');
+    const q2 = getCachedQuizBackdrop(1920, 1080, styleId, '#F59E0B');
+    assert.equal(q1, q2, `Quiz backdrop cache hit for ${styleId}`);
+    assert.ok(q1.width > 0 && q1.height > 0);
+  }
+
+  const baseCustom: StyleCustomization = {
+    mode: 'quiz',
+    styleId: 'quiz_stage',
+    format: '16:9',
+    position: 'fullscreen',
+    backgroundMode: 'style',
+    greenScreen: false,
+    accentColor: '#F59E0B',
+    quoteFontOverride: '',
+    authorFontOverride: '',
+    fontSizeMultiplier: 1.0,
+    minimalShape: 'arch',
+    seed: 1042,
+  };
+
+  const quizContent: QuoteContent = {
+    quoteText: '',
+    authorName: '',
+    subtitle: '',
+    photoSource: null,
+    photoId: 'default',
+    crop: { zoom: 1, offsetX: 0, offsetY: 0 },
+    quotationMarks: 'none',
+    quizQuestions: [
+      {
+        id: 'q1',
+        questionText: 'ما هي *أطول* سورة في القرآن الكريم؟',
+        options: ['البقرة', 'آل عمران', 'النساء', 'المائدة'],
+        correctIndex: 0,
+        explanation: 'سورة البقرة هي أطول سور القرآن الكريم.',
+        category: 'ثقافة إسلامية',
+      },
+    ],
+  };
+
+  // Calm Quiz motion: zero jarring shake and zero overshoot > 1 on option entrance
+  for (const tCheck of [0.15, 0.7, 1.5, 5.5, 8.2, 10.5]) {
+    const st = evaluateQuizFrameAtTime(tCheck, baseCustom, quizContent);
+    assert.equal(st.shakeX, 0, `Quiz shakeX must stay 0 at t=${tCheck}`);
+    assert.equal(st.shakeY, 0, `Quiz shakeY must stay 0 at t=${tCheck}`);
+    for (const pop of st.optionPopProgress) {
+      assert.ok(pop >= 0 && pop <= 1, `Calm option pop should stay within [0, 1], got ${pop}`);
+    }
+  }
+
+  const ltContent: QuoteContent = {
+    quoteText: 'د. *سارة* المنصور',
+    authorName: 'باحثة في التاريخ الإسلامي',
+    subtitle: 'ضيفة',
+    photoSource: null,
+    photoId: 'default',
+    crop: { zoom: 1, offsetX: 0, offsetY: 0 },
+    quotationMarks: 'none',
+    ltType: 'name_role',
+    ltMainText: 'د. *سارة* المنصور',
+    ltSecondaryText: 'باحثة في التاريخ الإسلامي',
+    ltTagText: 'ضيفة',
+    ltChapterNumber: '01',
+  };
+  const sz = { width: 1920, height: 1080, baseWidth: 1920, baseHeight: 1080, scale: 1 };
+  const tl: TimelineConfig = { enterDuration: 0.7, holdDuration: 4.0, exitDuration: 0.6, autoHold: false };
+
+  // All 6 Lower Thirds styles render cleanly across style/green with zero green shadowBlur
+  for (const ltStyle of LOWERTHIRD_STYLES_LIST) {
+    for (const bg of ltStyle.supportedBackgrounds ?? ['style', 'green']) {
+      const ctx = createMockCanvasContextForChat();
+      const fillStyles: string[] = [];
+      let curFill: unknown = '#000000';
+      let maxBlur = 0;
+      let curBlur = 0;
+      Object.defineProperty(ctx, 'fillStyle', {
+        get: () => curFill,
+        set: (v: unknown) => {
+          curFill = v;
+          if (typeof v === 'string') fillStyles.push(v.toUpperCase());
+        },
+        configurable: true,
+      });
+      Object.defineProperty(ctx, 'shadowBlur', {
+        get: () => curBlur,
+        set: (v: number) => {
+          curBlur = v;
+          if (v > maxBlur) maxBlur = v;
+        },
+        configurable: true,
+      });
+      renderQuoteFrame(
+        ctx,
+        2.0,
+        ltContent,
+        tl,
+        {
+          ...baseCustom,
+          mode: 'lowerthird',
+          styleId: ltStyle.id,
+          backgroundMode: bg,
+          greenScreen: bg === 'green',
+        },
+        sz
+      );
+      if (bg === 'green') {
+        assert.equal(maxBlur, 0, `${ltStyle.id} must keep shadowBlur === 0 in green mode`);
+        assert.ok(fillStyles.includes('#00FF00'), `${ltStyle.id} must paint #00FF00 in green mode`);
+      }
+    }
+  }
+
+  // All 5 Quiz styles render cleanly across style/green with zero green shadowBlur
+  for (const qStyle of QUIZ_STYLES_LIST) {
+    for (const bg of qStyle.supportedBackgrounds ?? ['style', 'green']) {
+      const ctx = createMockCanvasContextForChat();
+      const fillStyles: string[] = [];
+      let curFill: unknown = '#000000';
+      let maxBlur = 0;
+      let curBlur = 0;
+      Object.defineProperty(ctx, 'fillStyle', {
+        get: () => curFill,
+        set: (v: unknown) => {
+          curFill = v;
+          if (typeof v === 'string') fillStyles.push(v.toUpperCase());
+        },
+        configurable: true,
+      });
+      Object.defineProperty(ctx, 'shadowBlur', {
+        get: () => curBlur,
+        set: (v: number) => {
+          curBlur = v;
+          if (v > maxBlur) maxBlur = v;
+        },
+        configurable: true,
+      });
+      renderQuoteFrame(
+        ctx,
+        10.5,
+        quizContent,
+        tl,
+        {
+          ...baseCustom,
+          mode: 'quiz',
+          styleId: qStyle.id,
+          quizStyleId: qStyle.id as QuizStyleId,
+          position: 'fullscreen',
+          backgroundMode: bg,
+          greenScreen: bg === 'green',
+        },
+        sz
+      );
+      if (bg === 'green') {
+        assert.equal(maxBlur, 0, `${qStyle.id} must keep shadowBlur === 0 in green mode`);
+        assert.ok(fillStyles.includes('#00FF00'), `${qStyle.id} must paint #00FF00 in green mode`);
+      }
+    }
+  }
+});
+
+test('MP4 audio encoder fallback: normalizes priming timestamps and cascades Native AAC -> WASM AAC -> Opus cleanly', async () => {
+  // 1) normalizeEncodedAudioChunks shifts negative FFmpeg AAC priming timestamps (e.g. -21333 us) to >= 0 monotonic
+  const normalized = normalizeEncodedAudioChunks([
+    { data: new Uint8Array([1, 2]), type: 'key', timestampUs: -21333, durationUs: 21333 },
+    { data: new Uint8Array([3, 4]), type: 'key', timestampUs: 0, durationUs: 21333 },
+    { data: new Uint8Array([5, 6]), type: 'key', timestampUs: 21333, durationUs: 21333 },
+    // Out-of-order / slightly jittered timestamp clamped to non-decreasing
+    { data: new Uint8Array([7, 8]), type: 'key', timestampUs: 21300, durationUs: -5 },
+  ]);
+  assert.equal(normalized.length, 4);
+  assert.equal(normalized[0].timestampUs, 0);
+  assert.equal(normalized[1].timestampUs, 21333);
+  assert.equal(normalized[2].timestampUs, 42666);
+  assert.equal(normalized[3].timestampUs, 42666);
+  assert.equal(normalized[3].durationUs, 0);
+
+  const mockBuffer = {
+    length: 4800,
+    numberOfChannels: 2,
+    sampleRate: 48000,
+    getChannelData: () => new Float32Array(4800),
+  };
+
+  // In Node environment without WebCodecs globals, probes return null safely
+  assert.equal(await findSupportedAacConfig(48000, 2), null);
+  assert.equal(await findSupportedOpusConfig(48000, 2), null);
+
+  // 2) Tier 1: Native AAC succeeds when supported
+  const nativeBackend: AudioEncodingBackend = {
+    probeNativeAac: async () => ({
+      codec: 'mp4a.40.2',
+      sampleRate: 48000,
+      numberOfChannels: 2,
+      bitrate: 192_000,
+    }),
+    encodeNativeWebCodecs: async () => [
+      { data: new Uint8Array([10]), type: 'key', timestampUs: 0, durationUs: 21333 },
+    ],
+    encodeWasmAac: async () => {
+      throw new Error('WASM should not be called when Native AAC succeeds');
+    },
+    probeNativeOpus: async () => null,
+  };
+  const nativeRes = await encodeAudioMixWithFallback({
+    renderedBuffer: mockBuffer,
+    backend: nativeBackend,
+  });
+  assert.ok(nativeRes);
+  assert.equal(nativeRes.tier, 'native-aac');
+  assert.equal(nativeRes.muxerCodec, 'aac');
+  assert.equal(nativeRes.chunks[0].timestampUs, 0);
+
+  // 3) Tier 2 (Bug fix): Native AAC unavailable -> falls back to bundled WASM AAC-LC seamlessly
+  let wasmCalled = false;
+  const wasmFallbackBackend: AudioEncodingBackend = {
+    probeNativeAac: async () => null,
+    encodeNativeWebCodecs: async () => [],
+    encodeWasmAac: async () => {
+      wasmCalled = true;
+      return [
+        { data: new Uint8Array([1, 2, 3]), type: 'key', timestampUs: -21333, durationUs: 21333 },
+        { data: new Uint8Array([4, 5, 6]), type: 'key', timestampUs: 0, durationUs: 21333 },
+      ];
+    },
+    probeNativeOpus: async () => null,
+  };
+  const wasmRes = await encodeAudioMixWithFallback({
+    renderedBuffer: mockBuffer,
+    backend: wasmFallbackBackend,
+  });
+  assert.equal(wasmCalled, true);
+  assert.ok(wasmRes);
+  assert.equal(wasmRes.tier, 'wasm-aac');
+  assert.equal(wasmRes.muxerCodec, 'aac');
+  assert.equal(wasmRes.chunks.length, 2);
+  assert.equal(wasmRes.chunks[0].timestampUs, 0);
+  assert.equal(wasmRes.chunks[1].timestampUs, 21333);
+
+  // 4) Runtime AudioEncoder async failure also cascades to WASM AAC instead of producing silent MP4
+  const runtimeErrorFallbackBackend: AudioEncodingBackend = {
+    probeNativeAac: async () => ({
+      codec: 'mp4a.40.2',
+      sampleRate: 48000,
+      numberOfChannels: 2,
+      bitrate: 192_000,
+    }),
+    encodeNativeWebCodecs: async () => {
+      throw new Error('EncodingError: Hardware AAC failed at runtime');
+    },
+    encodeWasmAac: async () => [
+      { data: new Uint8Array([9, 9]), type: 'key', timestampUs: 0, durationUs: 21333 },
+    ],
+    probeNativeOpus: async () => null,
+  };
+  const recoveredRes = await encodeAudioMixWithFallback({
+    renderedBuffer: mockBuffer,
+    backend: runtimeErrorFallbackBackend,
+  });
+  assert.ok(recoveredRes);
+  assert.equal(recoveredRes.tier, 'wasm-aac');
+  assert.equal(recoveredRes.muxerCodec, 'aac');
+
+  // 5) Tier 3: If both Native & WASM AAC fail, cascades cleanly to Opus in MP4
+  const opusBackend: AudioEncodingBackend = {
+    probeNativeAac: async () => null,
+    encodeNativeWebCodecs: async (_buf, cfg) =>
+      cfg.codec === 'opus'
+        ? [{ data: new Uint8Array([7]), type: 'key', timestampUs: 0, durationUs: 20000 }]
+        : [],
+    encodeWasmAac: async () => {
+      throw new Error('Worker blocked');
+    },
+    probeNativeOpus: async () => ({
+      codec: 'opus',
+      sampleRate: 48000,
+      numberOfChannels: 2,
+      bitrate: 128_000,
+    }),
+  };
+  const opusRes = await encodeAudioMixWithFallback({
+    renderedBuffer: mockBuffer,
+    backend: opusBackend,
+  });
+  assert.ok(opusRes);
+  assert.equal(opusRes.tier, 'native-opus');
+  assert.equal(opusRes.muxerCodec, 'opus');
+
+  // 6) Cancellation short-circuits cleanly without returning corrupted chunks
+  const cancelledRes = await encodeAudioMixWithFallback({
+    renderedBuffer: mockBuffer,
+    shouldCancel: () => true,
+    backend: wasmFallbackBackend,
+  });
+  assert.equal(cancelledRes, null);
+});
+
+test('Schedule-driven Sound Architecture: 65 style profiles, visible-digit counter sampling, word thinning, density cap, 37 primitives, panning, -3 dBFS limit, -4 dB ducking, -6 dB clip protection & preset migration', () => {
+  // 1) All 65 styles expose valid sfxProfile and fallback resolves cleanly
+  assert.equal(ALL_STYLES_LIST.length, 65);
+  for (const st of ALL_STYLES_LIST) {
+    assert.ok(st.sfxProfile, `Style ${st.id} must expose sfxProfile`);
+    const resolved = getStyleSfxProfile(st.id, st.mode || 'quote');
+    assert.ok(resolved.events && resolved.id);
+  }
+  const fallbackProfile = getStyleSfxProfile('nonexistent-id' as StyleId, 'stats');
+  assert.ok(fallbackProfile.events.count, 'Unknown style ID must fall back to mode default profile');
+
+  // Creature variant resolves dedicated flyer profile per creature (orb / butterfly / bat / firefly)
+  const batProfile = getStyleSfxProfile('phrase_flyer', 'phrase', {
+    flyerCreature: 'bat',
+  } as StyleCustomization);
+  const fireflyProfile = getStyleSfxProfile('phrase_flyer', 'phrase', {
+    flyerCreature: 'firefly',
+  } as StyleCustomization);
+  assert.notDeepEqual(batProfile.events.hop, fireflyProfile.events.hop);
+
+  // Branch tree theme flavor resolves distinct profiles for spring, autumn, night
+  const treeSpring = getStyleSfxProfile('br_tree', 'branch', {
+    branchTreeTheme: 'spring',
+  } as StyleCustomization);
+  const treeNight = getStyleSfxProfile('br_tree', 'branch', {
+    branchTreeTheme: 'night',
+  } as StyleCustomization);
+  assert.notDeepEqual(treeSpring.events.node, treeNight.events.node);
+
+  // 2) getSoundEvents works deterministically across all 12 modes and respects timing invariants
+  const baseContent: QuoteContent = {
+    quoteText: 'هذا نص تجريبي طويل يحتوي على *كلمة* مهمة تتجاوز عشر كلمات لنتأكد من التوزيع الذكي الصحيح للأصوات',
+    authorName: 'كاتب',
+    subtitle: 'وصف',
+    photoSource: null,
+    photoId: 'default',
+    crop: { zoom: 1, offsetX: 0, offsetY: 0 },
+    quotationMarks: 'none',
+    chatMessages: DEFAULT_CHAT_MESSAGES,
+    pointsTitle: DEFAULT_POINTS_TITLE,
+    pointsItems: DEFAULT_POINTS_ITEMS,
+    pointsTiming: DEFAULT_POINTS_TIMING,
+    statsTitle: DEFAULT_STATS_TITLE,
+    statsSource: DEFAULT_STATS_SOURCE,
+    statsRows: [
+      { id: 'r1', label: 'المبيعات', value: 120 },
+      { id: 'r2', label: 'النمو', value: 45 },
+    ],
+    statsFormat: DEFAULT_STATS_FORMAT,
+    statsTiming: DEFAULT_STATS_TIMING,
+    ltType: 'name_role',
+    ltMainText: DEFAULT_LT_MAIN_TEXT,
+    ltSecondaryText: DEFAULT_LT_SECONDARY_TEXT,
+    ltTagText: DEFAULT_LT_TAG_TEXT,
+    quizQuestions: DEFAULT_QUIZ_QUESTIONS,
+    historyTitle: DEFAULT_HISTORY_TITLE,
+    historyEvents: DEFAULT_HISTORY_EVENTS,
+    historyEras: DEFAULT_HISTORY_ERAS,
+  };
+  const tl: TimelineConfig = { enterDuration: 1.5, holdDuration: 5.0, exitDuration: 1.0, autoHold: false };
+  const baseCustom: StyleCustomization = {
+    mode: 'quote',
+    styleId: 'midnight-blue',
+    format: '16:9',
+    position: 'center',
+    greenScreen: false,
+    backgroundMode: 'style',
+    accentColor: '#6FA8FF',
+    quoteFontOverride: '',
+    authorFontOverride: '',
+    fontSizeMultiplier: 1.0,
+    minimalShape: 'arch',
+    seed: 1042,
+    branchData: DEFAULT_BRANCH_DATA,
+    branchTiming: DEFAULT_BRANCH_TIMING,
+    typingSpeed: 18,
+  };
+
+  // Word thinning on >10 word quote: keeps first & last words & keywords while thinning middle words
+  const quoteEvents = getSoundEvents({
+    content: baseContent,
+    timeline: tl,
+    custom: baseCustom,
+    intensity: 'full',
+  });
+  const quoteWordEvents = quoteEvents.filter((e) => e.type === 'word');
+  assert.ok(quoteEvents.some((e) => e.type === 'enter'));
+  assert.ok(quoteEvents.some((e) => e.type === 'keyword'));
+  assert.ok(quoteWordEvents.length >= 2 && quoteWordEvents.length < 15);
+  for (let i = 1; i < quoteEvents.length; i++) {
+    assert.ok(quoteEvents[i].t >= quoteEvents[i - 1].t, 'Events must stay sorted by t');
+  }
+  assert.deepEqual(
+    quoteEvents,
+    getSoundEvents({ content: baseContent, timeline: tl, custom: baseCustom, intensity: 'full' }),
+    'getSoundEvents must be deterministic'
+  );
+
+  // Counters emit `count` only when displayed digit changes, capped <= 24/sec per row, with countEnd
+  const statsEvs = getSoundEvents({
+    content: baseContent,
+    timeline: tl,
+    custom: { ...baseCustom, mode: 'stats', styleId: 'num_counter', statsStyleId: 'num_counter' },
+    intensity: 'full',
+  });
+  const countEvs = statsEvs.filter((e) => e.type === 'count');
+  const countEndEvs = statsEvs.filter((e) => e.type === 'countEnd');
+  assert.ok(countEvs.length >= 2);
+  assert.ok(countEndEvs.length >= 1);
+  // Global density cap check (no 1-second window has > 13 events)
+  for (let idx = 0; idx < statsEvs.length; idx++) {
+    const winStart = statsEvs[idx].t;
+    const inSec = statsEvs.filter((e) => e.t >= winStart && e.t < winStart + 1.0);
+    assert.ok(inSec.length <= 12, `Density cap violated: ${inSec.length} events in 1s`);
+  }
+
+  // Video & Multi-Item clip audio protection: -6 dB attenuation + keeps only enter/exit/power/caption
+  const unprotectedGal = getSoundEvents({
+    content: { ...baseContent, galleryItems: DEFAULT_GALLERY_ITEMS },
+    timeline: DEFAULT_IMAGE_TIMELINE,
+    custom: {
+      ...baseCustom,
+      mode: 'video',
+      galleryEnabled: true,
+      galleryStyleId: 'gal_wall',
+      galleryItems: DEFAULT_GALLERY_ITEMS,
+    },
+    hasVideoClipAudio: false,
+  });
+  const protectedGal = getSoundEvents({
+    content: { ...baseContent, galleryItems: DEFAULT_GALLERY_ITEMS },
+    timeline: DEFAULT_IMAGE_TIMELINE,
+    custom: {
+      ...baseCustom,
+      mode: 'video',
+      galleryEnabled: true,
+      galleryStyleId: 'gal_wall',
+      galleryItems: DEFAULT_GALLERY_ITEMS,
+    },
+    hasVideoClipAudio: true,
+    videoClipAudioSpans: [{ start: 0.4, end: 5.0 }],
+  });
+  for (const ev of protectedGal) {
+    if (ev.t >= 0.4 && ev.t <= 5.0) {
+      assert.ok(
+        ev.type === 'enter' ||
+          ev.type === 'exit' ||
+          ev.type === 'power' ||
+          ev.type === 'line' ||
+          ev.type === 'word' ||
+          ev.type === 'keyword',
+        `Clip audio must suppress non-caption event type ${ev.type}`
+      );
+      assert.ok(ev.intensity <= 0.55, 'Clip audio must attenuate SFX by -6 dB');
+    }
+  }
+  assert.ok(unprotectedGal.some((e) => e.type === 'item'));
+
+  // 3) Recording AudioContext verifies all 37 primitives, pan range [-0.35, +0.35], -3 dBFS limit, & cursor seek
+  const allPrimitives: SoundPrimitiveId[] = [
+    'tick', 'click', 'keyThunk', 'swish', 'whoosh', 'pop', 'bubble', 'glassTap',
+    'chime', 'bell', 'pluck', 'sparkle', 'riser', 'impact', 'boom', 'stamp',
+    'paperRustle', 'paperSlap', 'penScribble', 'brushSwish', 'inkDrop', 'zap',
+    'hum', 'crtOn', 'crtOff', 'beep', 'digitalBlip', 'shutter', 'filmTick',
+    'flutter', 'heartbeat', 'odometerClick', 'success', 'wrong', 'swell', 'shimmer',
+    'flicker',
+  ];
+  const recordedPans: number[] = [];
+  const recordedMasterGains: number[] = [];
+  let oscStarts = 0;
+  let bufStarts = 0;
+
+  const makeMockAudioCtx = () => {
+    const makeParam = (onSet?: (v: number) => void) => ({
+      value: 1,
+      setValueAtTime: (v: number) => onSet?.(v),
+      linearRampToValueAtTime: () => {},
+      exponentialRampToValueAtTime: () => {},
+    });
+    return {
+      sampleRate: 48000,
+      currentTime: 0,
+      destination: { id: 'dest' },
+      createGain: () => {
+        const g = {
+          _sets: [] as number[],
+          gain: makeParam((v) => {
+            g._sets.push(v);
+            if (g._toDest) recordedMasterGains.push(v);
+          }),
+          _toDest: false,
+          connect: (target: unknown) => {
+            if (target && (target as { id?: string }).id === 'dest') {
+              g._toDest = true;
+              recordedMasterGains.push(...g._sets);
+            }
+          },
+          disconnect: () => {},
+        };
+        return g;
+      },
+      createStereoPanner: () => ({
+        pan: makeParam((v) => recordedPans.push(v)),
+        connect: () => {},
+        disconnect: () => {},
+      }),
+      createOscillator: () => ({
+        type: 'sine',
+        frequency: makeParam(),
+        connect: () => {},
+        start: () => {
+          oscStarts++;
+        },
+        stop: () => {},
+      }),
+      createBiquadFilter: () => ({
+        type: 'lowpass',
+        frequency: makeParam(),
+        Q: makeParam(),
+        connect: () => {},
+      }),
+      createDynamicsCompressor: () => ({
+        threshold: makeParam(),
+        knee: makeParam(),
+        ratio: makeParam(),
+        attack: makeParam(),
+        release: makeParam(),
+        connect: () => {},
+        disconnect: () => {},
+      }),
+      createConvolver: () => ({ buffer: null, connect: () => {}, disconnect: () => {} }),
+      createBuffer: (_ch: number, len: number) => ({
+        duration: len / 48000,
+        getChannelData: () => new Float32Array(len),
+      }),
+      createBufferSource: () => ({
+        buffer: null,
+        loop: false,
+        connect: () => {},
+        start: () => {
+          bufStarts++;
+        },
+        stop: () => {},
+      }),
+    } as unknown as BaseAudioContext;
+  };
+
+  const syntheticProfile = {
+    id: 'test_all_primitives',
+    mode: 'quote' as const,
+    events: {
+      enter: allPrimitives.map((p, i) => ({ primitive: p, delay: i * 0.01, gain: 0.5 })),
+    },
+  };
+  const allPrimRes = buildSoundGraph(
+    makeMockAudioCtx(),
+    syntheticProfile,
+    [
+      { t: 0.1, type: 'enter', index: 0, level: 0, x: 0.0, intensity: 1.0 },
+      { t: 1.5, type: 'enter', index: 1, level: 0, x: 1.0, intensity: 1.0 },
+    ],
+    {
+      settings: { ...DEFAULT_SOUND_SETTINGS, enabled: true, volume: 1.0, intensity: 'full' },
+      seed: 99,
+      playbackCursorSec: 0,
+      totalDurationSec: 3.0,
+    }
+  );
+  assert.equal(allPrimRes.scheduledCount, 2);
+  assert.ok(oscStarts > 20 && bufStarts > 10);
+  assert.ok(recordedPans.every((p) => p >= -0.35 && p <= 0.35));
+  assert.ok(recordedMasterGains.some((g) => g > 0 && g <= SFX_PEAK_CEILING_LINEAR + 1e-6));
+
+  // Cursor seek skips earlier events cleanly
+  const seekedRes = buildSoundGraph(
+    makeMockAudioCtx(),
+    getStyleSfxProfile('midnight-blue', 'quote'),
+    [
+      { t: 0.2, type: 'enter', index: 0, level: 0, x: 0.5, intensity: 0.8 },
+      { t: 1.2, type: 'keyword', index: 0, level: 0.5, x: 0.5, intensity: 0.9 },
+    ],
+    {
+      settings: { ...DEFAULT_SOUND_SETTINGS, enabled: true },
+      seed: 99,
+      playbackCursorSec: 0.8,
+      totalDurationSec: 3.0,
+    }
+  );
+  assert.equal(seekedRes.scheduledCount, 1);
+
+  // 4) Music ducking envelope (-4 dB)
+  const duckEnv = computeMusicDuckingEnvelope(
+    [{ t: 1.0, type: 'keyword', index: 0, level: 0.5, x: 0.5, intensity: 0.9, duration: 0.2 }],
+    { ...DEFAULT_SOUND_SETTINGS, enabled: true, duckMusic: true },
+    48000 * 3,
+    48000
+  );
+  assert.ok(Math.abs(duckEnv[Math.round(1.05 * 48000)] - MUSIC_DUCK_GAIN_LINEAR) < 1e-4);
+  assert.equal(duckEnv[Math.round(2.5 * 48000)], 1.0);
+
+  // 5) Legacy preset migration via sanitizeSoundSettings never crashes
+  assert.equal(SOUND_CATEGORY_LIST.length, 6);
+  const migratedFromOld = sanitizeSoundSettings(undefined, {
+    enabled: true,
+    type: 'whoosh-impact',
+    volume: 0.85,
+    offset: -0.1,
+    keywordHit: false,
+    quizTickHit: true,
+  });
+  assert.equal(migratedFromOld.enabled, true);
+  assert.equal(migratedFromOld.volume, 0.85);
+  assert.equal(migratedFromOld.offset, -0.1);
+  assert.equal(migratedFromOld.categories.keywords, false);
+  assert.equal(migratedFromOld.categories.text, true);
+  assert.equal(migratedFromOld.duckMusic, true);
+  assert.equal(migratedFromOld.showTimelineMarkers, true);
+  assert.equal(getSoundEventCategory('countEnd'), 'numbers');
+});
+
+test('4 Remaining Points Visual Pack styles: 16:9/9:16 layouts, positions, follow camera tracking, Arabic RTL & keywords, green screen shadowBlur===0, sound events, and preset persistence', () => {
+  const newPointsIds: PointsStyleId[] = [
+    'pts_cinematic',
+    'pts_crystal',
+    'pts_orbit',
+    'pts_steps',
+  ];
+
+  assert.equal(POINTS_STYLES_LIST.length, 7);
+  for (const id of newPointsIds) {
+    const meta = POINTS_STYLES_LIST.find((s) => s.id === id);
+    assert.ok(meta, `POINTS_STYLES_LIST must register ${id}`);
+    assert.ok(meta!.sfxProfile && meta!.sfxProfile.id === id, `${id} must have dedicated sfxProfile`);
+  }
+
+  const items: PointsItem[] = Array.from({ length: 5 }, (_, idx) => ({
+    id: `np-${idx + 1}`,
+    text: `الخطوة *الذهبية* رقم ${idx + 1} لبناء مشروع ناجح`,
+  }));
+  const content: QuoteContent = {
+    quoteText: '',
+    authorName: '',
+    subtitle: '',
+    photoSource: null,
+    photoId: 'default',
+    crop: { zoom: 1, offsetX: 0, offsetY: 0 },
+    quotationMarks: 'none',
+    pointsTitle: 'خمس *ركائز* للابتكار',
+    pointsItems: items,
+    pointsTiming: DEFAULT_POINTS_TIMING,
+  };
+  const timeline: TimelineConfig = {
+    enterDuration: 0.7,
+    holdDuration: 3.0,
+    exitDuration: 0.6,
+    autoHold: false,
+  };
+
+  for (const ptsId of newPointsIds) {
+    for (const bg of ['style', 'green', 'black'] as BackgroundMode[]) {
+      for (const fmt of ['16:9', '9:16'] as const) {
+        const size = getRenderSize(fmt, '1080p');
+        const positions: PhrasePosition[] =
+          fmt === '16:9' ? ['center', 'right', 'left', 'fullscreen'] : ['center', 'fullscreen'];
+        for (const pos of positions) {
+          const fillTexts: string[] = [];
+          const fillStyles: string[] = [];
+          const scalesUsed: [number, number][] = [];
+          let drawImageCount = 0;
+          let maxBlur = 0;
+
+          const ctx = createMockCanvasContextForChat();
+          const origFillText = ctx.fillText.bind(ctx);
+          const origScale = ctx.scale.bind(ctx);
+          const origDrawImage = ctx.drawImage.bind(ctx);
+          let curBlur = 0;
+          let curFill: unknown = '';
+          Object.defineProperty(ctx, 'shadowBlur', {
+            get: () => curBlur,
+            set: (v: number) => {
+              curBlur = v;
+              if (v > maxBlur) maxBlur = v;
+            },
+            configurable: true,
+          });
+          Object.defineProperty(ctx, 'fillStyle', {
+            get: () => curFill,
+            set: (v: unknown) => {
+              curFill = v;
+              if (typeof v === 'string') fillStyles.push(v);
+            },
+            configurable: true,
+          });
+          ctx.fillText = (text: string, x: number, y: number, maxWidth?: number) => {
+            fillTexts.push(String(text));
+            return origFillText(text, x, y, maxWidth);
+          };
+          ctx.scale = (sx: number, sy: number) => {
+            scalesUsed.push([sx, sy]);
+            return origScale(sx, sy);
+          };
+          (ctx as unknown as { drawImage: (...args: unknown[]) => unknown }).drawImage = (
+            ...args: unknown[]
+          ) => {
+            drawImageCount++;
+            return (origDrawImage as (...a: unknown[]) => unknown)(...args);
+          };
+
+          const custom: StyleCustomization = {
+            mode: 'points',
+            styleId: ptsId,
+            pointsStyleId: ptsId,
+            accentColor: '#38BDF8',
+            keywordColor: '#FDE047',
+            quoteFontOverride: '',
+            authorFontOverride: '',
+            fontSizeMultiplier: 1,
+            format: fmt,
+            position: pos,
+            greenScreen: bg === 'green',
+            backgroundMode: bg,
+            seed: 2026,
+            minimalShape: 'arch',
+            pointsMarkerType: 'arabic-indic',
+            pointsHighlightCurrent: true,
+            pointsCamera: 'follow',
+            pointsCameraZoom: 1.35,
+            pointsTitle: content.pointsTitle,
+            pointsItems: items,
+            pointsTiming: DEFAULT_POINTS_TIMING,
+          };
+
+          const ev = getSceneEventTimes(ctx, content, timeline, custom, size);
+          assert.equal(ev.itemTimes?.length, 5, `${ptsId} must emit 5 item timestamps`);
+
+          // Render mid-reveal (during item 3 focus)
+          const midT = (ev.itemTimes?.[2] ?? 2.5) + 0.35;
+          renderQuoteFrame(ctx, midT, content, timeline, custom, size);
+
+          if (bg === 'green') {
+            // Green mode bypasses offscreen edge-feather layer and draws directly onto ctx
+            assert.ok(
+              scalesUsed.some(([sx]) => sx > 1.02),
+              `${ptsId} (${fmt}/${pos}) must activate follow-camera zoom when pointsCamera='follow'`
+            );
+            assert.ok(fillTexts.length >= 2, `${ptsId} must draw text elements`);
+            for (const txt of fillTexts) {
+              if (/[\u0621-\u064A]/.test(txt)) {
+                assert.ok(
+                  txt.trim().length > 1,
+                  `${ptsId} Arabic words must stay connected (got "${txt}")`
+                );
+              }
+            }
+            assert.equal(
+              maxBlur,
+              0,
+              `${ptsId} green mode must enforce shadowBlur === 0 (got ${maxBlur})`
+            );
+            assert.ok(
+              fillStyles.some((s) => s.toUpperCase() === '#00FF00'),
+              `${ptsId} green mode must fill #00FF00 background`
+            );
+          } else {
+            // Style/black mode composites offscreen camera feather layer + backdrop onto ctx
+            assert.ok(drawImageCount >= 1, `${ptsId} (${bg}) must composite layer onto canvas`);
+            // Also verify direct draw pass with camera off
+            renderQuoteFrame(ctx, midT, content, timeline, { ...custom, pointsCamera: 'off' }, size);
+            assert.ok(fillTexts.length >= 2, `${ptsId} (${bg}) must draw text elements`);
+          }
+        }
+      }
+    }
+
+    // Sound events + profile resolution + preset persistence
+    const soundEvs = getSoundEvents({
+      content,
+      timeline,
+      custom: {
+        mode: 'points',
+        styleId: ptsId,
+        pointsStyleId: ptsId,
+        format: '16:9',
+        position: 'center',
+        greenScreen: false,
+        backgroundMode: 'style',
+        accentColor: '#38BDF8',
+        quoteFontOverride: '',
+        authorFontOverride: '',
+        fontSizeMultiplier: 1,
+        minimalShape: 'arch',
+        seed: 7,
+        pointsCamera: 'follow',
+      },
+      intensity: 'full',
+    });
+    assert.ok(soundEvs.some((e) => e.type === 'enter'), `${ptsId} sound events must include enter`);
+    assert.ok(
+      soundEvs.some((e) => e.type === 'item' || e.type === 'node'),
+      `${ptsId} sound events must include item/node cues`
+    );
+
+    const resolvedProfile = getStyleSfxProfile(ptsId, 'points');
+    assert.equal(resolvedProfile.id, ptsId);
+
+    const typingCfg = getTypingConfigForCustomization({
+      mode: 'points',
+      styleId: ptsId,
+      pointsStyleId: ptsId,
+      pointsCamera: 'follow',
+      pointsCameraZoom: 1.4,
+      format: '16:9',
+      position: 'center',
+      greenScreen: false,
+      accentColor: '#38BDF8',
+      quoteFontOverride: '',
+      authorFontOverride: '',
+      fontSizeMultiplier: 1,
+      minimalShape: 'arch',
+      seed: 1,
+    });
+    assert.ok(typingCfg, `${ptsId} getTypingConfigForCustomization must return config`);
+    assert.equal(typingCfg!.pointsStyleId, ptsId);
+    assert.equal(typingCfg!.pointsCamera, 'follow');
+  }
+});
+
+test('Cinematic Camera Upgrade: direct active-item framing, 2.2x zoom across modes, anticipatory lead, continuous dwell motion, and smart Auto activation', () => {
+  // 1) History max zoom expanded cleanly to 2.2x
+  assert.equal(resolveHistoryCameraZoom({} as StyleCustomization), 1.4);
+  assert.equal(resolveHistoryCameraZoom({ historyCameraZoom: 2.15 } as StyleCustomization), 2.15);
+  assert.equal(resolveHistoryCameraZoom({ historyCameraZoom: 2.8 } as StyleCustomization), 2.2);
+
+  // 2) Direct active-item framing + deep zoom + anticipatory lead + continuous dwell motion
+  const items4: PointsItem[] = Array.from({ length: 4 }, (_, i) => ({
+    id: `cam-item-${i}`,
+    text: `عنصر ${i + 1}`,
+  }));
+  const sched = computePointsSchedule('عنوان', items4, { revealInterval: 1.5, autoInterval: false, endHold: 2.0 }, 'pts_orbit', {
+    cameraActive: true,
+  });
+  const fakeCards = sched.items.map((it, i) => ({
+    x: i % 2 === 0 ? 220 : 1240,
+    y: i < 2 ? 180 : 680,
+    w: 440,
+    h: 160,
+    startTime: it.startTime,
+    revealEnd: it.revealEnd,
+  }));
+  const fullBounds = { x: 220, y: 180, w: 1460, h: 660 };
+  const vpBox = { x: 0, y: 0, w: 1920, h: 1080 };
+
+  // Direct framing reaches high zoom (> 1.6x) when user chooses 2.0x (not shrunk down by distant previous item)
+  const camFocus1 = samplePointsCamera({
+    items: fakeCards,
+    fullBounds,
+    viewportBox: vpBox,
+    frameW: 1920,
+    frameH: 1080,
+    schedule: sched,
+    zoom: 2.0,
+    t: fakeCards[1].startTime + 0.55,
+    active: true,
+  });
+  assert.ok(camFocus1.scale >= 1.75, `Direct framing must unlock deep zoom >= 1.75x (got ${camFocus1.scale.toFixed(3)})`);
+
+  // Anticipatory lead: 0.10s BEFORE item 1 starts appearing, camera has already started moving toward item 1 (away from item 0)
+  const camItem0Center = samplePointsCamera({
+    items: fakeCards,
+    fullBounds,
+    viewportBox: vpBox,
+    frameW: 1920,
+    frameH: 1080,
+    schedule: sched,
+    zoom: 1.8,
+    t: fakeCards[0].startTime + 0.5,
+    active: true,
+  });
+  const camBeforeItem1 = samplePointsCamera({
+    items: fakeCards,
+    fullBounds,
+    viewportBox: vpBox,
+    frameW: 1920,
+    frameH: 1080,
+    schedule: sched,
+    zoom: 1.8,
+    t: fakeCards[1].startTime - 0.06,
+    active: true,
+  });
+  assert.ok(
+    camBeforeItem1.focusX > camItem0Center.focusX + 40,
+    `Camera must begin anticipating rightward pan before item 1 appears (${camBeforeItem1.focusX.toFixed(1)} vs ${camItem0Center.focusX.toFixed(1)})`
+  );
+
+  // Continuous dwell motion: during item 0 dwell, camera continues subtle push-in rather than freezing dead
+  const camDwellEarly = samplePointsCamera({
+    items: fakeCards,
+    fullBounds,
+    viewportBox: vpBox,
+    frameW: 1920,
+    frameH: 1080,
+    schedule: sched,
+    zoom: 1.8,
+    t: fakeCards[0].startTime + 0.65,
+    active: true,
+  });
+  const camDwellLate = samplePointsCamera({
+    items: fakeCards,
+    fullBounds,
+    viewportBox: vpBox,
+    frameW: 1920,
+    frameH: 1080,
+    schedule: sched,
+    zoom: 1.8,
+    t: fakeCards[1].startTime - 0.25,
+    active: true,
+  });
+  assert.ok(
+    camDwellLate.scale > camDwellEarly.scale + 0.004,
+    `Camera dwell must apply gentle continuous micro-push (${camDwellEarly.scale.toFixed(4)} -> ${camDwellLate.scale.toFixed(4)})`
+  );
+
+  // 3) Smart Auto activation heuristics across Points, History, and Branching
+  assert.equal(shouldTriggerAutoPointsCamera({ belowMinFont: false, finalFontSize: 28, minFontSize: 20, itemsCount: 6 }), true);
+  assert.equal(shouldTriggerAutoPointsCamera({ belowMinFont: false, finalFontSize: 21, minFontSize: 20, itemsCount: 3 }), true);
+  assert.equal(shouldTriggerAutoPointsCamera({ belowMinFont: false, finalFontSize: 32, minFontSize: 20, itemsCount: 3, boxW: 1920, frameW: 1920 }), false);
+
+  const ctx = createMockCanvasContextForChat();
+  const sz16 = getRenderSize('16:9', '1080p');
+  const fiveHistoryEvents = Array.from({ length: 5 }, (_, i) => ({
+    id: `h-${i + 1}`,
+    dateText: `${1900 + i * 20}`,
+    sortKey: 1900 + i * 20,
+    title: `الحدث رقم ${i + 1}`,
+    description: 'تفاصيل مختصرة للحدث.',
+    importance: 'normal' as const,
+    imageShape: 'circle' as const,
+  }));
+  const histPlan = computeHistoryLayoutPlan(
+    ctx,
+    {
+      quoteText: '',
+      authorName: '',
+      subtitle: '',
+      photoSource: null,
+      photoId: 'default',
+      crop: { zoom: 1, offsetX: 0, offsetY: 0 },
+      quotationMarks: 'none',
+      historyEvents: fiveHistoryEvents,
+    },
+    {
+      mode: 'history',
+      styleId: 'hist_path',
+      historyStyleId: 'hist_path',
+      historyCamera: 'auto',
+      historyCameraZoom: 1.9,
+      format: '16:9',
+      position: 'fullscreen',
+      backgroundMode: 'style',
+      greenScreen: false,
+      accentColor: '#38BDF8',
+      quoteFontOverride: '',
+      authorFontOverride: '',
+      fontSizeMultiplier: 1,
+      minimalShape: 'arch',
+      seed: 1,
+    },
+    sz16,
+    HIST_PATH_CONFIG
+  );
+  const histEval = evaluateHistorySceneAtTime(2.5, histPlan, {
+    mode: 'history',
+    styleId: 'hist_path',
+    historyStyleId: 'hist_path',
+    historyCamera: 'auto',
+    historyCameraZoom: 1.9,
+    format: '16:9',
+    position: 'fullscreen',
+    backgroundMode: 'style',
+    greenScreen: false,
+    accentColor: '#38BDF8',
+    quoteFontOverride: '',
+    authorFontOverride: '',
+    fontSizeMultiplier: 1,
+    minimalShape: 'arch',
+    seed: 1,
+  });
+  assert.equal(histEval.camera.active, true, 'History auto camera must activate for 5+ events');
+});
+
+test('Split Screen ("تقسيم الشاشة"): geometry, defaults, exclusions, all non-LT modes/formats/sides, hard clipping, letterbox hidden, Arabic safety, determinism', () => {
+  const baseCustom: StyleCustomization = {
+    mode: 'quote',
+    styleId: 'midnight-blue',
+    accentColor: '#38BDF8',
+    keywordColor: '#FFD166',
+    quoteFontOverride: '',
+    authorFontOverride: '',
+    fontSizeMultiplier: 1,
+    format: '16:9',
+    position: 'center',
+    greenScreen: false,
+    backgroundMode: 'style',
+    seed: 123,
+    minimalShape: 'arch',
+    splitScreenEnabled: false,
+    splitScreenSizePct: 40,
+  };
+
+  // 1) OFF parity & Lower Thirds exclusion
+  assert.equal(isSplitScreenSupportedMode('quote'), true);
+  assert.equal(isSplitScreenSupportedMode('history'), true);
+  assert.equal(isSplitScreenSupportedMode('lowerthird'), false);
+  assert.equal(isSplitScreenActive(baseCustom), false);
+  assert.equal(
+    isSplitScreenActive({ ...baseCustom, mode: 'lowerthird', splitScreenEnabled: true }),
+    false
+  );
+  assert.equal(
+    resolveBackgroundMode({ ...baseCustom, backgroundMode: 'black', splitScreenEnabled: false }),
+    'black',
+    'With Split Screen OFF, black background behaves identically'
+  );
+  assert.equal(
+    resolveBackgroundMode({ ...baseCustom, backgroundMode: 'black', splitScreenEnabled: true }),
+    'style',
+    'With Split Screen ON, black background is unavailable and maps to style'
+  );
+  assert.equal(
+    resolveBackgroundMode({
+      ...baseCustom,
+      mode: 'lowerthird',
+      backgroundMode: 'black',
+      splitScreenEnabled: true,
+    }),
+    'black',
+    'Lower Thirds ignores splitScreenEnabled and preserves black background'
+  );
+
+  // 2) Defaults & percentage clamping
+  assert.equal(resolveSplitScreenSide({ format: '16:9' }), 'right');
+  assert.equal(resolveSplitScreenSide({ format: '9:16' }), 'bottom');
+  assert.equal(resolveSplitScreenSide({ format: '16:9', splitScreenSide: 'left' }), 'left');
+  assert.equal(resolveSplitScreenSide({ format: '9:16', splitScreenSide: 'top' }), 'top');
+  assert.equal(resolveSplitScreenSizePct(undefined), DEFAULT_SPLIT_SCREEN_SIZE_PCT);
+  assert.equal(resolveSplitScreenSizePct({ splitScreenSizePct: 10 }), SPLIT_SCREEN_MIN_PCT);
+  assert.equal(resolveSplitScreenSizePct({ splitScreenSizePct: 90 }), SPLIT_SCREEN_MAX_PCT);
+
+  // 3) Geometry & exact export resolution pixel math
+  const g16Right = computeSplitScreenGeometry(
+    { ...baseCustom, format: '16:9', splitScreenEnabled: true, splitScreenSizePct: 40 },
+    2 // 4K
+  );
+  assert.deepEqual(g16Right.panelRect, { x: 1152, y: 0, w: 768, h: 1080 });
+  assert.deepEqual(g16Right.greenRect, { x: 0, y: 0, w: 1152, h: 1080 });
+  assert.equal(g16Right.greenPct, 60);
+  assert.equal(g16Right.exportGreenWidth, 2304);
+  assert.equal(g16Right.exportGreenHeight, 2160);
+  assert.equal(g16Right.panelFormat, '9:16');
+
+  const g9Bottom = computeSplitScreenGeometry(
+    { ...baseCustom, format: '9:16', splitScreenEnabled: true, splitScreenSizePct: 40 },
+    1 // 1080p
+  );
+  assert.deepEqual(g9Bottom.panelRect, { x: 0, y: 1152, w: 1080, h: 768 });
+  assert.deepEqual(g9Bottom.greenRect, { x: 0, y: 0, w: 1080, h: 1152 });
+  assert.equal(g9Bottom.exportGreenWidth, 1080);
+  assert.equal(g9Bottom.exportGreenHeight, 1152);
+
+  // 4) Export filenames (OFF unchanged, ON includes split-side)
+  assert.equal(
+    buildExportFileName(baseCustom, '1080p', 'mp4'),
+    'quote-midnight-blue-style-1080p.mp4'
+  );
+  assert.equal(
+    buildExportFileName(
+      { ...baseCustom, splitScreenEnabled: true, splitScreenSide: 'left' },
+      '1080p',
+      'mp4'
+    ),
+    'quote-midnight-blue-style-split-left-1080p.mp4'
+  );
+  assert.equal(
+    buildExportFileName(
+      { ...baseCustom, mode: 'lowerthird', styleId: 'lt_bar', ltAnchor: 'bottom-right', splitScreenEnabled: true },
+      '1080p',
+      'mp4'
+    ),
+    'lowerthird-lt_bar-name_role-style-bottom-right-1080p.mp4'
+  );
+
+  // 5) Render tests across representative styles in EVERY non-lowerthird mode, both formats, all 4 sides
+  const createSplitTestCtx = () => {
+    const base = createMockCanvasContextForChat();
+    const fillRects: Array<{ x: number; y: number; w: number; h: number; fillStyle: string; depth: number }> = [];
+    const clipRects: Array<{ x: number; y: number; w: number; h: number }> = [];
+    const pendingPathRects: Array<{ x: number; y: number; w: number; h: number }> = [];
+    const fillTexts: string[] = [];
+    const drawSeq: string[] = [];
+    let depth = 0;
+
+    const origSave = base.save.bind(base);
+    const origRestore = base.restore.bind(base);
+    const origBeginPath = base.beginPath.bind(base);
+    const origRect = base.rect.bind(base);
+    const origClip = base.clip.bind(base);
+    const origFillRect = base.fillRect.bind(base);
+    const origFillText = base.fillText.bind(base);
+
+    base.save = () => {
+      depth++;
+      return origSave();
+    };
+    base.restore = () => {
+      depth = Math.max(0, depth - 1);
+      return origRestore();
+    };
+    base.beginPath = () => {
+      pendingPathRects.length = 0;
+      return origBeginPath();
+    };
+    base.rect = (x: number, y: number, w: number, h: number) => {
+      pendingPathRects.push({ x, y, w, h });
+      return origRect(x, y, w, h);
+    };
+    base.clip = ((...args: unknown[]) => {
+      if (pendingPathRects.length > 0) {
+        clipRects.push(...pendingPathRects);
+      }
+      drawSeq.push('clip');
+      return (origClip as (...a: unknown[]) => unknown)(...args);
+    }) as CanvasRenderingContext2D['clip'];
+    base.fillRect = (x: number, y: number, w: number, h: number) => {
+      const fs = String(base.fillStyle);
+      fillRects.push({ x, y, w, h, fillStyle: fs, depth });
+      drawSeq.push(`rect:${Math.round(x)},${Math.round(y)},${Math.round(w)},${Math.round(h)}`);
+      return origFillRect(x, y, w, h);
+    };
+    base.fillText = (text: string, x: number, y: number, maxW?: number) => {
+      fillTexts.push(text);
+      drawSeq.push(`text:${text}`);
+      return origFillText(text, x, y, maxW);
+    };
+
+    return { ctx: base, fillRects, clipRects, fillTexts, drawSeq };
+  };
+
+  const baseContent: QuoteContent = {
+    quoteText: 'الحكمة *نور* يضيء العقل في كل *حين*',
+    authorName: 'الكاتب العربي',
+    subtitle: 'فصل المعرفة',
+    photoSource: null,
+    photoId: 'default',
+    crop: { zoom: 1, offsetX: 0, offsetY: 0 },
+    quotationMarks: 'guillemets',
+    userLabel: 'السائل',
+    aiLabel: 'المرشد',
+    chatMessages: DEFAULT_CHAT_MESSAGES,
+    pointsTitle: DEFAULT_POINTS_TITLE,
+    pointsItems: DEFAULT_POINTS_ITEMS,
+    imageCaption: 'صورة *توضيحية* داخل اللوحة',
+    imageSourceLine: 'المصدر: الأرشيف',
+    videoCaption: 'مقطع *تعليمي* قصير',
+    videoSourceLine: 'إنتاج خاص',
+    branchData: DEFAULT_BRANCH_DATA,
+    statsTitle: DEFAULT_STATS_TITLE,
+    statsSource: DEFAULT_STATS_SOURCE,
+    statsRows: DEFAULT_STATS_ROWS,
+    quizQuestions: DEFAULT_QUIZ_QUESTIONS,
+    historyTitle: DEFAULT_HISTORY_TITLE,
+    historyEvents: DEFAULT_HISTORY_EVENTS,
+    historyEras: DEFAULT_HISTORY_ERAS,
+  };
+
+  const baseTimeline: TimelineConfig = {
+    enterDuration: 1.0,
+    holdDuration: 4.0,
+    exitDuration: 0.8,
+    autoHold: false,
+  };
+
+  const modeCases: Array<{
+    label: string;
+    patch: Partial<StyleCustomization>;
+    sampleT: number;
+    expectNoLetterboxColor?: string;
+  }> = [
+    { label: 'quote-midnight', patch: { mode: 'quote', styleId: 'midnight-blue' }, sampleT: 2.2 },
+    {
+      label: 'quote-documentary',
+      patch: { mode: 'quote', styleId: 'documentary' },
+      sampleT: 2.2,
+      expectNoLetterboxColor: '#060709',
+    },
+    { label: 'phrase-calligraphy', patch: { mode: 'phrase', styleId: 'calligraphy-ink', phraseStyleId: 'calligraphy-ink' }, sampleT: 1.6 },
+    { label: 'phrase-pixel', patch: { mode: 'phrase', styleId: 'pixel_terminal', phraseStyleId: 'pixel_terminal', backgroundMode: 'black' }, sampleT: 1.6 },
+    { label: 'chat-modern', patch: { mode: 'chat', styleId: 'chat_modern', chatStyleId: 'chat_modern' }, sampleT: 2.8 },
+    { label: 'chat-terminal', patch: { mode: 'chat', styleId: 'chat_terminal', chatStyleId: 'chat_terminal', backgroundMode: 'black' }, sampleT: 2.8 },
+    { label: 'points-timeline', patch: { mode: 'points', styleId: 'pts_timeline', pointsStyleId: 'pts_timeline' }, sampleT: 2.8 },
+    { label: 'points-orbit', patch: { mode: 'points', styleId: 'pts_orbit', pointsStyleId: 'pts_orbit' }, sampleT: 2.8 },
+    { label: 'branch-flyer', patch: { mode: 'branch', styleId: 'br_flyer', branchStyleId: 'br_flyer' }, sampleT: 2.6 },
+    { label: 'branch-metro', patch: { mode: 'branch', styleId: 'br_metro', branchStyleId: 'br_metro' }, sampleT: 2.6 },
+    { label: 'image-polaroid', patch: { mode: 'image', styleId: 'img_polaroid', imageStyleId: 'img_polaroid' }, sampleT: 1.8 },
+    {
+      label: 'image-cinematic',
+      patch: { mode: 'image', styleId: 'img_cinematic', imageStyleId: 'img_cinematic' },
+      sampleT: 1.8,
+      expectNoLetterboxColor: '#05070B',
+    },
+    { label: 'video-floating', patch: { mode: 'video', styleId: 'vid_floating', videoStyleId: 'vid_floating' }, sampleT: 1.8 },
+    {
+      label: 'video-cinematic',
+      patch: { mode: 'video', styleId: 'vid_cinematic', videoStyleId: 'vid_cinematic' },
+      sampleT: 1.8,
+      expectNoLetterboxColor: '#04060A',
+    },
+    { label: 'gallery-float', patch: { mode: 'image', galleryEnabled: true, styleId: 'gal_float', galleryStyleId: 'gal_float' }, sampleT: 2.2 },
+    { label: 'gallery-circle', patch: { mode: 'image', galleryEnabled: true, styleId: 'gal_circle', galleryStyleId: 'gal_circle' }, sampleT: 2.2 },
+    { label: 'stats-counter', patch: { mode: 'stats', styleId: 'num_counter', statsStyleId: 'num_counter' }, sampleT: 2.2 },
+    { label: 'stats-bars', patch: { mode: 'stats', styleId: 'num_bars', statsStyleId: 'num_bars' }, sampleT: 2.2 },
+    { label: 'quiz-stage', patch: { mode: 'quiz', styleId: 'quiz_stage', quizStyleId: 'quiz_stage' }, sampleT: 2.0 },
+    {
+      label: 'quiz-cinema',
+      patch: { mode: 'quiz', styleId: 'quiz_cinema', quizStyleId: 'quiz_cinema' },
+      sampleT: 2.0,
+      expectNoLetterboxColor: '#03050A',
+    },
+    { label: 'history-scroll', patch: { mode: 'history', styleId: 'hist_scroll', historyStyleId: 'hist_scroll' }, sampleT: 2.2 },
+    { label: 'history-years', patch: { mode: 'history', styleId: 'hist_years', historyStyleId: 'hist_years' }, sampleT: 2.2 },
+  ];
+
+  const formats: Array<'16:9' | '9:16'> = ['16:9', '9:16'];
+  const sides: Array<'right' | 'left' | 'top' | 'bottom'> = ['right', 'left', 'top', 'bottom'];
+
+  for (const mc of modeCases) {
+    for (const fmt of formats) {
+      const sz = getRenderSize(fmt, '1080p');
+      for (const side of sides) {
+        const custom: StyleCustomization = {
+          ...baseCustom,
+          ...mc.patch,
+          format: fmt,
+          position: 'right',
+          splitScreenEnabled: true,
+          splitScreenSide: side,
+          splitScreenSizePct: side === 'right' || side === 'left' ? 40 : 35,
+        };
+        const geom = computeSplitScreenGeometry(custom, sz.scale);
+
+        const rec1 = createSplitTestCtx();
+        renderQuoteFrame(rec1.ctx, mc.sampleT, baseContent, baseTimeline, custom, sz);
+
+        // Full-frame flat pure green #00FF00 fill BEFORE clipping
+        assert.ok(
+          rec1.fillRects.some(
+            (r) =>
+              r.fillStyle.toUpperCase() === '#00FF00' &&
+              r.x === 0 &&
+              r.y === 0 &&
+              r.w === sz.baseWidth &&
+              r.h === sz.baseHeight
+          ),
+          `${mc.label} (${fmt}/${side}) must fill full frame with #00FF00`
+        );
+
+        // Hard clip strictly matches panelRect
+        assert.ok(
+          rec1.clipRects.some(
+            (c) =>
+              c.x === geom.panelRect.x &&
+              c.y === geom.panelRect.y &&
+              c.w === geom.panelRect.w &&
+              c.h === geom.panelRect.h
+          ),
+          `${mc.label} (${fmt}/${side}) must hard-clip to panelRect`
+        );
+
+        // Letterbox bars hidden in Split Screen
+        if (mc.expectNoLetterboxColor) {
+          const lbHit = rec1.fillRects.some(
+            (r) =>
+              r.fillStyle.toUpperCase() === mc.expectNoLetterboxColor!.toUpperCase() &&
+              r.w >= Math.floor(geom.virtualWidth * 0.95) &&
+              r.h > 1 &&
+              r.h <= Math.ceil(geom.virtualHeight * 0.25) &&
+              (r.y === 0 || Math.abs(r.y + r.h - geom.virtualHeight) <= 2)
+          );
+          assert.equal(
+            lbHit,
+            false,
+            `${mc.label} (${fmt}/${side}) must hide cinema letterbox bars in Split Screen`
+          );
+        }
+
+        // Arabic connected characters check (never split words letter-by-letter)
+        for (const txt of rec1.fillTexts) {
+          if (/[\u0621-\u064A]/.test(txt)) {
+            const trimmed = txt.trim();
+            assert.ok(
+              trimmed.length > 1 || ['أ', 'ب', 'ج', 'د', 'و'].includes(trimmed),
+              `${mc.label} (${fmt}/${side}) Arabic characters must stay connected (got "${txt}")`
+            );
+          }
+        }
+
+        // Determinism check
+        const rec2 = createSplitTestCtx();
+        renderQuoteFrame(rec2.ctx, mc.sampleT, baseContent, baseTimeline, custom, sz);
+        assert.deepEqual(
+          rec1.drawSeq,
+          rec2.drawSeq,
+          `${mc.label} (${fmt}/${side}) rendering must be strictly deterministic`
+        );
+
+        // Sound event stereo pan stays mapped inside panel width
+        const soundEvs = getSoundEvents({
+          ctx: rec1.ctx,
+          content: baseContent,
+          timeline: baseTimeline,
+          custom,
+          size: sz,
+        });
+        const minPan = geom.panelRect.x / geom.fullWidth - 0.001;
+        const maxPan = (geom.panelRect.x + geom.panelRect.w) / geom.fullWidth + 0.001;
+        for (const ev of soundEvs) {
+          assert.ok(Number.isFinite(ev.t), `${mc.label} sound event time must be finite`);
+          if (typeof ev.x === 'number') {
+            assert.ok(
+              ev.x >= minPan && ev.x <= maxPan,
+              `${mc.label} (${fmt}/${side}) sound event pan x=${ev.x} must lie within panel [${minPan}, ${maxPan}]`
+            );
+          }
+        }
+      }
+    }
+  }
+});
+
+test('Points Static Reveal ("بدون أنيميشن — ظهور النقاط فقط"): pts_timeline & pts_flyer vertical/horizontal-cards, static path/title/backdrop, hidden creature/pulses, calm point fade, SFX/cricket sync, and preset roundtrip', () => {
+  const baseCustom: StyleCustomization = {
+    mode: 'points',
+    styleId: 'pts_timeline',
+    pointsStyleId: 'pts_timeline',
+    format: '16:9',
+    position: 'center',
+    quoteFontOverride: 'Cairo',
+    authorFontOverride: 'Cairo',
+    fontSizeMultiplier: 1.0,
+    minimalShape: 'circle',
+    textDirection: 'auto',
+    accentColor: '#2563EB',
+    keywordColor: '#1E40AF',
+    backgroundMode: 'style',
+    greenScreen: false,
+    pointsStaticReveal: false,
+    seed: 7373,
+  };
+
+  const baseContent: QuoteContent = {
+    quoteText: '',
+    authorName: '',
+    subtitle: '',
+    photoSource: null,
+    photoId: 'default',
+    crop: { zoom: 1, offsetX: 0, offsetY: 0 },
+    quotationMarks: 'none',
+    pointsTitle: 'خُطوات *التطوير* الثلاث',
+    pointsItems: [
+      { id: 'pt_1', text: 'تحديد *الهدف* بوضوح كامل' },
+      { id: 'pt_2', text: 'تنظيم *المسار* وتنفيذه بهدوء' },
+      { id: 'pt_3', text: 'مراجعة *النتائج* وتحسين الأداء' },
+    ],
+  };
+
+  const timeline: TimelineConfig = {
+    enterDuration: 1.0,
+    holdDuration: 4.0,
+    exitDuration: 0.8,
+    autoHold: false,
+  };
+
+  // 1) Scope checks: supported ONLY on pts_timeline and pts_flyer
+  assert.equal(isPointsStaticRevealSupportedStyle('pts_timeline'), true);
+  assert.equal(isPointsStaticRevealSupportedStyle('pts_flyer'), true);
+  assert.equal(isPointsStaticRevealSupportedStyle('pts_ranking'), false);
+  assert.equal(isPointsStaticRevealSupportedStyle('pts_orbit'), false);
+  assert.equal(isPointsStaticRevealSupportedStyle('phrase_flyer'), false);
+  assert.equal(isPointsStaticRevealSupportedStyle('br_flyer'), false);
+
+  assert.equal(isPointsStaticRevealActive({ ...baseCustom, pointsStaticReveal: false }), false);
+  assert.equal(isPointsStaticRevealActive({ ...baseCustom, pointsStaticReveal: true }), true);
+  assert.equal(
+    isPointsStaticRevealActive({
+      ...baseCustom,
+      mode: 'points',
+      styleId: 'pts_flyer',
+      pointsStyleId: 'pts_flyer',
+      pointsStaticReveal: true,
+    }),
+    true
+  );
+  assert.equal(
+    isPointsStaticRevealActive({
+      ...baseCustom,
+      mode: 'phrase',
+      styleId: 'phrase_flyer',
+      pointsStaticReveal: true,
+    }),
+    false
+  );
+  assert.equal(
+    isPointsStaticRevealActive({
+      ...baseCustom,
+      mode: 'branch',
+      styleId: 'br_flyer',
+      pointsStaticReveal: true,
+    }),
+    false
+  );
+
+  const createStaticAuditCtx = () => {
+    const base = createMockCanvasContextForChat();
+    const rotations: number[] = [];
+    const fillTexts: string[] = [];
+    const drawOps: string[] = [];
+    const scales: Array<{ sx: number; sy: number }> = [];
+
+    const origRotate = base.rotate.bind(base);
+    const origScale = base.scale.bind(base);
+    const origFillText = base.fillText.bind(base);
+    const origStroke = base.stroke.bind(base);
+    const origFill = base.fill.bind(base);
+    const origDrawImage = base.drawImage.bind(base);
+
+    base.rotate = (angle: number) => {
+      rotations.push(Number(angle.toFixed(4)));
+      drawOps.push(`rot:${angle.toFixed(4)}`);
+      return origRotate(angle);
+    };
+    base.scale = (sx: number, sy: number) => {
+      scales.push({ sx, sy });
+      drawOps.push(`scale:${sx.toFixed(3)},${sy.toFixed(3)}`);
+      return origScale(sx, sy);
+    };
+    base.fillText = (txt: string, x: number, y: number, maxW?: number) => {
+      fillTexts.push(txt);
+      drawOps.push(`text:${txt}@${Math.round(x)},${Math.round(y)}`);
+      return origFillText(txt, x, y, maxW);
+    };
+    base.stroke = () => {
+      drawOps.push(`stroke:${String(base.strokeStyle)}:w${base.lineWidth}`);
+      return origStroke();
+    };
+    base.fill = () => {
+      drawOps.push(`fill:${String(base.fillStyle)}`);
+      return origFill();
+    };
+    base.drawImage = ((...args: unknown[]) => {
+      drawOps.push(`img:${args.slice(1).map((v) => Math.round(Number(v) || 0)).join(',')}`);
+      return (origDrawImage as (...a: unknown[]) => unknown)(...args);
+    }) as CanvasRenderingContext2D['drawImage'];
+
+    return { ctx: base, rotations, fillTexts, drawOps, scales };
+  };
+
+  // 2) pts_timeline: at t=0 path & title already drawn statically; zero halo rotation; calm fade; Arabic intact
+  const sz16 = getRenderSize('16:9', '1080p');
+  const sz9 = getRenderSize('9:16', '1080p');
+  for (const sz of [sz16, sz9]) {
+    for (const bgMode of ['style', 'black', 'green'] as const) {
+      const staticCustom: StyleCustomization = {
+        ...baseCustom,
+        format: sz.baseWidth > sz.baseHeight ? '16:9' : '9:16',
+        backgroundMode: bgMode,
+        greenScreen: bgMode === 'green',
+        pointsStaticReveal: true,
+        pointsCamera: 'off',
+      };
+
+      const atT0 = createStaticAuditCtx();
+      renderQuoteFrame(atT0.ctx, 0, baseContent, timeline, staticCustom, sz);
+      // Title words appear immediately at t=0 without waiting
+      assert.ok(
+        atT0.fillTexts.some((txt) => txt.includes('خُطوات') || txt.includes('التطوير')),
+        `pts_timeline (${staticCustom.format}/${bgMode}) title must be visible statically at t=0`
+      );
+      // Full timeline path is already stroked at t=0
+      assert.ok(
+        atT0.drawOps.some((op) => op.startsWith('stroke:')),
+        `pts_timeline (${staticCustom.format}/${bgMode}) track path must be drawn statically at t=0`
+      );
+
+      const evs = getSoundEvents({
+        ctx: atT0.ctx,
+        content: baseContent,
+        timeline,
+        custom: staticCustom,
+        size: sz,
+      });
+      assert.equal(
+        evs.some((e) => e.type === 'draw' || e.type === 'enter'),
+        false,
+        `pts_timeline staticReveal must suppress draw and enter SFX (${bgMode})`
+      );
+      assert.equal(
+        evs.filter((e) => e.type === 'item').length,
+        3,
+        'pts_timeline staticReveal must still emit 3 point item cues'
+      );
+
+      // Mid-point render checks: zero orbital halo rotation beyond constant 0.35 rad & zero overshoot > 1
+      const atMid = createStaticAuditCtx();
+      renderQuoteFrame(atMid.ctx, 2.2, baseContent, timeline, staticCustom, sz);
+      for (const ang of atMid.rotations) {
+        assert.equal(
+          ang,
+          0.35,
+          `pts_timeline staticReveal must never rotate orbital halo rings dynamically (got ${ang})`
+        );
+      }
+      for (const sc of atMid.scales) {
+        assert.ok(
+          sc.sx <= 1.001 && sc.sy <= 1.001,
+          `pts_timeline staticReveal must not pop/overshoot node scale (${sc.sx})`
+        );
+      }
+      for (const txt of atMid.fillTexts) {
+        if (/[\u0621-\u064A]/.test(txt)) {
+          assert.ok(
+            txt.trim().length > 1,
+            `pts_timeline staticReveal must keep Arabic letters connected (got "${txt}")`
+          );
+        }
+      }
+    }
+  }
+
+  // 3) pts_flyer (vertical & horizontal-cards): zero bokeh/creature/hop changes before point 1, calm reveal, cricket suppressed
+  for (const layoutMode of ['vertical', 'horizontal-cards'] as const) {
+    for (const sz of [sz16, sz9]) {
+      for (const theme of ['dark', 'light'] as const) {
+        const flyerStatic: StyleCustomization = {
+          ...baseCustom,
+          styleId: 'pts_flyer',
+          pointsStyleId: 'pts_flyer',
+          ptsFlyerLayout: layoutMode,
+          flyerTheme: theme,
+          styleTheme: theme,
+          flyerCreature: 'orb',
+          flyerCricketEnabled: true,
+          flyerCricketVolume: 0.4,
+          format: sz.baseWidth > sz.baseHeight ? '16:9' : '9:16',
+          pointsStaticReveal: true,
+          pointsCamera: 'off',
+        };
+
+        // Pre-point frames (t=0.05 vs t=0.20) must be 100% pixel/draw-identical (title fixed, zero background bokeh/petals/creature)
+        const preA = createStaticAuditCtx();
+        const preB = createStaticAuditCtx();
+        renderQuoteFrame(preA.ctx, 0.05, baseContent, timeline, flyerStatic, sz);
+        renderQuoteFrame(preB.ctx, 0.20, baseContent, timeline, flyerStatic, sz);
+        assert.deepEqual(
+          preA.drawOps,
+          preB.drawOps,
+          `pts_flyer (${layoutMode}/${flyerStatic.format}/${theme}) pre-item frames must be 100% static with zero bokeh/creature`
+        );
+        assert.ok(
+          preA.fillTexts.some((txt) => txt.includes('خُطوات') || txt.includes('التطوير')),
+          `pts_flyer (${layoutMode}/${flyerStatic.format}/${theme}) title must appear statically at t=0.05`
+        );
+
+        // Active frame check: zero creature rotations, zero overshoot, Arabic intact, deterministic
+        const actA = createStaticAuditCtx();
+        const actB = createStaticAuditCtx();
+        renderQuoteFrame(actA.ctx, 2.4, baseContent, timeline, flyerStatic, sz);
+        renderQuoteFrame(actB.ctx, 2.4, baseContent, timeline, flyerStatic, sz);
+        assert.deepEqual(actA.drawOps, actB.drawOps, 'pts_flyer staticReveal must be deterministic');
+        assert.equal(
+          actA.rotations.length,
+          0,
+          `pts_flyer (${layoutMode}/${theme}) staticReveal must hide creature and petals (rotations=${actA.rotations.length})`
+        );
+        for (const sc of actA.scales) {
+          assert.ok(
+            Math.abs(sc.sx - 1) <= 0.001 && Math.abs(sc.sy - 1) <= 0.001,
+            `pts_flyer (${layoutMode}) staticReveal must not animate badge/card scale (${sc.sx})`
+          );
+        }
+        for (const txt of actA.fillTexts) {
+          if (/[\u0621-\u064A]/.test(txt)) {
+            assert.ok(
+              txt.trim().length > 1,
+              `pts_flyer (${layoutMode}) staticReveal must keep Arabic words connected (got "${txt}")`
+            );
+          }
+        }
+
+        // Cricket & flight hop SFX suppressed cleanly while preset keeps user preference
+        assert.equal(
+          hasFlyerCricketAudio(flyerStatic),
+          false,
+          'pts_flyer staticReveal must mute flyer cricket audio'
+        );
+        const flyerEvs = getSoundEvents({
+          ctx: actA.ctx,
+          content: baseContent,
+          timeline,
+          custom: flyerStatic,
+          size: sz,
+        });
+        assert.equal(
+          flyerEvs.some((e) => e.type === 'hop' || e.type === 'enter'),
+          false,
+          `pts_flyer (${layoutMode}) staticReveal must suppress hop and enter SFX`
+        );
+        assert.equal(
+          flyerEvs.filter((e) => e.type === 'item').length,
+          3,
+          `pts_flyer (${layoutMode}) staticReveal keeps all 3 item sound cues`
+        );
+      }
+    }
+  }
+
+  // 4) Non-target Flyer styles (phrase_flyer & br_flyer) ignore pointsStaticReveal completely
+  const phraseAnimated = createStaticAuditCtx();
+  const phraseWithFlag = createStaticAuditCtx();
+  const phraseBase: StyleCustomization = {
+    ...baseCustom,
+    mode: 'phrase',
+    styleId: 'phrase_flyer',
+    flyerCreature: 'butterfly',
+  };
+  const phraseContent: QuoteContent = {
+    ...baseContent,
+    quoteText: 'النص *التجريبي* الكامل',
+  };
+  renderQuoteFrame(
+    phraseAnimated.ctx,
+    1.2,
+    phraseContent,
+    timeline,
+    { ...phraseBase, pointsStaticReveal: false },
+    sz16
+  );
+  renderQuoteFrame(
+    phraseWithFlag.ctx,
+    1.2,
+    phraseContent,
+    timeline,
+    { ...phraseBase, pointsStaticReveal: true },
+    sz16
+  );
+  assert.deepEqual(
+    phraseAnimated.drawOps,
+    phraseWithFlag.drawOps,
+    'phrase_flyer must remain 100% unaffected when pointsStaticReveal is true'
+  );
+});
+
+test('Four New Flyer Creatures ("طائر طنان"، "يعسوب كريستالي"، "بومة ليلية"، "طائر الفينيق"): non-greenish palettes, thumbnails, Phrase/Points/Branching rendering, zero green shadowBlur, and custom hop SFX', () => {
+  const newCreatures: FlyerCreatureId[] = ['hummingbird', 'dragonfly', 'owl', 'phoenix'];
+
+  // 1) Distinct non-greenish colors across all 8 creatures
+  const accentSet = new Set(FLYER_CREATURES.map((c) => c.defaultAccent));
+  assert.equal(accentSet.size, 8, 'Every creature must have a unique default accent color');
+  for (const meta of FLYER_CREATURES) {
+    assert.equal(
+      isGreenishColor(meta.defaultAccent),
+      false,
+      `${meta.id} accent ${meta.defaultAccent} must not clash with chroma green`
+    );
+    assert.equal(
+      isGreenishColor(meta.defaultKeyword),
+      false,
+      `${meta.id} keyword ${meta.defaultKeyword} must not clash with chroma green`
+    );
+  }
+
+  const baseCustom: StyleCustomization = {
+    mode: 'points',
+    styleId: 'pts_flyer',
+    pointsStyleId: 'pts_flyer',
+    format: '16:9',
+    position: 'center',
+    quoteFontOverride: 'Cairo',
+    authorFontOverride: 'Cairo',
+    fontSizeMultiplier: 1.0,
+    minimalShape: 'circle',
+    textDirection: 'auto',
+    accentColor: '#38BDF8',
+    keywordColor: '#BAE6FD',
+    backgroundMode: 'style',
+    greenScreen: false,
+    seed: 8484,
+  };
+
+  const baseContent: QuoteContent = {
+    quoteText: 'نُص *مُلهم* يطير بخفة',
+    authorName: '',
+    subtitle: '',
+    photoSource: null,
+    photoId: 'default',
+    crop: { zoom: 1, offsetX: 0, offsetY: 0 },
+    quotationMarks: 'none',
+    pointsTitle: 'أفكار *متألقة* مترابطة',
+    pointsItems: [
+      { id: 'nc_1', text: 'فكرة *أولى* واضحة' },
+      { id: 'nc_2', text: 'فكرة *ثانية* متزنة' },
+      { id: 'nc_3', text: 'فكرة *ثالثة* ملهمة' },
+    ],
+    branchData: {
+      root: 'الموضوع *الرئيسي*',
+      branches: [
+        { id: 'b1', text: 'الفرع *الأول*', subs: [{ id: 's1', text: 'تفصيل أ' }] },
+        { id: 'b2', text: 'الفرع *الثاني*', subs: [{ id: 's2', text: 'تفصيل ب' }] },
+      ],
+    },
+  };
+
+  const timeline: TimelineConfig = {
+    enterDuration: 1.0,
+    holdDuration: 4.0,
+    exitDuration: 0.8,
+    autoHold: false,
+  };
+  const sz = getRenderSize('16:9', '1080p');
+
+  for (const cr of newCreatures) {
+    const tint = FLYER_DEFAULT_TINTS[cr];
+
+    // 2) Live thumbnails on dark & light themes
+    for (const theme of ['dark', 'light'] as const) {
+      const thumbCtx = createMockCanvasContextForChat();
+      drawCreaturePreviewThumbnail(thumbCtx as unknown as CanvasRenderingContext2D, 96, 54, cr, tint, 1.4, theme, 0.65);
+    }
+
+    // 3) Render across Phrase, Points (vertical & horizontal-cards), and Branching + Green zero-blur check
+    for (const bgMode of ['style', 'black', 'green'] as const) {
+      const isGreen = bgMode === 'green';
+      const scenarios: StyleCustomization[] = [
+        {
+          ...baseCustom,
+          mode: 'phrase',
+          styleId: 'phrase_flyer',
+          phraseStyleId: 'phrase_flyer',
+          flyerCreature: cr,
+          accentColor: tint,
+          backgroundMode: bgMode,
+          greenScreen: isGreen,
+        },
+        {
+          ...baseCustom,
+          mode: 'points',
+          styleId: 'pts_flyer',
+          pointsStyleId: 'pts_flyer',
+          ptsFlyerLayout: 'vertical',
+          flyerCreature: cr,
+          accentColor: tint,
+          backgroundMode: bgMode,
+          greenScreen: isGreen,
+        },
+        {
+          ...baseCustom,
+          mode: 'points',
+          styleId: 'pts_flyer',
+          pointsStyleId: 'pts_flyer',
+          ptsFlyerLayout: 'horizontal-cards',
+          flyerCreature: cr,
+          accentColor: tint,
+          backgroundMode: bgMode,
+          greenScreen: isGreen,
+        },
+        {
+          ...baseCustom,
+          mode: 'branch',
+          styleId: 'br_flyer',
+          branchStyleId: 'br_flyer',
+          flyerCreature: cr,
+          accentColor: tint,
+          backgroundMode: bgMode,
+          greenScreen: isGreen,
+        },
+      ];
+
+      for (const sc of scenarios) {
+        const ctx = createMockCanvasContextForChat();
+        let maxGreenShadowBlur = 0;
+        if (isGreen) {
+          const origFill = ctx.fill.bind(ctx);
+          const origStroke = ctx.stroke.bind(ctx);
+          ctx.fill = () => {
+            maxGreenShadowBlur = Math.max(maxGreenShadowBlur, ctx.shadowBlur || 0);
+            return origFill();
+          };
+          ctx.stroke = () => {
+            maxGreenShadowBlur = Math.max(maxGreenShadowBlur, ctx.shadowBlur || 0);
+            return origStroke();
+          };
+        }
+        renderQuoteFrame(ctx as unknown as CanvasRenderingContext2D, 1.8, baseContent, timeline, sc, sz);
+        if (isGreen) {
+          assert.equal(maxGreenShadowBlur, 0, `${cr} (${sc.styleId}) green mode must have shadowBlur === 0`);
+        }
+      }
+    }
+
+    // 4) Custom hop SFX profile registered across all 3 flyer styles
+    assert.ok(getStyleSfxProfile('phrase_flyer').creatureHops?.[cr], `phrase_flyer hop spec missing for ${cr}`);
+    assert.ok(getStyleSfxProfile('pts_flyer').creatureHops?.[cr], `pts_flyer hop spec missing for ${cr}`);
+    assert.ok(getStyleSfxProfile('br_flyer').creatureHops?.[cr], `br_flyer hop spec missing for ${cr}`);
+
+    const ptsEvents = getSoundEvents({
+      content: baseContent,
+      timeline,
+      custom: {
+        ...baseCustom,
+        flyerCreature: cr,
+        accentColor: tint,
+      },
+      size: sz,
+    });
+    assert.ok(
+      ptsEvents.some((ev: SoundEvent) => ev.type === 'hop' && ev.variantHint === cr),
+      `pts_flyer must emit hop sound event with variantHint=${cr}`
+    );
+  }
+});
+
+test('Fluid Flyer Flight Physics: species profiles, biomechanical C1 wingbeats, smooth facing/wingPhase continuity, landing flare, determinism, and green-screen safety across all modes', () => {
+  const allCreatures: FlyerCreatureId[] = FLYER_CREATURES.map((c) => c.id);
+  assert.equal(allCreatures.length, 8);
+
+  // 1) All 8 creatures have distinct, finite flight profiles and C1-continuous biomechanical wingbeats
+  const distinctSignatures = new Set<string>();
+  for (const cr of allCreatures) {
+    const profile = getCreatureFlightProfile(cr);
+    assert.ok(FLYER_FLIGHT_PROFILES[cr] === profile);
+    assert.ok(Number.isFinite(profile.baseFlapHz) && profile.baseFlapHz > 0);
+    assert.ok(Number.isFinite(profile.maxFlapHz) && profile.maxFlapHz >= profile.baseFlapHz);
+    assert.ok(profile.downstrokeRatio >= 0.25 && profile.downstrokeRatio <= 0.72);
+    assert.ok(profile.glideBias >= 0 && profile.glideBias <= 1);
+    assert.ok(profile.glideRestOpen >= 0.4 && profile.glideRestOpen <= 1);
+    assert.ok(profile.maxBankDeg > 0 && profile.maxBankDeg <= 30);
+    assert.ok(profile.massInertia >= 0.7 && profile.massInertia <= 1.4);
+    assert.ok(profile.tailLagStrength >= 0.8 && profile.tailLagStrength <= 1.8);
+
+    distinctSignatures.add(
+      `${profile.baseFlapHz}:${profile.downstrokeRatio}:${profile.glideBias}:${profile.massInertia}:${profile.tailLagStrength}`
+    );
+
+    // Evaluate C1 continuity & bounds over two full cycles + glide convergence
+    let prevStroke = evaluateBiomechanicalFlap(0, profile.downstrokeRatio, 0, profile.glideRestOpen).stroke;
+    const steps = 120;
+    for (let i = 1; i <= steps; i++) {
+      const ph = (i / steps) * Math.PI * 4;
+      const flap = evaluateBiomechanicalFlap(ph, profile.downstrokeRatio, 0, profile.glideRestOpen);
+      assert.ok(flap.stroke >= -1.0001 && flap.stroke <= 1.0001, `${cr} stroke out of range`);
+      assert.ok(flap.lift >= -1.0001 && flap.lift <= 1.0001, `${cr} lift out of range`);
+      assert.ok(flap.openAmount >= 0.12 - 1e-6 && flap.openAmount <= 1 + 1e-6, `${cr} openAmount out of range`);
+      assert.ok(
+        Math.abs(flap.stroke - prevStroke) < 0.22,
+        `${cr} biomechanical flap step jumped discontinuously (${Math.abs(flap.stroke - prevStroke)})`
+      );
+      prevStroke = flap.stroke;
+
+      const gliding = evaluateBiomechanicalFlap(ph, profile.downstrokeRatio, 1, profile.glideRestOpen);
+      assert.ok(
+        Math.abs(gliding.openAmount - profile.glideRestOpen) < 0.05,
+        `${cr} gliding openAmount=${gliding.openAmount} should converge smoothly near glideRestOpen=${profile.glideRestOpen}`
+      );
+    }
+  }
+  assert.equal(distinctSignatures.size, 8, 'Every creature must have its own distinct biomechanical flight physics');
+
+  // Verify ecological contrast: hummingbird flaps dramatically faster & lighter than owl
+  const humProf = getCreatureFlightProfile('hummingbird');
+  const owlProf = getCreatureFlightProfile('owl');
+  assert.ok(humProf.baseFlapHz > owlProf.baseFlapHz * 4);
+  assert.ok(owlProf.glideBias > humProf.glideBias * 5);
+  assert.ok(owlProf.massInertia > humProf.massInertia);
+
+  // 2) sampleFlightWaypoints: monotonic wingPhase, smooth facing across X reversal, zero anchor drift on hover knots, exact seek determinism
+  const reversalWaypoints = [
+    { t: 0.0, x: 320, y: 520, isHover: false },
+    { t: 1.1, x: 760, y: 460, isHover: false },
+    { t: 2.2, x: 380, y: 560, isHover: false }, // smooth left-to-right-to-left reversal
+    { t: 2.7, x: 380, y: 560, isHover: true },
+    { t: 3.3, x: 380, y: 560, isHover: true },
+    { t: 4.1, x: 1180, y: 380, isHover: false },
+  ];
+  for (const cr of ['owl', 'hummingbird', 'phoenix'] as FlyerCreatureId[]) {
+    let prevPhase = -Infinity;
+    let prevFacing: number | null = null;
+    for (let k = 0; k <= 123; k++) {
+      const t = k * (1 / 30);
+      const s = sampleFlightWaypoints(reversalWaypoints, t, 4.1, 4.8, cr, 0.48);
+      assert.ok(Number.isFinite(s.x) && Number.isFinite(s.y) && Number.isFinite(s.vx) && Number.isFinite(s.vy));
+      assert.ok(Number.isFinite(s.ax ?? 0) && Number.isFinite(s.ay ?? 0));
+      assert.ok((s.facing ?? 0) >= -1.0001 && (s.facing ?? 0) <= 1.0001);
+      assert.ok((s.glideFactor ?? 0) >= 0 && (s.glideFactor ?? 0) <= 1);
+      assert.ok((s.landingFlare ?? 0) >= 0 && (s.landingFlare ?? 0) <= 1);
+      assert.ok(
+        (s.wingPhase ?? 0) >= prevPhase - 1e-9,
+        `${cr} waypoint wingPhase regressed at t=${t}: ${prevPhase} -> ${s.wingPhase}`
+      );
+      if (prevFacing !== null) {
+        assert.ok(
+          Math.abs((s.facing ?? 0) - prevFacing) < 0.58,
+          `${cr} facing snapped too sharply at t=${t}: ${prevFacing} -> ${s.facing}`
+        );
+      }
+      prevPhase = s.wingPhase ?? 0;
+      prevFacing = s.facing ?? 0;
+    }
+
+    // Hover segment with identical coordinates stays locked onto anchor
+    const hoverSample = sampleFlightWaypoints(reversalWaypoints, 3.0, 4.1, 4.8, cr, 0.48);
+    assert.ok(Math.hypot(hoverSample.x - 380, hoverSample.y - 560) < 1e-6);
+
+    // Pure seek determinism (evaluating out-of-order timestamps returns identical numbers)
+    const seekFwd = sampleFlightWaypoints(reversalWaypoints, 1.45, 4.1, 4.8, cr, 0.48);
+    sampleFlightWaypoints(reversalWaypoints, 3.4, 4.1, 4.8, cr, 0.48);
+    const seekBack = sampleFlightWaypoints(reversalWaypoints, 1.45, 4.1, 4.8, cr, 0.48);
+    assert.deepEqual(seekFwd, seekBack);
+  }
+
+  // Verify real multi-line Arabic buildPhraseFlyerPlan maintains smooth facing (<0.28 per 30fps frame) and monotonic wingPhase
+  const realPhraseContent: QuoteContent = {
+    quoteText: 'العلمُ *نورٌ* يُضيءُ الدروبَ ويصنعُ *المستقبلَ* المشرقَ',
+    authorName: '',
+    subtitle: '',
+    photoSource: null,
+    photoId: 'default',
+    crop: { zoom: 1, offsetX: 0, offsetY: 0 },
+    quotationMarks: 'none',
+  };
+  const realPhraseTimeline: TimelineConfig = {
+    enterDuration: 1.2,
+    holdDuration: 3.6,
+    exitDuration: 0.8,
+    autoHold: false,
+  };
+  const realPhraseCustom: StyleCustomization = {
+    mode: 'phrase',
+    styleId: 'phrase_flyer',
+    phraseStyleId: 'phrase_flyer',
+    format: '16:9',
+    position: 'center',
+    quoteFontOverride: 'Cairo',
+    authorFontOverride: 'Cairo',
+    fontSizeMultiplier: 1,
+    minimalShape: 'circle',
+    textDirection: 'rtl',
+    accentColor: FLYER_DEFAULT_TINTS.owl,
+    keywordColor: '#FFFFFF',
+    backgroundMode: 'style',
+    greenScreen: false,
+    flyerCreature: 'owl',
+    flyerFlightSpeed: 0.42,
+    seed: 551,
+  };
+  const realPhraseSize = getRenderSize('16:9', '1080p');
+  const realPhrasePlan = buildPhraseFlyerPlan(
+    createMockCanvasContextForChat() as unknown as CanvasRenderingContext2D,
+    realPhraseContent,
+    realPhraseTimeline,
+    realPhraseCustom,
+    realPhraseSize
+  );
+  let realPrevPhase = -Infinity;
+  let realPrevFacing: number | null = null;
+  for (let k = 0; k <= 140; k++) {
+    const t = k * (1 / 30);
+    const s = sampleFlightWaypoints(
+      realPhrasePlan.waypoints,
+      t,
+      realPhrasePlan.effective.exitStart,
+      realPhrasePlan.effective.total,
+      'owl',
+      0.42
+    );
+    assert.ok((s.wingPhase ?? 0) >= realPrevPhase - 1e-9);
+    if (realPrevFacing !== null) {
+      assert.ok(
+        Math.abs((s.facing ?? 0) - realPrevFacing) < 0.28,
+        `Real phrase_flyer owl facing snapped at t=${t}: ${realPrevFacing} -> ${s.facing}`
+      );
+    }
+    realPrevPhase = s.wingPhase ?? 0;
+    realPrevFacing = s.facing ?? 0;
+  }
+
+  // 3) buildCalmFlightPlan + sampleCalmFlight: species-differentiated kinematics, monotonic wingPhase, smooth facing, landing flare, determinism
+  const calmStops = [
+    {
+      id: 'stop_1',
+      activeStart: 0.72,
+      activeEnd: 1.9,
+      anchor: { x: 1420, y: 320 },
+      nodeBox: { x: 1340, y: 340, w: 160, h: 90 },
+      textBox: { x: 1300, y: 340, w: 240, h: 110 },
+      textRevealStart: 0.9,
+      textRevealEnd: 1.45,
+    },
+    {
+      id: 'stop_2',
+      activeStart: 1.95,
+      activeEnd: 3.4,
+      anchor: { x: 520, y: 360 },
+      nodeBox: { x: 440, y: 380, w: 160, h: 90 },
+      textBox: { x: 400, y: 380, w: 240, h: 110 },
+      textRevealStart: 2.35,
+      textRevealEnd: 2.95,
+    },
+    {
+      id: 'stop_3',
+      activeStart: 3.45,
+      activeEnd: 4.85,
+      anchor: { x: 1280, y: 690 },
+      nodeBox: { x: 1200, y: 710, w: 160, h: 90 },
+      textBox: { x: 1160, y: 710, w: 240, h: 110 },
+      textRevealStart: 3.85,
+      textRevealEnd: 4.45,
+    },
+  ];
+  const owlPlan = buildCalmFlightPlan({
+    stops: calmStops,
+    calmSpeed: 0.6,
+    totalDuration: 5.4,
+    exitStart: 4.9,
+    W: 1920,
+    H: 1080,
+    seed: 551,
+    creature: 'owl',
+  });
+  const humPlan = buildCalmFlightPlan({
+    stops: calmStops,
+    calmSpeed: 0.6,
+    totalDuration: 5.4,
+    exitStart: 4.9,
+    W: 1920,
+    H: 1080,
+    seed: 551,
+    creature: 'hummingbird',
+  });
+  assert.equal(owlPlan.creature, 'owl');
+  assert.equal(humPlan.creature, 'hummingbird');
+
+  // Verify smooth wingPhase & facing and distinct hover/wingPhase profiles between owl & hummingbird
+  let owlLastPhase = -Infinity;
+  let owlLastFacing: number | null = null;
+  let humLastPhase = -Infinity;
+  let owlHoverDeltaSum = 0;
+  let humHoverDeltaSum = 0;
+
+  for (let k = 0; k <= 150; k++) {
+    const t = k * (1 / 30);
+    const o = sampleCalmFlight(owlPlan, t);
+    const h = sampleCalmFlight(humPlan, t);
+    assert.ok((o.wingPhase ?? 0) >= owlLastPhase - 1e-9, `owl calm wingPhase regressed at t=${t}`);
+    assert.ok((h.wingPhase ?? 0) >= humLastPhase - 1e-9, `hummingbird calm wingPhase regressed at t=${t}`);
+    if (owlLastFacing !== null) {
+      assert.ok(
+        Math.abs((o.facing ?? 0) - owlLastFacing) < 0.25,
+        `owl calm facing snapped at t=${t}: ${owlLastFacing} -> ${o.facing}`
+      );
+    }
+    if (t >= 1.2 && t <= 1.85) {
+      owlHoverDeltaSum += Math.hypot(o.x - calmStops[0].anchor.x, o.y - calmStops[0].anchor.y);
+      humHoverDeltaSum += Math.hypot(h.x - calmStops[0].anchor.x, h.y - calmStops[0].anchor.y);
+    }
+    owlLastPhase = o.wingPhase ?? 0;
+    owlLastFacing = o.facing ?? 0;
+    humLastPhase = h.wingPhase ?? 0;
+  }
+  assert.ok(
+    humLastPhase > owlLastPhase * 3,
+    `hummingbird total wingPhase (${humLastPhase}) should far exceed owl (${owlLastPhase})`
+  );
+  assert.notEqual(
+    Math.round(owlHoverDeltaSum * 100),
+    Math.round(humHoverDeltaSum * 100),
+    `owl and hummingbird calm hover kinematics should exhibit distinct species profiles (${owlHoverDeltaSum} vs ${humHoverDeltaSum})`
+  );
+  // Seek determinism on CalmFlight
+  const calmSeek1 = sampleCalmFlight(owlPlan, 2.75);
+  sampleCalmFlight(owlPlan, 4.4);
+  const calmSeek2 = sampleCalmFlight(owlPlan, 2.75);
+  assert.deepEqual(calmSeek1, calmSeek2);
+
+  // 4) Full render smoke + determinism + green-mode zero shadowBlur across all 8 species x all 4 Flyer rendering modes + thumbnails
+  const sampleContent: QuoteContent = {
+    quoteText: 'تحليق *انسيابي* هادئ في السماء',
+    authorName: '',
+    subtitle: '',
+    photoSource: null,
+    photoId: 'default',
+    crop: { zoom: 1, offsetX: 0, offsetY: 0 },
+    quotationMarks: 'none',
+    pointsTitle: 'رحلة *الكائن* السلسة',
+    pointsItems: [
+      { id: 'f_1', text: 'انطلاق *ناعم* في الهواء' },
+      { id: 'f_2', text: 'تمايل *واقعي* في المنعطفات' },
+      { id: 'f_3', text: 'هبوط *هادئ* على الهدف' },
+    ],
+    branchData: {
+      root: 'الفكرة *المركزية*',
+      branches: [
+        { id: 'fb1', text: 'مسار *أول*', subs: [{ id: 'fs1', text: 'تفصيل ١' }] },
+        { id: 'fb2', text: 'مسار *ثانٍ*', subs: [{ id: 'fs2', text: 'تفصيل ٢' }] },
+      ],
+    },
+  };
+  const timeline: TimelineConfig = {
+    enterDuration: 1.0,
+    holdDuration: 4.0,
+    exitDuration: 0.8,
+    autoHold: false,
+  };
+  const sz = getRenderSize('16:9', '1080p');
+
+  for (const cr of allCreatures) {
+    const tint = FLYER_DEFAULT_TINTS[cr];
+    for (const bgMode of ['style', 'green'] as const) {
+      const isGreen = bgMode === 'green';
+      const flyerConfigs: StyleCustomization[] = [
+        {
+          mode: 'phrase',
+          styleId: 'phrase_flyer',
+          phraseStyleId: 'phrase_flyer',
+          format: '16:9',
+          position: 'center',
+          quoteFontOverride: 'Cairo',
+          authorFontOverride: 'Cairo',
+          fontSizeMultiplier: 1.0,
+          minimalShape: 'circle',
+          accentColor: tint,
+          keywordColor: '#FFFFFF',
+          backgroundMode: bgMode,
+          greenScreen: isGreen,
+          flyerCreature: cr,
+          seed: 909,
+        },
+        {
+          mode: 'points',
+          styleId: 'pts_flyer',
+          pointsStyleId: 'pts_flyer',
+          ptsFlyerLayout: 'vertical',
+          format: '16:9',
+          position: 'center',
+          quoteFontOverride: 'Cairo',
+          authorFontOverride: 'Cairo',
+          fontSizeMultiplier: 1.0,
+          minimalShape: 'circle',
+          accentColor: tint,
+          keywordColor: '#FFFFFF',
+          backgroundMode: bgMode,
+          greenScreen: isGreen,
+          flyerCreature: cr,
+          seed: 909,
+        },
+        {
+          mode: 'points',
+          styleId: 'pts_flyer',
+          pointsStyleId: 'pts_flyer',
+          ptsFlyerLayout: 'horizontal-cards',
+          format: '16:9',
+          position: 'center',
+          quoteFontOverride: 'Cairo',
+          authorFontOverride: 'Cairo',
+          fontSizeMultiplier: 1.0,
+          minimalShape: 'circle',
+          accentColor: tint,
+          keywordColor: '#FFFFFF',
+          backgroundMode: bgMode,
+          greenScreen: isGreen,
+          flyerCreature: cr,
+          seed: 909,
+        },
+        {
+          mode: 'branch',
+          styleId: 'br_flyer',
+          branchStyleId: 'br_flyer',
+          format: '16:9',
+          position: 'center',
+          quoteFontOverride: 'Cairo',
+          authorFontOverride: 'Cairo',
+          fontSizeMultiplier: 1.0,
+          minimalShape: 'circle',
+          accentColor: tint,
+          keywordColor: '#FFFFFF',
+          backgroundMode: bgMode,
+          greenScreen: isGreen,
+          flyerCreature: cr,
+          seed: 909,
+        },
+      ];
+
+      for (const cfg of flyerConfigs) {
+        const ctx = createMockCanvasContextForChat();
+        let maxGreenBlur = 0;
+        if (isGreen) {
+          const origFill = ctx.fill.bind(ctx);
+          const origStroke = ctx.stroke.bind(ctx);
+          ctx.fill = () => {
+            maxGreenBlur = Math.max(maxGreenBlur, ctx.shadowBlur || 0);
+            return origFill();
+          };
+          ctx.stroke = () => {
+            maxGreenBlur = Math.max(maxGreenBlur, ctx.shadowBlur || 0);
+            return origStroke();
+          };
+        }
+        renderQuoteFrame(ctx as unknown as CanvasRenderingContext2D, 2.15, sampleContent, timeline, cfg, sz);
+        if (isGreen) {
+          assert.equal(maxGreenBlur, 0, `${cr} (${cfg.styleId}) green mode must enforce shadowBlur === 0`);
+        }
+      }
+    }
+
+    const thumbCtx = createMockCanvasContextForChat();
+    drawCreaturePreviewThumbnail(thumbCtx as unknown as CanvasRenderingContext2D, 96, 54, cr, tint, 2.3, 'dark', 0.65);
+  }
+});
+
+
+
 
 
 

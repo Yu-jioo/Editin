@@ -17,6 +17,8 @@ import {
   Shuffle,
   Sparkles,
   Trash2,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import {
   BranchingInputSection,
@@ -28,6 +30,11 @@ import {
   GalleryGlobalTimingControls,
   GalleryItemsEditor,
 } from './components/GalleryItemsEditor';
+import {
+  HistoryInputSection,
+  HistoryStyleControls,
+  HistoryTimingControls,
+} from './components/HistoryControls';
 import {
   LowerThirdInputSection,
   LowerThirdLayoutControls,
@@ -77,14 +84,17 @@ import {
   FLYER_DEFAULT_TINTS,
   GALLERY_STYLES_LIST,
   getEffectiveGalleryItems,
-  getSceneEventTimes,
+  getSoundEvents,
   getStyleMetadata,
   hasStatsGreenColorClash,
+  HISTORY_STYLES_LIST,
   IMAGE_STYLES_LIST,
   isCalmFlyerStyle,
   isFlyerStyleId,
   isGalleryActive,
   isGalleryStyleId,
+  isPointsStaticRevealActive,
+  isPointsStaticRevealSupportedStyle,
   LOWERTHIRD_STYLES_LIST,
   MAX_GALLERY_ITEMS,
   MAX_GALLERY_VIDEOS,
@@ -110,6 +120,7 @@ import {
   resolveCircleRingThickness,
   resolveCircleSpeed,
   resolveGalleryStyleId,
+  resolveHistoryStyleId,
   resolveLowerThirdStyleId,
   resolvePointsCameraMode,
   resolvePointsCameraZoom,
@@ -121,7 +132,15 @@ import {
   STATS_STYLES_LIST,
   VIDEO_STYLES_LIST,
 } from './styles';
-import { getPtsTimelineInteractiveTargets } from './styles/points4Timeline';
+import {
+  resolveHistoryCameraMode,
+  resolveHistoryCameraZoom,
+} from './styles/historyCore';
+import {
+  getPtsTimelineInteractiveTargets,
+  TIMELINE_THEME_OPTIONS,
+  TIMELINE_THEME_PALETTES,
+} from './styles/points4Timeline';
 import {
   AnnotationType,
   ArabicFontFamily,
@@ -146,6 +165,7 @@ import {
   GalleryRuntimeMediaEntry,
   GalleryStyleId,
   GeometricShape,
+  HistoryStyleId,
   ImageFitMode,
   ImageStyleId,
   LowerThirdStyleId,
@@ -164,8 +184,11 @@ import {
   QuotationMarkStyle,
   QuoteContent,
   QuoteStyleId,
-  SfxSettings,
-  SfxType,
+  SoundCategoryId,
+  SoundIntensity,
+  SoundSettings,
+  SoundVariant,
+  SplitScreenSide,
   SpotlightShape,
   StatsStyleId,
   StudioFontFamily,
@@ -202,12 +225,17 @@ import {
   countPointsStats,
   countWords,
   computeBranchSchedule,
+  computeSplitScreenGeometry,
   computeVideoSourceTime,
   computeVideoTimeline,
   DEFAULT_BRANCH_DATA,
   DEFAULT_BRANCH_TIMING,
   DEFAULT_CHAT_MESSAGES,
   DEFAULT_CHAT_TIMING,
+  DEFAULT_HISTORY_ERAS,
+  DEFAULT_HISTORY_EVENTS,
+  DEFAULT_HISTORY_TIMING,
+  DEFAULT_HISTORY_TITLE,
   DEFAULT_IMAGE_CAPTION,
   DEFAULT_IMAGE_SOURCE_LINE,
   DEFAULT_IMAGE_TIMELINE,
@@ -225,6 +253,7 @@ import {
   DEFAULT_QUIZ_QUESTIONS,
   DEFAULT_QUIZ_TIMING,
   DEFAULT_QUIZ_WRONG_COLOR,
+  DEFAULT_SPLIT_SCREEN_SIZE_PCT,
   DEFAULT_SPOTLIGHT_REGION,
   DEFAULT_STATS_FORMAT,
   DEFAULT_STATS_ROWS,
@@ -242,30 +271,48 @@ import {
   getLowerThirdBoxForAnchor,
   getRenderSize,
   getTypingConfigForCustomization,
+  hasHistoryGreenColorClash,
   hasLowerThirdGreenColorClash,
   hasQuizGreenColorClash,
   isGreenishColor,
+  isSplitScreenActive,
+  isSplitScreenSupportedMode,
   MAX_POINTS_ITEMS,
   parseQuickPasteChatMessages,
   parseQuickPastePointsItems,
   resizeLowerThirdBoxFromCorner,
   resizeVideoBoxFromCorner,
   resolveBackgroundMode,
+  resolveSplitScreenSide,
+  resolveSplitScreenSizePct,
   resolveTextDirection,
+  sanitizeHistoryEras,
+  sanitizeHistoryEvents,
   sanitizeQuizQuestions,
   snapLowerThirdBoxToGuides,
   snapVideoBoxToGuides,
+  SPLIT_SCREEN_MAX_PCT,
+  SPLIT_SCREEN_MIN_PCT,
   VideoCornerHandle,
 } from './utils/math';
 import {
   buildFlyerCricketGraph,
-  buildSfxGraph,
+  buildSoundGraph,
   DEFAULT_FLYER_CRICKET_PRESET,
   DEFAULT_FLYER_CRICKET_VOLUME,
   hasFlyerCricketAudio,
   resolveFlyerCricketPreset,
   resolveFlyerCricketVolume,
 } from './utils/sfx';
+import {
+  DEFAULT_SOUND_SETTINGS,
+  getSoundEventCategory,
+  getSoundEventLabelAr,
+  getStyleSfxProfile,
+  sanitizeSoundSettings,
+  SOUND_CATEGORY_LIST,
+  SOUND_CATEGORY_META,
+} from './utils/soundProfiles';
 import {
   clearLayoutCache,
   ensureArabicFontsLoaded,
@@ -353,6 +400,15 @@ const QUIZ_POSITIONS: { id: PhrasePosition; labelAr: string; descAr: string }[] 
   { id: 'bottom', labelAr: 'أسفل (مدمج)', descAr: 'شريط مدمج أسفل الشاشة (~38%)' },
 ];
 
+const HISTORY_POSITIONS: { id: PhrasePosition; labelAr: string; descAr: string }[] = [
+  { id: 'fullscreen', labelAr: 'شاشة كاملة', descAr: 'تصميم كامل يملأ المساحة الآمنة (6%)' },
+  { id: 'center', labelAr: 'وسط (مدمج)', descAr: 'منطقة وسطى مدمجة' },
+  { id: 'top', labelAr: 'شريط علوي', descAr: 'شريط علوي عريض (~37%)' },
+  { id: 'bottom', labelAr: 'شريط سفلي', descAr: 'شريط سفلي عريض (~37%)' },
+  { id: 'right', labelAr: 'عمود أيمن', descAr: 'عمود أيمن (~41% — 16:9 فقط)' },
+  { id: 'left', labelAr: 'عمود أيسر', descAr: 'عمود أيسر (~41% — 16:9 فقط)' },
+];
+
 const POINTS_MARKER_OPTIONS: { id: PointsMarkerType; labelAr: string }[] = [
   { id: 'arabic-indic', labelAr: '١-٢-٣' },
   { id: 'western', labelAr: '1-2-3' },
@@ -413,22 +469,6 @@ const ANNOTATION_TYPE_OPTIONS: { id: AnnotationType; labelAr: string }[] = [
   { id: 'bracket', labelAr: 'قوسين [ ]' },
 ];
 
-const SFX_TYPE_OPTIONS: { id: SfxType; labelAr: string }[] = [
-  { id: 'whoosh', labelAr: 'Whoosh (انسياب هوائي)' },
-  { id: 'impact', labelAr: 'Impact (ضربة عميقة)' },
-  { id: 'whoosh-impact', labelAr: 'Whoosh + Impact (مدمج)' },
-  { id: 'pop', labelAr: 'Soft Pop (نبضة ناعمة)' },
-  { id: 'shutter', labelAr: 'Shutter (غالق كاميرا)' },
-  { id: 'slap', labelAr: 'Slap (صفعة قصاصة / بطاقة)' },
-  { id: 'message-pop', labelAr: 'Message Pop (إرسال واستقبال المحادثة)' },
-  { id: 'key-clicks', labelAr: 'Key Clicks (نقرات مفاتيح / تيرمينال)' },
-  { id: 'play-click', labelAr: 'Play Click (نقرة تشغيل)' },
-  { id: 'glitch', labelAr: 'Glitch (تشويش رقمي)' },
-  { id: 'tick-count', labelAr: 'Tick Count (تكتكة عدّاد أرقام)' },
-  { id: 'swipe', labelAr: 'Swipe (سحب هوائي ناعم)' },
-  { id: 'quiz', labelAr: 'حزمة المسابقات (تكة + تشويق + كشف)' },
-];
-
 const PIXEL_DENSITY_OPTIONS: { id: PixelDensity; labelAr: string; subAr: string }[] = [
   { id: 2, labelAr: 'ناعم', subAr: 'N=2 (افتراضي)' },
   { id: 3, labelAr: 'متوسط', subAr: 'N=3' },
@@ -474,6 +514,11 @@ export default function App() {
     Record<string, { source: HTMLImageElement | HTMLCanvasElement; id: string }>
   >({});
   const [quizSeparateMp4, setQuizSeparateMp4] = useState<boolean>(false);
+
+  // 1g. Historical Timeline ("خط زمني تاريخي") Per-Event Optional Images
+  const [historyMediaMap, setHistoryMediaMap] = useState<
+    Record<string, { source: HTMLImageElement | HTMLCanvasElement; id: string }>
+  >({});
 
   // 1d. Video Insert ("فيديو") Mode Content State
   const [videoFile, setVideoFile] = useState<File | null>(null);
@@ -529,7 +574,7 @@ export default function App() {
   const [quoteStyleId, setQuoteStyleId] = useState<QuoteStyleId>('midnight-blue');
   const [phraseStyleId, setPhraseStyleId] = useState<PhraseStyleId>('calligraphy-ink');
   const [chatStyleId, setChatStyleId] = useState<ChatStyleId>('chat_modern');
-  const [pointsStyleId, setPointsStyleId] = useState<PointsStyleId>('pts_clean');
+  const [pointsStyleId, setPointsStyleId] = useState<PointsStyleId>('pts_timeline');
   const [imageStyleId, setImageStyleId] = useState<ImageStyleId>('img_polaroid');
   const [videoStyleId, setVideoStyleId] = useState<VideoStyleId>('vid_floating');
   const [galleryStyleId, setGalleryStyleId] = useState<GalleryStyleId>(
@@ -539,6 +584,7 @@ export default function App() {
   const [statsStyleId, setStatsStyleId] = useState<StatsStyleId>('num_counter');
   const [ltStyleId, setLtStyleId] = useState<LowerThirdStyleId>('lt_bar');
   const [quizStyleId, setQuizStyleId] = useState<QuizStyleId>('quiz_stage');
+  const [historyStyleId, setHistoryStyleId] = useState<HistoryStyleId>('hist_scroll');
   const [quoteBgMode, setQuoteBgMode] = useState<BackgroundMode>('style');
   const [phraseBgMode, setPhraseBgMode] = useState<BackgroundMode>('style');
   const [chatBgMode, setChatBgMode] = useState<BackgroundMode>('style');
@@ -550,6 +596,7 @@ export default function App() {
   const [statsBgMode, setStatsBgMode] = useState<BackgroundMode>('style');
   const [ltBgMode, setLtBgMode] = useState<BackgroundMode>('style');
   const [quizBgMode, setQuizBgMode] = useState<BackgroundMode>('style');
+  const [historyBgMode, setHistoryBgMode] = useState<BackgroundMode>('style');
   const [quickPasteInput, setQuickPasteInput] = useState<string>('');
   const [pointsQuickPasteInput, setPointsQuickPasteInput] = useState<string>('');
 
@@ -558,7 +605,7 @@ export default function App() {
     styleId: 'midnight-blue',
     phraseStyleId: 'calligraphy-ink',
     chatStyleId: 'chat_modern',
-    pointsStyleId: 'pts_clean',
+    pointsStyleId: 'pts_timeline',
     imageStyleId: 'img_polaroid',
     videoStyleId: 'vid_floating',
     branchStyleId: 'br_flyer',
@@ -606,6 +653,16 @@ export default function App() {
     quizShowProgress: true,
     quizCorrectColor: DEFAULT_QUIZ_CORRECT_COLOR,
     quizWrongColor: DEFAULT_QUIZ_WRONG_COLOR,
+    historyStyleId: 'hist_scroll',
+    historyTitle: DEFAULT_HISTORY_TITLE,
+    historyEvents: DEFAULT_HISTORY_EVENTS,
+    historyEras: DEFAULT_HISTORY_ERAS,
+    historyTiming: DEFAULT_HISTORY_TIMING,
+    historySpacing: 'equal',
+    historyDirection: 'horizontal-rtl',
+    historyCamera: 'follow',
+    historyCameraZoom: 1.4,
+    historyDigits: 'arabic-indic',
     format: '16:9',
     position: 'center',
     backgroundMode: 'style',
@@ -618,7 +675,7 @@ export default function App() {
     minimalShape: 'arch',
     minimalTheme: 'dark',
     calligraphyTheme: 'night',
-    timelineTheme: 'dark',
+    timelineTheme: 'light',
     flyerTheme: 'dark',
     ptsFlyerLayout: 'vertical',
     pointsRankingTheme: 'obsidian',
@@ -639,6 +696,7 @@ export default function App() {
     chatTiming: DEFAULT_CHAT_TIMING,
     pointsMarkerType: 'arabic-indic',
     pointsHighlightCurrent: true,
+    pointsStaticReveal: false,
     pointsCamera: DEFAULT_POINTS_CAMERA,
     pointsCameraZoom: DEFAULT_POINTS_CAMERA_ZOOM,
     timelineShape: 'straight',
@@ -694,7 +752,6 @@ export default function App() {
     galleryFloatIntensity: DEFAULT_GALLERY_FLOAT_INTENSITY,
     galleryEndHold: DEFAULT_GALLERY_END_HOLD,
     galleryItems: DEFAULT_GALLERY_ITEMS,
-    galleryItemSfxType: 'pop',
     galleryCircleMotionMode: DEFAULT_GALLERY_CIRCLE_MOTION_MODE,
     galleryCircleDirection: DEFAULT_GALLERY_CIRCLE_DIRECTION,
     galleryCircleSpeed: DEFAULT_GALLERY_CIRCLE_SPEED,
@@ -703,6 +760,8 @@ export default function App() {
     galleryCircleRingThickness: DEFAULT_GALLERY_CIRCLE_RING_THICKNESS,
     galleryCircleDoubleOrbit: DEFAULT_GALLERY_CIRCLE_DOUBLE_ORBIT,
     galleryCircleHubTitle: DEFAULT_GALLERY_CIRCLE_HUB_TITLE,
+    splitScreenEnabled: false,
+    splitScreenSizePct: DEFAULT_SPLIT_SCREEN_SIZE_PCT,
   });
 
   // 3. Separate Timelines for Quote Mode (1.5 / 6.0 / 1.0), Key Phrase Mode (0.8 / 2.5 / 0.6), Image Mode (0.8 / 3.0 / 0.6), and Video Mode (0.6 / clip / 0.5)
@@ -751,22 +810,13 @@ export default function App() {
     [studioMode]
   );
 
-  // 4. Sound Effects (SFX) State — Default OFF
-  const [sfxSettings, setSfxSettings] = useState<SfxSettings>({
-    enabled: false,
-    type: 'whoosh-impact',
-    volume: 0.6,
-    offset: 0.0,
-    keywordHit: true,
-    itemHit: false,
-    nodeHit: false,
-    statHit: false,
-    tagHit: false,
-    quizTickHit: true,
-    quizOptionWhoosh: true,
-    quizSuspenseSwell: true,
-    quizRevealChime: true,
+  // 4. Sound Effects (Synthesized Web Audio) State — Default OFF
+  const [soundSettings, setSoundSettings] = useState<SoundSettings>({
+    ...DEFAULT_SOUND_SETTINGS,
+    categories: { ...DEFAULT_SOUND_SETTINGS.categories },
   });
+  const [isAuditioningSound, setIsAuditioningSound] = useState<boolean>(false);
+  const auditionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // 5. Export Settings State
   const [exportSettings, setExportSettings] = useState<ExportSettings>({
@@ -817,7 +867,7 @@ export default function App() {
     positionBg: true,
     timing: true,
     fontsColors: false,
-    sfx: false,
+    sound: false,
     export: true,
   });
 
@@ -872,6 +922,17 @@ export default function App() {
         .map((it) => it.caption || '')
         .filter(Boolean)
         .join(' ') || DEFAULT_IMAGE_CAPTION
+    : studioMode === 'history'
+      ? [
+          customization.historyTitle ?? DEFAULT_HISTORY_TITLE,
+          ...(customization.historyEvents || DEFAULT_HISTORY_EVENTS).flatMap((ev) => [
+            ev.dateText,
+            ev.title,
+            ev.description || '',
+          ]),
+        ]
+          .filter(Boolean)
+          .join(' ')
     : studioMode === 'quiz'
       ? (customization.quizQuestions || DEFAULT_QUIZ_QUESTIONS)
           .flatMap((q) => [
@@ -916,6 +977,7 @@ export default function App() {
                   : quoteInput;
   const activeDebouncedText =
     galleryActive ||
+    studioMode === 'history' ||
     studioMode === 'quiz' ||
     studioMode === 'lowerthird' ||
     studioMode === 'stats' ||
@@ -1022,6 +1084,10 @@ export default function App() {
       quizMarkerType: customization.quizMarkerType || 'arabic-letters',
       quizShowProgress: customization.quizShowProgress !== false,
       quizMedia: studioMode === 'quiz' ? quizMediaMap : undefined,
+      historyTitle: customization.historyTitle ?? DEFAULT_HISTORY_TITLE,
+      historyEvents: customization.historyEvents || DEFAULT_HISTORY_EVENTS,
+      historyEras: customization.historyEras || DEFAULT_HISTORY_ERAS,
+      historyMedia: studioMode === 'history' ? historyMediaMap : undefined,
     }),
     [
       activeDebouncedText,
@@ -1071,6 +1137,10 @@ export default function App() {
       customization.quizMarkerType,
       customization.quizShowProgress,
       quizMediaMap,
+      customization.historyTitle,
+      customization.historyEvents,
+      customization.historyEras,
+      historyMediaMap,
     ]
   );
 
@@ -1089,8 +1159,96 @@ export default function App() {
     [activeTimeline, activeDebouncedText, studioMode, activeStyleId, customization]
   );
 
-  // Stop any playing live SFX & Flyer cricket audio
+  const activeSoundProfile = useMemo(
+    () => getStyleSfxProfile(activeStyleId, studioMode, customization),
+    [activeStyleId, studioMode, customization]
+  );
+
+  const activeVideoAudioSpans = useMemo(() => {
+    const spans: Array<{ start: number; end: number }> = [];
+    if (galleryActive) {
+      const items = getEffectiveGalleryItems(contentObj, customization);
+      const sched = computeGallerySchedule({
+        itemCount: items.length,
+        appearance: customization.galleryAppearance,
+        interval: customization.galleryInterval,
+        endHold: customization.galleryEndHold,
+      });
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        if (
+          it.kind === 'video' &&
+          it.audioEnabled &&
+          it.hasAudio !== false &&
+          (it.audioVolume ?? 0.8) > 0.01
+        ) {
+          spans.push({
+            start: sched.itemStarts[i] ?? sched.intro,
+            end: sched.total,
+          });
+        }
+      }
+    } else if (
+      studioMode === 'video' &&
+      videoFile &&
+      videoMeta?.hasAudio !== false &&
+      (customization.videoAudioEnabled ?? true) &&
+      (customization.videoAudioVolume ?? 0.85) > 0.01
+    ) {
+      const vidDur = videoMeta?.duration || customization.videoDurationSec || DEFAULT_VIDEO_DURATION;
+      const vt = computeVideoTimeline({
+        videoDuration: vidDur,
+        trimIn: customization.videoTrimIn ?? 0,
+        trimOut: customization.videoTrimOut ?? vidDur,
+        speed: customization.videoSpeed ?? 1.0,
+        customDurationEnabled: customization.videoCustomDurationEnabled,
+        customDuration: customization.videoCustomDuration,
+      });
+      spans.push({ start: vt.clipStart, end: vt.clipEnd });
+    }
+    return spans;
+  }, [galleryActive, studioMode, videoFile, videoMeta, contentObj, customization]);
+
+  const sceneSoundEvents = useMemo(() => {
+    const baseWidth = customization.format === '16:9' ? 1920 : 1080;
+    const baseHeight = customization.format === '16:9' ? 1080 : 1920;
+    const ctx = previewCanvasRef.current?.getContext('2d') ?? undefined;
+    return getSoundEvents({
+      ctx,
+      content: contentObj,
+      timeline: activeTimeline,
+      custom: customization,
+      size: { width: baseWidth, height: baseHeight, baseWidth, baseHeight, scale: 1 },
+      hasVideoClipAudio: activeVideoAudioSpans.length > 0,
+      videoClipAudioSpans: activeVideoAudioSpans.length > 0 ? activeVideoAudioSpans : undefined,
+      intensity: soundSettings.intensity,
+      totalDurationOverride: effectiveTimeline.total,
+    });
+  }, [
+    contentObj,
+    activeTimeline,
+    customization,
+    activeVideoAudioSpans,
+    soundSettings.intensity,
+    effectiveTimeline.total,
+    fontsReadyTick,
+  ]);
+
+  const visibleSoundMarkers = useMemo(
+    () =>
+      sceneSoundEvents.filter(
+        (ev) => soundSettings.categories[getSoundEventCategory(ev.type)] !== false
+      ),
+    [sceneSoundEvents, soundSettings.categories]
+  );
+
+  // Stop any playing live SFX, audition, & Flyer cricket audio
   const stopLiveSfx = useCallback(() => {
+    if (auditionTimerRef.current) {
+      clearTimeout(auditionTimerRef.current);
+      auditionTimerRef.current = null;
+    }
+    setIsAuditioningSound(false);
     if (liveSfxStopRef.current) {
       liveSfxStopRef.current();
       liveSfxStopRef.current = null;
@@ -1104,7 +1262,7 @@ export default function App() {
       stopLiveSfx();
       const targetCustom = customOverride ?? customization;
       const cricketActive = hasFlyerCricketAudio(targetCustom);
-      if (!sfxSettings.enabled && !cricketActive) return;
+      if (!soundSettings.enabled && !cricketActive) return;
 
       try {
         if (!liveAudioCtxRef.current || liveAudioCtxRef.current.state === 'closed') {
@@ -1117,28 +1275,39 @@ export default function App() {
 
         const stops: Array<() => void> = [];
 
-        if (sfxSettings.enabled) {
-          const canvas = previewCanvasRef.current;
-          const ctx = canvas?.getContext('2d');
-          if (ctx) {
+        if (soundSettings.enabled) {
+          let eventsToPlay = sceneSoundEvents;
+          let profileToPlay = activeSoundProfile;
+          if (customOverride) {
             const baseWidth = targetCustom.format === '16:9' ? 1920 : 1080;
             const baseHeight = targetCustom.format === '16:9' ? 1080 : 1920;
-            const eventTimes = getSceneEventTimes(ctx, contentObj, activeTimeline, targetCustom, {
-              width: baseWidth,
-              height: baseHeight,
-              baseWidth,
-              baseHeight,
-              scale: 1,
+            const ctx = previewCanvasRef.current?.getContext('2d') ?? undefined;
+            eventsToPlay = getSoundEvents({
+              ctx,
+              content: contentObj,
+              timeline: activeTimeline,
+              custom: targetCustom,
+              size: { width: baseWidth, height: baseHeight, baseWidth, baseHeight, scale: 1 },
+              hasVideoClipAudio: activeVideoAudioSpans.length > 0,
+              videoClipAudioSpans:
+                activeVideoAudioSpans.length > 0 ? activeVideoAudioSpans : undefined,
+              intensity: soundSettings.intensity,
+              totalDurationOverride: effectiveTimeline.total,
             });
-            const handle = buildSfxGraph(
-              audioCtx,
-              sfxSettings,
-              eventTimes,
-              targetCustom.seed,
-              cursorSec
+            profileToPlay = getStyleSfxProfile(
+              resolveActiveStyleId(targetCustom),
+              targetCustom.mode || studioMode,
+              targetCustom
             );
-            stops.push(handle.stop);
           }
+
+          const handle = buildSoundGraph(audioCtx, profileToPlay, eventsToPlay, {
+            settings: soundSettings,
+            seed: targetCustom.seed,
+            playbackCursorSec: cursorSec,
+            totalDurationSec: effectiveTimeline.total,
+          });
+          stops.push(handle.stop);
         }
 
         if (cricketActive) {
@@ -1166,8 +1335,79 @@ export default function App() {
         // Ignore Web Audio autoplay restrictions if not yet interacted
       }
     },
-    [sfxSettings, customization, contentObj, activeTimeline, effectiveTimeline.total, stopLiveSfx]
+    [
+      soundSettings,
+      customization,
+      studioMode,
+      contentObj,
+      activeTimeline,
+      activeVideoAudioSpans,
+      sceneSoundEvents,
+      activeSoundProfile,
+      effectiveTimeline.total,
+      stopLiveSfx,
+    ]
   );
+
+  const handleToggleAuditionSound = useCallback(() => {
+    if (isAuditioningSound) {
+      stopLiveSfx();
+      return;
+    }
+    stopLiveSfx();
+    try {
+      if (!liveAudioCtxRef.current || liveAudioCtxRef.current.state === 'closed') {
+        liveAudioCtxRef.current = new AudioContext();
+      }
+      const audioCtx = liveAudioCtxRef.current;
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(() => {});
+      }
+      const stops: Array<() => void> = [];
+      const handle = buildSoundGraph(audioCtx, activeSoundProfile, sceneSoundEvents, {
+        settings: { ...soundSettings, enabled: true },
+        seed: customization.seed,
+        playbackCursorSec: 0,
+        totalDurationSec: effectiveTimeline.total,
+        auditionOnly: true,
+      });
+      stops.push(handle.stop);
+
+      if (hasFlyerCricketAudio(customization)) {
+        const cricketHandle = buildFlyerCricketGraph(
+          audioCtx,
+          {
+            enabled: true,
+            preset: resolveFlyerCricketPreset(customization.flyerCricketPreset),
+            volume: resolveFlyerCricketVolume(customization.flyerCricketVolume),
+          },
+          effectiveTimeline.total,
+          customization.seed,
+          0
+        );
+        liveCricketVolumeSetterRef.current = cricketHandle.setVolume;
+        stops.push(cricketHandle.stop);
+      }
+
+      liveSfxStopRef.current = () => {
+        for (const s of stops) s();
+      };
+      setIsAuditioningSound(true);
+      auditionTimerRef.current = setTimeout(() => {
+        stopLiveSfx();
+      }, Math.max(400, (effectiveTimeline.total + 0.15) * 1000));
+    } catch {
+      setIsAuditioningSound(false);
+    }
+  }, [
+    isAuditioningSound,
+    stopLiveSfx,
+    activeSoundProfile,
+    sceneSoundEvents,
+    soundSettings,
+    customization,
+    effectiveTimeline.total,
+  ]);
 
   // Calm continuous ~2.8s audition preview when toggling or switching cricket sound while paused
   const auditionCricketPreset = useCallback(
@@ -1399,7 +1639,6 @@ export default function App() {
     if (!isPlaying) return;
 
     let rafId = 0;
-    let timerId: ReturnType<typeof setTimeout> | null = null;
     let cancelled = false;
     playbackRef.current.lastFramePerf = performance.now();
 
@@ -1422,7 +1661,7 @@ export default function App() {
           return;
         } else {
           nextT = 0;
-          if (sfxSettings.enabled || hasFlyerCricketAudio(customization)) {
+          if (soundSettings.enabled || hasFlyerCricketAudio(customization)) {
             startLiveSfxFrom(0);
           }
         }
@@ -1431,18 +1670,15 @@ export default function App() {
       drawPreviewAtTime(nextT);
       syncTimeUi(nextT, effectiveTimeline.total);
 
-      timerId = setTimeout(() => {
-        if (!cancelled && playbackRef.current.isPlaying) {
-          rafId = requestAnimationFrame(tick);
-        }
-      }, 16);
+      if (!cancelled && playbackRef.current.isPlaying) {
+        rafId = requestAnimationFrame(tick);
+      }
     };
 
     rafId = requestAnimationFrame(tick);
     return () => {
       cancelled = true;
       cancelAnimationFrame(rafId);
-      if (timerId) clearTimeout(timerId);
     };
   }, [
     isPlaying,
@@ -1451,7 +1687,7 @@ export default function App() {
     effectiveTimeline.total,
     isCleanMode,
     cleanLoop,
-    sfxSettings.enabled,
+    soundSettings.enabled,
     customization,
     startLiveSfxFrom,
     stopLiveSfx,
@@ -2006,7 +2242,9 @@ export default function App() {
           customization.galleryStyleId || galleryStyleId
         );
         const galMeta = getStyleMetadata(targetGalStyle);
-        const targetBg: BackgroundMode = galleryBgMode || 'green';
+        const splitOn = Boolean(customization.splitScreenEnabled);
+        let targetBg: BackgroundMode = galleryBgMode || 'green';
+        if (splitOn && targetBg === 'black') targetBg = 'style';
         setGalleryBgMode(targetBg);
         setCustomization((prev) => ({
           ...prev,
@@ -2034,10 +2272,11 @@ export default function App() {
           ? 'center'
           : validVideoPos;
       const supported = vMeta.supportedBackgrounds || ['style', 'green'];
+      const splitOn = Boolean(customization.splitScreenEnabled);
       let targetBg: BackgroundMode =
-        resolvedPos === 'fullscreen' ? 'style' : videoBgMode || 'green';
-      if (!supported.includes(targetBg)) {
-        targetBg = vMeta.recommendedBackground || 'green';
+        resolvedPos === 'fullscreen' || splitOn ? 'style' : videoBgMode || 'green';
+      if (!supported.includes(targetBg) || (splitOn && targetBg === 'black')) {
+        targetBg = supported.includes('style') ? 'style' : vMeta.recommendedBackground || 'green';
       }
       setVideoBgMode(targetBg);
 
@@ -2063,7 +2302,9 @@ export default function App() {
           customization.galleryStyleId || galleryStyleId
         );
         const galMeta = getStyleMetadata(targetGalStyle);
-        const targetBg: BackgroundMode = galleryBgMode || 'green';
+        const splitOn = Boolean(customization.splitScreenEnabled);
+        let targetBg: BackgroundMode = galleryBgMode || 'green';
+        if (splitOn && targetBg === 'black') targetBg = 'style';
         setGalleryBgMode(targetBg);
         setCustomization((prev) => ({
           ...prev,
@@ -2086,9 +2327,10 @@ export default function App() {
           ? 'center'
           : customization.position || 'center';
       const supported = imgMeta.supportedBackgrounds || ['style', 'green', 'black'];
+      const splitOn = Boolean(customization.splitScreenEnabled);
       let targetBg: BackgroundMode = imageBgMode;
-      if (!supported.includes(targetBg)) {
-        targetBg = imgMeta.recommendedBackground || supported[0] || 'style';
+      if (!supported.includes(targetBg) || (splitOn && targetBg === 'black')) {
+        targetBg = splitOn ? 'style' : imgMeta.recommendedBackground || supported[0] || 'style';
       }
 
       setCustomization((prev) => ({
@@ -2122,8 +2364,9 @@ export default function App() {
           ? 'center'
           : validBranchPos;
       const supported = brMeta.supportedBackgrounds || ['style', 'green', 'black'];
+      const splitOn = Boolean(customization.splitScreenEnabled);
       let targetBg: BackgroundMode = branchBgMode;
-      if (!supported.includes(targetBg)) {
+      if (!supported.includes(targetBg) || (splitOn && targetBg === 'black')) {
         targetBg = supported.includes('style') ? 'style' : brMeta.recommendedBackground || supported[0] || 'style';
       }
       setBranchBgMode(targetBg);
@@ -2209,15 +2452,18 @@ export default function App() {
           ? 'center'
           : validQuizPos;
       const supported = qzMeta.supportedBackgrounds || ['style', 'green', 'black'];
+      const splitOn = Boolean(customization.splitScreenEnabled);
       let targetBg: BackgroundMode = quizBgMode || 'style';
-      if (resolvedQuizPos !== 'fullscreen' && targetBg === 'style') {
+      if (!splitOn && resolvedQuizPos !== 'fullscreen' && targetBg === 'style') {
         targetBg = 'green';
       }
-      if (!supported.includes(targetBg)) {
+      if (!supported.includes(targetBg) || (splitOn && targetBg === 'black')) {
         targetBg =
-          resolvedQuizPos !== 'fullscreen'
-            ? 'green'
-            : qzMeta.recommendedBackground || 'style';
+          splitOn
+            ? 'style'
+            : resolvedQuizPos !== 'fullscreen'
+              ? 'green'
+              : qzMeta.recommendedBackground || 'style';
       }
       setQuizBgMode(targetBg);
 
@@ -2236,6 +2482,54 @@ export default function App() {
 
       playbackRef.current.currentTime = 1.8;
       setCurrentTime(1.8);
+    } else if (nextMode === 'history') {
+      const hMeta = getStyleMetadata(historyStyleId);
+      const validHistoryPos: PhrasePosition =
+        customization.mode === 'history' &&
+        (customization.position === 'fullscreen' ||
+          customization.position === 'center' ||
+          customization.position === 'top' ||
+          customization.position === 'bottom' ||
+          customization.position === 'right' ||
+          customization.position === 'left')
+          ? customization.position
+          : 'fullscreen';
+      const resolvedHistoryPos: PhrasePosition =
+        customization.format === '9:16' &&
+        (validHistoryPos === 'left' || validHistoryPos === 'right')
+          ? 'center'
+          : validHistoryPos;
+      const supported = hMeta.supportedBackgrounds || ['style', 'green', 'black'];
+      const splitOn = Boolean(customization.splitScreenEnabled);
+      let targetBg: BackgroundMode = historyBgMode || 'style';
+      if (!splitOn && resolvedHistoryPos !== 'fullscreen' && targetBg === 'style') {
+        targetBg = 'green';
+      }
+      if (!supported.includes(targetBg) || (splitOn && targetBg === 'black')) {
+        targetBg =
+          splitOn
+            ? 'style'
+            : resolvedHistoryPos !== 'fullscreen'
+              ? 'green'
+              : hMeta.recommendedBackground || 'style';
+      }
+      setHistoryBgMode(targetBg);
+
+      setCustomization((prev) => ({
+        ...prev,
+        mode: 'history',
+        styleId: historyStyleId,
+        historyStyleId,
+        position: resolvedHistoryPos,
+        backgroundMode: targetBg,
+        greenScreen: targetBg === 'green',
+        accentColor: hMeta.defaultAccent,
+        keywordColor: hMeta.defaultKeywordColor || '#FDE047',
+        quoteFontOverride: '',
+      }));
+
+      playbackRef.current.currentTime = 2.2;
+      setCurrentTime(2.2);
     } else if (nextMode === 'stats') {
       const stMeta = getStyleMetadata(statsStyleId);
       const validStatsPos: PhrasePosition =
@@ -2250,8 +2544,9 @@ export default function App() {
           : validStatsPos;
       let targetBg: BackgroundMode = statsBgMode || 'style';
       const supported = stMeta.supportedBackgrounds || ['style', 'green', 'black'];
-      if (!supported.includes(targetBg)) {
-        targetBg = stMeta.recommendedBackground || 'style';
+      const splitOn = Boolean(customization.splitScreenEnabled);
+      if (!supported.includes(targetBg) || (splitOn && targetBg === 'black')) {
+        targetBg = splitOn ? 'style' : stMeta.recommendedBackground || 'style';
       }
       setStatsBgMode(targetBg);
 
@@ -2273,9 +2568,10 @@ export default function App() {
     } else if (nextMode === 'points') {
       const ptMeta = getStyleMetadata(pointsStyleId);
       const supported = ptMeta.supportedBackgrounds || ['style', 'green', 'black'];
+      const splitOn = Boolean(customization.splitScreenEnabled);
       let targetBg: BackgroundMode = pointsBgMode;
-      if (!supported.includes(targetBg)) {
-        targetBg = ptMeta.recommendedBackground || supported[0] || 'style';
+      if (!supported.includes(targetBg) || (splitOn && targetBg === 'black')) {
+        targetBg = splitOn ? 'style' : ptMeta.recommendedBackground || supported[0] || 'style';
       }
       const validPointsPos: PhrasePosition =
         customization.position === 'top' ||
@@ -2297,28 +2593,37 @@ export default function App() {
           ? customization.pointsMarkerType
           : ptMeta.defaultMarkerType || 'arabic-indic';
 
-      setCustomization((prev) => ({
-        ...prev,
-        mode: 'points',
-        styleId: pointsStyleId,
-        pointsStyleId,
-        pointsMarkerType: nextMarker,
-        position: validPointsPos,
-        backgroundMode: targetBg,
-        greenScreen: targetBg === 'green',
-        accentColor: ptMeta.defaultAccent,
-        keywordColor: ptMeta.defaultKeywordColor || '#FFD400',
-        quoteFontOverride: '',
-      }));
+      setCustomization((prev) => {
+        const tlPalette =
+          pointsStyleId === 'pts_timeline'
+            ? TIMELINE_THEME_PALETTES[resolveTimelineTheme(prev)]
+            : null;
+        return {
+          ...prev,
+          mode: 'points',
+          styleId: pointsStyleId,
+          pointsStyleId,
+          pointsMarkerType: nextMarker,
+          position: validPointsPos,
+          backgroundMode: targetBg,
+          greenScreen: targetBg === 'green',
+          accentColor: tlPalette ? tlPalette.accentStart : ptMeta.defaultAccent,
+          keywordColor: tlPalette
+            ? tlPalette.defaultKeyword
+            : ptMeta.defaultKeywordColor || '#FFD400',
+          quoteFontOverride: '',
+        };
+      });
 
       playbackRef.current.currentTime = 3.2;
       setCurrentTime(3.2);
     } else if (nextMode === 'chat') {
       const cMeta = getStyleMetadata(chatStyleId);
       const supported = cMeta.supportedBackgrounds || ['style', 'green', 'black'];
+      const splitOn = Boolean(customization.splitScreenEnabled);
       let targetBg: BackgroundMode = chatBgMode;
-      if (!supported.includes(targetBg)) {
-        targetBg = cMeta.recommendedBackground || supported[0] || 'style';
+      if (!supported.includes(targetBg) || (splitOn && targetBg === 'black')) {
+        targetBg = splitOn ? 'style' : cMeta.recommendedBackground || supported[0] || 'style';
       }
       const validChatPos: PhrasePosition =
         customization.position === 'top' ||
@@ -2346,9 +2651,10 @@ export default function App() {
     } else if (nextMode === 'phrase') {
       const pMeta = getStyleMetadata(phraseStyleId);
       const supported = pMeta.supportedBackgrounds || ['style', 'green', 'black'];
+      const splitOn = Boolean(customization.splitScreenEnabled);
       let targetBg: BackgroundMode = phraseBgMode;
-      if (!supported.includes(targetBg)) {
-        targetBg = pMeta.recommendedBackground || supported[0] || 'style';
+      if (!supported.includes(targetBg) || (splitOn && targetBg === 'black')) {
+        targetBg = splitOn ? 'style' : pMeta.recommendedBackground || supported[0] || 'style';
       }
       const validPhrasePos: PhrasePosition =
         customization.position?.startsWith('top-') ||
@@ -2374,12 +2680,15 @@ export default function App() {
       setCurrentTime(sampleMid);
     } else {
       const qMeta = getStyleMetadata(quoteStyleId);
+      const splitOn = Boolean(customization.splitScreenEnabled);
+      const safeQuoteBg: BackgroundMode = splitOn && quoteBgMode === 'black' ? 'style' : quoteBgMode;
+      if (splitOn && quoteBgMode === 'black') setQuoteBgMode('style');
       setCustomization((prev) => ({
         ...prev,
         mode: 'quote',
         styleId: quoteStyleId,
-        backgroundMode: quoteBgMode,
-        greenScreen: quoteBgMode === 'green',
+        backgroundMode: safeQuoteBg,
+        greenScreen: safeQuoteBg === 'green',
         accentColor: qMeta.defaultAccent,
         keywordColor: qMeta.defaultKeywordColor || '#FFD166',
         quoteFontOverride: '',
@@ -2404,8 +2713,8 @@ export default function App() {
       setGalleryStyleId(galId);
 
       let nextBg = resolveBackgroundMode(customization);
-      if (!supported.includes(nextBg)) {
-        nextBg = meta.recommendedBackground || 'green';
+      if (!supported.includes(nextBg) || (isSplitScreenActive(customization) && nextBg === 'black')) {
+        nextBg = isSplitScreenActive(customization) ? 'style' : meta.recommendedBackground || 'green';
       }
       setGalleryBgMode(nextBg);
 
@@ -2424,7 +2733,7 @@ export default function App() {
       setVideoStyleId(vidId);
 
       let nextBg = resolveBackgroundMode(customization);
-      if (!supported.includes(nextBg)) {
+      if (!supported.includes(nextBg) || (isSplitScreenActive(customization) && nextBg === 'black')) {
         nextBg = supported.includes('style') ? 'style' : meta.recommendedBackground || 'green';
       }
       setVideoBgMode(nextBg);
@@ -2445,8 +2754,8 @@ export default function App() {
       setImageStyleId(imgId);
 
       let nextBg = resolveBackgroundMode(customization);
-      if (!supported.includes(nextBg)) {
-        nextBg = meta.recommendedBackground || supported[0] || 'style';
+      if (!supported.includes(nextBg) || (isSplitScreenActive(customization) && nextBg === 'black')) {
+        nextBg = isSplitScreenActive(customization) ? 'style' : meta.recommendedBackground || supported[0] || 'style';
       }
       setImageBgMode(nextBg);
 
@@ -2467,7 +2776,7 @@ export default function App() {
       setBranchStyleId(brId);
 
       let nextBg = resolveBackgroundMode(customization);
-      if (!supported.includes(nextBg)) {
+      if (!supported.includes(nextBg) || (isSplitScreenActive(customization) && nextBg === 'black')) {
         nextBg = supported.includes('style') ? 'style' : meta.recommendedBackground || supported[0] || 'style';
       }
       setBranchBgMode(nextBg);
@@ -2515,8 +2824,8 @@ export default function App() {
       setStatsStyleId(stId);
 
       let nextBg = resolveBackgroundMode(customization);
-      if (!supported.includes(nextBg)) {
-        nextBg = meta.recommendedBackground || 'style';
+      if (!supported.includes(nextBg) || (isSplitScreenActive(customization) && nextBg === 'black')) {
+        nextBg = isSplitScreenActive(customization) ? 'style' : meta.recommendedBackground || 'style';
       }
       setStatsBgMode(nextBg);
 
@@ -2556,13 +2865,14 @@ export default function App() {
       const qzId = resolveQuizStyleId(styleId);
       setQuizStyleId(qzId);
 
-      const isCompactQuiz = (customization.position || 'fullscreen') !== 'fullscreen';
+      const splitOn = isSplitScreenActive(customization);
+      const isCompactQuiz = !splitOn && (customization.position || 'fullscreen') !== 'fullscreen';
       let nextBg = resolveBackgroundMode(customization);
       if (isCompactQuiz && nextBg === 'style') {
         nextBg = 'green';
       }
-      if (!supported.includes(nextBg)) {
-        nextBg = isCompactQuiz ? 'green' : meta.recommendedBackground || 'style';
+      if (!supported.includes(nextBg) || (splitOn && nextBg === 'black')) {
+        nextBg = splitOn ? 'style' : isCompactQuiz ? 'green' : meta.recommendedBackground || 'style';
       }
       setQuizBgMode(nextBg);
 
@@ -2577,13 +2887,39 @@ export default function App() {
         keywordColor: meta.defaultKeywordColor || '#FDE047',
         quoteFontOverride: '',
       }));
+    } else if (studioMode === 'history') {
+      const hId = resolveHistoryStyleId(styleId);
+      setHistoryStyleId(hId);
+
+      const splitOn = isSplitScreenActive(customization);
+      const isCompactHistory = !splitOn && (customization.position || 'fullscreen') !== 'fullscreen';
+      let nextBg = resolveBackgroundMode(customization);
+      if (isCompactHistory && nextBg === 'style') {
+        nextBg = 'green';
+      }
+      if (!supported.includes(nextBg) || (splitOn && nextBg === 'black')) {
+        nextBg = splitOn ? 'style' : isCompactHistory ? 'green' : meta.recommendedBackground || 'style';
+      }
+      setHistoryBgMode(nextBg);
+
+      setCustomization((prev) => ({
+        ...prev,
+        mode: 'history',
+        styleId: hId,
+        historyStyleId: hId,
+        backgroundMode: nextBg,
+        greenScreen: nextBg === 'green',
+        accentColor: meta.defaultAccent,
+        keywordColor: meta.defaultKeywordColor || '#FDE047',
+        quoteFontOverride: '',
+      }));
     } else if (studioMode === 'points') {
       const ptId = styleId as PointsStyleId;
       setPointsStyleId(ptId);
 
       let nextBg = resolveBackgroundMode(customization);
-      if (!supported.includes(nextBg)) {
-        nextBg = meta.recommendedBackground || supported[0] || 'style';
+      if (!supported.includes(nextBg) || (isSplitScreenActive(customization) && nextBg === 'black')) {
+        nextBg = isSplitScreenActive(customization) ? 'style' : meta.recommendedBackground || supported[0] || 'style';
       }
       setPointsBgMode(nextBg);
 
@@ -2609,12 +2945,18 @@ export default function App() {
           nextInterval = 1.2;
         }
         const resolvedCreature = resolveFlyerCreature(prev.flyerCreature);
+        const tlPalette =
+          ptId === 'pts_timeline'
+            ? TIMELINE_THEME_PALETTES[resolveTimelineTheme(prev)]
+            : null;
         const flyerTint =
           ptId === 'pts_flyer'
             ? prev.flyerCustomColor
               ? prev.accentColor
               : FLYER_DEFAULT_TINTS[resolvedCreature]
-            : meta.defaultAccent;
+            : tlPalette
+              ? tlPalette.accentStart
+              : meta.defaultAccent;
         return {
           ...prev,
           mode: 'points',
@@ -2629,7 +2971,9 @@ export default function App() {
           backgroundMode: nextBg,
           greenScreen: nextBg === 'green',
           accentColor: flyerTint,
-          keywordColor: meta.defaultKeywordColor || meta.defaultAccent,
+          keywordColor: tlPalette
+            ? tlPalette.defaultKeyword
+            : meta.defaultKeywordColor || meta.defaultAccent,
           quoteFontOverride: '',
         };
       });
@@ -2638,8 +2982,8 @@ export default function App() {
       setChatStyleId(cId);
 
       let nextBg = resolveBackgroundMode(customization);
-      if (!supported.includes(nextBg)) {
-        nextBg = meta.recommendedBackground || supported[0] || 'style';
+      if (!supported.includes(nextBg) || (isSplitScreenActive(customization) && nextBg === 'black')) {
+        nextBg = isSplitScreenActive(customization) ? 'style' : meta.recommendedBackground || supported[0] || 'style';
       }
       setChatBgMode(nextBg);
 
@@ -2659,8 +3003,8 @@ export default function App() {
       setPhraseStyleId(pId);
 
       let nextBg = resolveBackgroundMode(customization);
-      if (!supported.includes(nextBg)) {
-        nextBg = meta.recommendedBackground || supported[0] || 'style';
+      if (!supported.includes(nextBg) || (isSplitScreenActive(customization) && nextBg === 'black')) {
+        nextBg = isSplitScreenActive(customization) ? 'style' : meta.recommendedBackground || supported[0] || 'style';
       }
       setPhraseBgMode(nextBg);
 
@@ -2690,8 +3034,8 @@ export default function App() {
       setQuoteStyleId(qId);
 
       let nextBg = resolveBackgroundMode(customization);
-      if (!supported.includes(nextBg)) {
-        nextBg = meta.recommendedBackground || 'style';
+      if (!supported.includes(nextBg) || (isSplitScreenActive(customization) && nextBg === 'black')) {
+        nextBg = isSplitScreenActive(customization) ? 'style' : meta.recommendedBackground || 'style';
       }
       setQuoteBgMode(nextBg);
 
@@ -2790,7 +3134,7 @@ export default function App() {
       } else {
         auditionCricketPreset(preset, volume, customization.seed);
       }
-    } else if (isPlaying && sfxSettings.enabled) {
+    } else if (isPlaying && soundSettings.enabled) {
       startLiveSfxFrom(playbackRef.current.currentTime, nextCustom);
     } else {
       stopLiveSfx();
@@ -2841,8 +3185,9 @@ export default function App() {
     }
   };
 
-  // Timeline Theme Selection Handler ('dark' | 'light' | 'purple')
+  // Timeline Theme Selection Handler
   const handleSelectTimelineTheme = (nextTheme: TimelineStyleTheme) => {
+    const pal = TIMELINE_THEME_PALETTES[nextTheme] || TIMELINE_THEME_PALETTES.light;
     setPointsBgMode('style');
     setCustomization((prev) => ({
       ...prev,
@@ -2850,15 +3195,18 @@ export default function App() {
       styleTheme: nextTheme === 'light' ? 'light' : 'dark',
       backgroundMode: 'style',
       greenScreen: false,
+      accentColor: pal.accentStart,
+      keywordColor: pal.defaultKeyword,
     }));
   };
 
-  // Position Change Handler (Phrase, Chat, Points, Image, Branch, Stats, and Quiz modes)
+  // Position Change Handler (Phrase, Chat, Points, Image, Branch, Stats, Quiz, and History modes)
   const handlePositionChange = (nextPos: PhrasePosition) => {
-    if (studioMode === 'quiz' && nextPos !== 'fullscreen') {
+    if (!isSplitScreenActive(customization) && (studioMode === 'quiz' || studioMode === 'history') && nextPos !== 'fullscreen') {
       const curBg = resolveBackgroundMode(customization);
       if (curBg === 'style') {
-        setQuizBgMode('green');
+        if (studioMode === 'quiz') setQuizBgMode('green');
+        else setHistoryBgMode('green');
         setCustomization((prev) => ({
           ...prev,
           position: nextPos,
@@ -2876,10 +3224,13 @@ export default function App() {
 
   // Background Mode Change Handler
   const handleBackgroundModeChange = (nextBg: BackgroundMode) => {
+    const splitActive = isSplitScreenActive(customization);
+    if (splitActive && nextBg === 'black') return;
     const supported = activeStyleMeta.supportedBackgrounds || ['style', 'green', 'black'];
     if (!supported.includes(nextBg)) return;
     if (
-      studioMode === 'quiz' &&
+      !splitActive &&
+      (studioMode === 'quiz' || studioMode === 'history') &&
       nextBg === 'style' &&
       (customization.position || 'fullscreen') !== 'fullscreen'
     ) {
@@ -2904,6 +3255,13 @@ export default function App() {
       }));
     } else if (studioMode === 'quiz') {
       setQuizBgMode(nextBg);
+      setCustomization((prev) => ({
+        ...prev,
+        backgroundMode: nextBg,
+        greenScreen: nextBg === 'green',
+      }));
+    } else if (studioMode === 'history') {
+      setHistoryBgMode(nextBg);
       setCustomization((prev) => ({
         ...prev,
         backgroundMode: nextBg,
@@ -2966,6 +3324,53 @@ export default function App() {
         greenScreen: nextBg === 'green',
       }));
     }
+  };
+
+  // Split Screen Handlers (available for all modes except Lower Thirds)
+  const syncModeBgStateForSplitScreen = (nextBg: BackgroundMode) => {
+    if (galleryActive) setGalleryBgMode(nextBg);
+    else if (studioMode === 'quiz') setQuizBgMode(nextBg);
+    else if (studioMode === 'history') setHistoryBgMode(nextBg);
+    else if (studioMode === 'stats') setStatsBgMode(nextBg);
+    else if (studioMode === 'video') setVideoBgMode(nextBg);
+    else if (studioMode === 'image') setImageBgMode(nextBg);
+    else if (studioMode === 'branch') setBranchBgMode(nextBg);
+    else if (studioMode === 'points') setPointsBgMode(nextBg);
+    else if (studioMode === 'chat') setChatBgMode(nextBg);
+    else if (studioMode === 'phrase') setPhraseBgMode(nextBg);
+    else if (studioMode === 'quote') setQuoteBgMode(nextBg);
+  };
+
+  const handleToggleSplitScreen = (enabled: boolean) => {
+    if (!isSplitScreenSupportedMode(studioMode)) return;
+    const curBg = resolveBackgroundMode(customization);
+    const nextBg: BackgroundMode = enabled && curBg === 'black' ? 'style' : curBg;
+    if (enabled && curBg === 'black') {
+      syncModeBgStateForSplitScreen(nextBg);
+    }
+    setCustomization((prev) => ({
+      ...prev,
+      splitScreenEnabled: enabled,
+      splitScreenSizePct: resolveSplitScreenSizePct(prev),
+      backgroundMode: enabled && prev.backgroundMode === 'black' ? nextBg : prev.backgroundMode,
+      greenScreen: enabled && prev.backgroundMode === 'black' ? false : prev.greenScreen,
+    }));
+  };
+
+  const handleSelectSplitScreenSide = (side: SplitScreenSide) => {
+    setCustomization((prev) => ({
+      ...prev,
+      splitScreenSide: side,
+    }));
+  };
+
+  const handleChangeSplitScreenSizePct = (rawPct: number) => {
+    if (!Number.isFinite(rawPct)) return;
+    const clampedPct = clamp(Math.round(rawPct), SPLIT_SCREEN_MIN_PCT, SPLIT_SCREEN_MAX_PCT);
+    setCustomization((prev) => ({
+      ...prev,
+      splitScreenSizePct: clampedPct,
+    }));
   };
 
   // Format Change Handler (16:9 vs 9:16)
@@ -3400,7 +3805,7 @@ export default function App() {
             timeline: activeTimeline,
             custom: singleCustom,
             exportSettings,
-            sfxSettings,
+            soundSettings,
             fileNameSuffix: `q${qi + 1}`,
             onProgress: (state) => {
               const overallPct = Math.round(((qi + state.percentage / 100) / qList.length) * 100);
@@ -3441,7 +3846,7 @@ export default function App() {
       timeline: activeTimeline,
       custom: customization,
       exportSettings,
-      sfxSettings,
+      soundSettings,
       videoFile: studioMode === 'video' ? videoFile : undefined,
       onProgress: (state) => setExportProgress(state),
       abortSignal: abortExportRef.current,
@@ -3563,7 +3968,6 @@ export default function App() {
       galleryItems: (customization.galleryItems || DEFAULT_GALLERY_ITEMS).map(
         ({ ...metaOnly }) => metaOnly
       ),
-      galleryItemSfxType: customization.galleryItemSfxType || 'pop',
       galleryCircleMotionMode: resolveCircleMotionMode(customization.galleryCircleMotionMode),
       galleryCircleDirection: resolveCircleDirection(customization.galleryCircleDirection),
       galleryCircleSpeed: resolveCircleSpeed(customization.galleryCircleSpeed),
@@ -3622,6 +4026,16 @@ export default function App() {
       quizShowProgress: customization.quizShowProgress !== false,
       quizCorrectColor: customization.quizCorrectColor || '#22C55E',
       quizWrongColor: customization.quizWrongColor || '#EF4444',
+      historyStyleId: resolveHistoryStyleId(customization.historyStyleId || historyStyleId),
+      historyTitle: customization.historyTitle ?? DEFAULT_HISTORY_TITLE,
+      historyEvents: customization.historyEvents || DEFAULT_HISTORY_EVENTS,
+      historyEras: customization.historyEras || DEFAULT_HISTORY_ERAS,
+      historyTiming: customization.historyTiming || DEFAULT_HISTORY_TIMING,
+      historySpacing: customization.historySpacing || 'equal',
+      historyDirection: customization.historyDirection || 'horizontal-rtl',
+      historyCamera: resolveHistoryCameraMode(customization),
+      historyCameraZoom: resolveHistoryCameraZoom(customization),
+      historyDigits: customization.historyDigits || 'arabic-indic',
       timeline: activeTimeline,
       customization: {
         ...customization,
@@ -3636,7 +4050,6 @@ export default function App() {
         galleryItems: (customization.galleryItems || DEFAULT_GALLERY_ITEMS).map(
           ({ ...metaOnly }) => metaOnly
         ),
-        galleryItemSfxType: customization.galleryItemSfxType || 'pop',
         galleryCircleMotionMode: resolveCircleMotionMode(customization.galleryCircleMotionMode),
         galleryCircleDirection: resolveCircleDirection(customization.galleryCircleDirection),
         galleryCircleSpeed: resolveCircleSpeed(customization.galleryCircleSpeed),
@@ -3697,6 +4110,16 @@ export default function App() {
         quizShowProgress: customization.quizShowProgress !== false,
         quizCorrectColor: customization.quizCorrectColor || '#22C55E',
         quizWrongColor: customization.quizWrongColor || '#EF4444',
+        historyStyleId: resolveHistoryStyleId(customization.historyStyleId || historyStyleId),
+        historyTitle: customization.historyTitle ?? DEFAULT_HISTORY_TITLE,
+        historyEvents: customization.historyEvents || DEFAULT_HISTORY_EVENTS,
+        historyEras: customization.historyEras || DEFAULT_HISTORY_ERAS,
+        historyTiming: customization.historyTiming || DEFAULT_HISTORY_TIMING,
+        historySpacing: customization.historySpacing || 'equal',
+        historyDirection: customization.historyDirection || 'horizontal-rtl',
+        historyCamera: resolveHistoryCameraMode(customization),
+        historyCameraZoom: resolveHistoryCameraZoom(customization),
+        historyDigits: customization.historyDigits || 'arabic-indic',
         flyerCreature: resolveFlyerCreature(customization.flyerCreature),
         flyerFlightSpeed: isCalmFlyerStyle(customization)
           ? resolveCalmFlyerSpeed(customization)
@@ -3708,10 +4131,18 @@ export default function App() {
         flyerTheme: resolveFlyerTheme(customization),
         ptsFlyerLayout: resolvePointsFlyerLayout(customization),
         pointsRankingTheme: resolvePointsRankingTheme(customization),
+        pointsStaticReveal: Boolean(customization.pointsStaticReveal),
+        splitScreenEnabled: Boolean(customization.splitScreenEnabled),
+        splitScreenSide: customization.splitScreenSide,
+        splitScreenSizePct: resolveSplitScreenSizePct(customization),
       },
+      pointsStaticReveal: Boolean(customization.pointsStaticReveal),
+      splitScreenEnabled: Boolean(customization.splitScreenEnabled),
+      splitScreenSide: customization.splitScreenSide,
+      splitScreenSizePct: resolveSplitScreenSizePct(customization),
       exportSettings: serializableExport,
       quotationMarks,
-      sfxSettings,
+      soundSettings,
     };
     savePresetsToStorage([newPreset, ...savedPresets]);
   };
@@ -3883,18 +4314,50 @@ export default function App() {
     const loadedMetroPalette = resolveBranchMetroPalette(
       preset.branchMetroPalette || preset.customization.branchMetroPalette
     );
+    const loadedSplitEnabled =
+      Boolean(preset.splitScreenEnabled ?? preset.customization.splitScreenEnabled) &&
+      isSplitScreenSupportedMode(targetMode);
+    const loadedSplitSide =
+      preset.splitScreenSide ?? preset.customization.splitScreenSide;
+    const loadedSplitSizePct = resolveSplitScreenSizePct({
+      splitScreenSizePct:
+        preset.splitScreenSizePct ?? preset.customization.splitScreenSizePct,
+    });
+    const rawLoadedBg: BackgroundMode =
+      preset.customization.backgroundMode === 'style' ||
+      preset.customization.backgroundMode === 'black' ||
+      preset.customization.backgroundMode === 'green'
+        ? preset.customization.backgroundMode
+        : preset.customization.greenScreen
+          ? 'green'
+          : 'style';
+    const loadedSafeBg: BackgroundMode =
+      (targetMode === 'video' && rawLoadedBg === 'black')
+        ? 'green'
+        : loadedSplitEnabled && rawLoadedBg === 'black'
+          ? 'style'
+          : rawLoadedBg;
+    if (loadedSplitEnabled && rawLoadedBg === 'black') {
+      if (loadedGalleryActive) setGalleryBgMode('style');
+      else if (targetMode === 'stats') setStatsBgMode('style');
+      else if (targetMode === 'branch') setBranchBgMode('style');
+      else if (targetMode === 'quiz') setQuizBgMode('style');
+      else if (targetMode === 'history') setHistoryBgMode('style');
+      else if (targetMode === 'points') setPointsBgMode('style');
+      else if (targetMode === 'chat') setChatBgMode('style');
+      else if (targetMode === 'phrase') setPhraseBgMode('style');
+      else if (targetMode === 'image') setImageBgMode('style');
+      else if (targetMode === 'quote') setQuoteBgMode('style');
+    }
     setCustomization({
       ...preset.customization,
       mode: targetMode,
       styleId: targetMode === 'branch' ? loadedBranchStyleId : preset.customization.styleId,
-      backgroundMode:
-        targetMode === 'video' && preset.customization.backgroundMode === 'black'
-          ? 'green'
-          : preset.customization.backgroundMode,
-      greenScreen:
-        targetMode === 'video'
-          ? preset.customization.backgroundMode !== 'style'
-          : preset.customization.greenScreen,
+      backgroundMode: loadedSafeBg,
+      greenScreen: loadedSafeBg === 'green',
+      splitScreenEnabled: loadedSplitEnabled,
+      splitScreenSide: loadedSplitSide,
+      splitScreenSizePct: loadedSplitSizePct,
       flyerCreature: loadedCreature,
       flyerFlightSpeed: loadedIsCalm
         ? resolveCalmFlyerSpeed({ flyerFlightSpeed: loadedRawSpeed })
@@ -3925,6 +4388,9 @@ export default function App() {
       ),
       pointsRankingTheme: resolvePointsRankingTheme(
         preset.pointsRankingTheme || preset.customization.pointsRankingTheme
+      ),
+      pointsStaticReveal: Boolean(
+        preset.pointsStaticReveal ?? preset.customization.pointsStaticReveal
       ),
       styleTheme:
         preset.styleTheme ||
@@ -4135,10 +4601,6 @@ export default function App() {
         preset.galleryItems ||
         preset.customization.galleryItems ||
         DEFAULT_GALLERY_ITEMS,
-      galleryItemSfxType:
-        preset.galleryItemSfxType ||
-        preset.customization.galleryItemSfxType ||
-        'pop',
       galleryCircleMotionMode: resolveCircleMotionMode(
         preset.galleryCircleMotionMode ?? preset.customization.galleryCircleMotionMode
       ),
@@ -4266,6 +4728,31 @@ export default function App() {
         preset.quizCorrectColor || preset.customization.quizCorrectColor || '#22C55E',
       quizWrongColor:
         preset.quizWrongColor || preset.customization.quizWrongColor || '#EF4444',
+      historyStyleId: resolveHistoryStyleId(
+        preset.historyStyleId ||
+          preset.customization.historyStyleId ||
+          (preset.customization.styleId.startsWith('hist_') ? preset.customization.styleId : 'hist_scroll')
+      ),
+      historyTitle:
+        preset.historyTitle ?? preset.customization.historyTitle ?? DEFAULT_HISTORY_TITLE,
+      historyEvents: sanitizeHistoryEvents(
+        preset.historyEvents || preset.customization.historyEvents || DEFAULT_HISTORY_EVENTS
+      ),
+      historyEras: sanitizeHistoryEras(
+        preset.historyEras || preset.customization.historyEras || DEFAULT_HISTORY_ERAS
+      ),
+      historyTiming:
+        preset.historyTiming || preset.customization.historyTiming || DEFAULT_HISTORY_TIMING,
+      historySpacing:
+        preset.historySpacing || preset.customization.historySpacing || 'equal',
+      historyDirection:
+        preset.historyDirection || preset.customization.historyDirection || 'horizontal-rtl',
+      historyCamera:
+        preset.historyCamera || preset.customization.historyCamera || 'follow',
+      historyCameraZoom:
+        preset.historyCameraZoom ?? preset.customization.historyCameraZoom ?? 1.4,
+      historyDigits:
+        preset.historyDigits || preset.customization.historyDigits || 'arabic-indic',
     });
     setExportSettings((prev) => ({
       ...prev,
@@ -4279,9 +4766,12 @@ export default function App() {
     if (preset.quotationMarks) {
       setQuotationMarks(preset.quotationMarks);
     }
-    if (preset.sfxSettings) {
-      setSfxSettings(preset.sfxSettings);
-    }
+    setSoundSettings(
+      sanitizeSoundSettings(
+        preset.soundSettings,
+        (preset as unknown as { sfxSettings?: unknown }).sfxSettings
+      )
+    );
   };
 
   const handleDeletePreset = (id: string) => {
@@ -4367,7 +4857,6 @@ export default function App() {
       galleryItems: (customization.galleryItems || DEFAULT_GALLERY_ITEMS).map(
         ({ ...metaOnly }) => metaOnly
       ),
-      galleryItemSfxType: customization.galleryItemSfxType || 'pop',
       galleryCircleMotionMode: resolveCircleMotionMode(customization.galleryCircleMotionMode),
       galleryCircleDirection: resolveCircleDirection(customization.galleryCircleDirection),
       galleryCircleSpeed: resolveCircleSpeed(customization.galleryCircleSpeed),
@@ -4426,6 +4915,16 @@ export default function App() {
       quizShowProgress: customization.quizShowProgress !== false,
       quizCorrectColor: customization.quizCorrectColor || '#22C55E',
       quizWrongColor: customization.quizWrongColor || '#EF4444',
+      historyStyleId: resolveHistoryStyleId(customization.historyStyleId || historyStyleId),
+      historyTitle: customization.historyTitle ?? DEFAULT_HISTORY_TITLE,
+      historyEvents: customization.historyEvents || DEFAULT_HISTORY_EVENTS,
+      historyEras: customization.historyEras || DEFAULT_HISTORY_ERAS,
+      historyTiming: customization.historyTiming || DEFAULT_HISTORY_TIMING,
+      historySpacing: customization.historySpacing || 'equal',
+      historyDirection: customization.historyDirection || 'horizontal-rtl',
+      historyCamera: resolveHistoryCameraMode(customization),
+      historyCameraZoom: resolveHistoryCameraZoom(customization),
+      historyDigits: customization.historyDigits || 'arabic-indic',
       timeline: activeTimeline,
       customization: {
         ...customization,
@@ -4440,7 +4939,6 @@ export default function App() {
         galleryItems: (customization.galleryItems || DEFAULT_GALLERY_ITEMS).map(
           ({ ...metaOnly }) => metaOnly
         ),
-        galleryItemSfxType: customization.galleryItemSfxType || 'pop',
         galleryCircleMotionMode: resolveCircleMotionMode(customization.galleryCircleMotionMode),
         galleryCircleDirection: resolveCircleDirection(customization.galleryCircleDirection),
         galleryCircleSpeed: resolveCircleSpeed(customization.galleryCircleSpeed),
@@ -4501,6 +4999,16 @@ export default function App() {
         quizShowProgress: customization.quizShowProgress !== false,
         quizCorrectColor: customization.quizCorrectColor || '#22C55E',
         quizWrongColor: customization.quizWrongColor || '#EF4444',
+        historyStyleId: resolveHistoryStyleId(customization.historyStyleId || historyStyleId),
+        historyTitle: customization.historyTitle ?? DEFAULT_HISTORY_TITLE,
+        historyEvents: customization.historyEvents || DEFAULT_HISTORY_EVENTS,
+        historyEras: customization.historyEras || DEFAULT_HISTORY_ERAS,
+        historyTiming: customization.historyTiming || DEFAULT_HISTORY_TIMING,
+        historySpacing: customization.historySpacing || 'equal',
+        historyDirection: customization.historyDirection || 'horizontal-rtl',
+        historyCamera: resolveHistoryCameraMode(customization),
+        historyCameraZoom: resolveHistoryCameraZoom(customization),
+        historyDigits: customization.historyDigits || 'arabic-indic',
         flyerCreature: resolveFlyerCreature(customization.flyerCreature),
         flyerFlightSpeed: isCalmFlyerStyle(customization)
           ? resolveCalmFlyerSpeed(customization)
@@ -4512,10 +5020,18 @@ export default function App() {
         flyerTheme: resolveFlyerTheme(customization),
         ptsFlyerLayout: resolvePointsFlyerLayout(customization),
         pointsRankingTheme: resolvePointsRankingTheme(customization),
+        pointsStaticReveal: Boolean(customization.pointsStaticReveal),
+        splitScreenEnabled: Boolean(customization.splitScreenEnabled),
+        splitScreenSide: customization.splitScreenSide,
+        splitScreenSizePct: resolveSplitScreenSizePct(customization),
       },
+      pointsStaticReveal: Boolean(customization.pointsStaticReveal),
+      splitScreenEnabled: Boolean(customization.splitScreenEnabled),
+      splitScreenSide: customization.splitScreenSide,
+      splitScreenSizePct: resolveSplitScreenSizePct(customization),
       exportSettings: serializableExport,
       quotationMarks,
-      sfxSettings,
+      soundSettings,
     };
     const blob = new Blob([JSON.stringify(preset, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -4684,12 +5200,70 @@ export default function App() {
       : studioMode === 'chat'
         ? countChatTotalWords(customization.chatMessages || DEFAULT_CHAT_MESSAGES)
         : countWords(activeRawText);
+  const splitScreenSupported = isSplitScreenSupportedMode(studioMode);
+  const splitScreenActive = isSplitScreenActive(customization);
+  const splitScreenSide = resolveSplitScreenSide(customization);
+  const splitScreenSizePct = resolveSplitScreenSizePct(customization);
+  const splitScreenResScale = useMemo(
+    () => getRenderSize(customization.format, exportSettings.resolution).scale,
+    [customization.format, exportSettings.resolution]
+  );
+  const splitScreenGeometry = useMemo(
+    () => computeSplitScreenGeometry(customization, splitScreenResScale),
+    [customization, splitScreenResScale]
+  );
   const currentBgMode = resolveBackgroundMode(customization);
   const isQuizCompactPos =
-    studioMode === 'quiz' && (customization.position || 'fullscreen') !== 'fullscreen';
+    !splitScreenActive &&
+    studioMode === 'quiz' &&
+    (customization.position || 'fullscreen') !== 'fullscreen';
+  const isHistoryCompactPos =
+    !splitScreenActive &&
+    studioMode === 'history' &&
+    (customization.position || 'fullscreen') !== 'fullscreen';
   const supportedBgs = (activeStyleMeta.supportedBackgrounds || ['style', 'green', 'black']).filter(
-    (bg) => !(isQuizCompactPos && bg === 'style')
+    (bg) =>
+      !((isQuizCompactPos || isHistoryCompactPos) && bg === 'style') &&
+      !(splitScreenActive && bg === 'black')
   );
+
+  const splitScreenGreenClash = useMemo(() => {
+    if (!splitScreenActive) {
+      return { hasClash: false, reasons: [] as string[], greenPanel: false };
+    }
+    const reasons: string[] = [];
+    const greenPanel =
+      currentBgMode === 'green' ||
+      (activeStyleId === 'pts_timeline' &&
+        currentBgMode === 'style' &&
+        resolveTimelineTheme(customization) === 'emerald');
+    if (currentBgMode === 'green') {
+      reasons.push('خلفية اللوحة (كروما خضراء)');
+    } else if (greenPanel) {
+      reasons.push('ثيم اللوحة الأخضر');
+    }
+    if (isGreenishColor(customization.accentColor)) {
+      reasons.push('اللون المميز');
+    }
+    const kwColor = customization.keywordColor || activeStyleMeta.defaultKeywordColor || '';
+    if (kwColor && isGreenishColor(kwColor)) {
+      reasons.push('لون الكلمة المفتاحية');
+    }
+    if (studioMode === 'stats') {
+      const rows = customization.statsRows || DEFAULT_STATS_ROWS;
+      if (rows.some((r) => Boolean(r.color && isGreenishColor(r.color)))) {
+        reasons.push('لون بيانات الإحصائيات');
+      }
+    }
+    return { hasClash: reasons.length > 0, reasons, greenPanel };
+  }, [
+    splitScreenActive,
+    currentBgMode,
+    activeStyleId,
+    customization,
+    activeStyleMeta.defaultKeywordColor,
+    studioMode,
+  ]);
 
   const quizGreenInfo =
     studioMode === 'quiz' && currentBgMode === 'green'
@@ -4701,23 +5275,35 @@ export default function App() {
         })
       : null;
 
+  const historyGreenInfo =
+    studioMode === 'history' && currentBgMode === 'green'
+      ? hasHistoryGreenColorClash({
+          accentColor: customization.accentColor,
+          keywordColor: customization.keywordColor || activeStyleMeta.defaultKeywordColor,
+          eras: customization.historyEras,
+        })
+      : null;
+
   const hasGreenColorClash =
-    studioMode === 'quiz'
-      ? Boolean(quizGreenInfo?.hasOtherGreenClash)
-      : studioMode === 'lowerthird'
-        ? currentBgMode === 'green' &&
-          hasLowerThirdGreenColorClash({
-            accentColor: customization.accentColor,
-            secondaryColor: customization.ltSecondaryColor,
-            keywordColor: customization.keywordColor || activeStyleMeta.defaultKeywordColor,
-          }).hasClash
-        : studioMode === 'stats'
-          ? hasStatsGreenColorClash(customization)
-          : (currentBgMode === 'green' || isFlyerStyleId(activeStyleId)) &&
-            (isGreenishColor(customization.accentColor) ||
-              isGreenishColor(
-                customization.keywordColor || activeStyleMeta.defaultKeywordColor || ''
-              ));
+    !splitScreenGreenClash.hasClash &&
+    (studioMode === 'history'
+      ? Boolean(historyGreenInfo?.hasClash)
+      : studioMode === 'quiz'
+        ? Boolean(quizGreenInfo?.hasOtherGreenClash)
+        : studioMode === 'lowerthird'
+          ? currentBgMode === 'green' &&
+            hasLowerThirdGreenColorClash({
+              accentColor: customization.accentColor,
+              secondaryColor: customization.ltSecondaryColor,
+              keywordColor: customization.keywordColor || activeStyleMeta.defaultKeywordColor,
+            }).hasClash
+          : studioMode === 'stats'
+            ? hasStatsGreenColorClash(customization)
+            : (currentBgMode === 'green' || isFlyerStyleId(activeStyleId)) &&
+              (isGreenishColor(customization.accentColor) ||
+                isGreenishColor(
+                  customization.keywordColor || activeStyleMeta.defaultKeywordColor || ''
+                )));
 
   const imageGreenPixelRatio = useMemo(() => {
     if (studioMode !== 'image' || galleryActive) return 0;
@@ -4964,6 +5550,20 @@ export default function App() {
             >
               سؤال واختيارات
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={studioMode === 'history'}
+              data-testid="tab-mode-history"
+              onClick={() => handleModeChange('history')}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
+                studioMode === 'history'
+                  ? 'bg-sky-400 text-slate-950 shadow-sm'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              خط زمني تاريخي
+            </button>
           </div>
         </div>
 
@@ -4998,25 +5598,27 @@ export default function App() {
               <span className="text-sm font-bold text-white">
                 {galleryActive
                   ? '1. عناصر متعددة (صور وفيديوهات)'
-                  : studioMode === 'quiz'
-                    ? '1. الأسئلة والاختيارات'
-                    : studioMode === 'lowerthird'
-                      ? '1. بيانات شريط العنوان'
-                      : studioMode === 'stats'
-                        ? '1. البيانات'
-                        : studioMode === 'branch'
-                          ? '1. التفرّع'
-                          : studioMode === 'video'
-                            ? '1. مقطع الفيديو والتعليق'
-                            : studioMode === 'image'
-                              ? '1. الصورة والتعليق'
-                              : studioMode === 'points'
-                                ? '1. النقاط'
-                                : studioMode === 'chat'
-                                  ? '1. الرسائل'
-                                  : studioMode === 'phrase'
-                                    ? '1. نص الجملة المحورية'
-                                    : '1. المحتوى والاقتباس'}
+                  : studioMode === 'history'
+                    ? '1. الأحداث التاريخية والعصور'
+                    : studioMode === 'quiz'
+                      ? '1. الأسئلة والاختيارات'
+                      : studioMode === 'lowerthird'
+                        ? '1. بيانات شريط العنوان'
+                        : studioMode === 'stats'
+                          ? '1. البيانات'
+                          : studioMode === 'branch'
+                            ? '1. التفرّع'
+                            : studioMode === 'video'
+                              ? '1. مقطع الفيديو والتعليق'
+                              : studioMode === 'image'
+                                ? '1. الصورة والتعليق'
+                                : studioMode === 'points'
+                                  ? '1. النقاط'
+                                  : studioMode === 'chat'
+                                    ? '1. الرسائل'
+                                    : studioMode === 'phrase'
+                                      ? '1. نص الجملة المحورية'
+                                      : '1. المحتوى والاقتباس'}
               </span>
               {openSections.content ? (
                 <ChevronUp className="w-4 h-4 text-slate-400" />
@@ -5071,6 +5673,22 @@ export default function App() {
                     onUpdateItem={handleGalleryUpdateItem}
                     onDeleteItem={handleGalleryDeleteItem}
                     onReorderItems={handleGalleryReorderItems}
+                  />
+                ) : studioMode === 'history' ? (
+                  <HistoryInputSection
+                    customization={customization}
+                    historyMedia={historyMediaMap}
+                    onChange={(patch) => setCustomization((c) => ({ ...c, ...patch }))}
+                    onHistoryMediaChange={(evId, img, newId) =>
+                      setHistoryMediaMap((prev) => {
+                        if (!img) {
+                          const next = { ...prev };
+                          delete next[evId];
+                          return next;
+                        }
+                        return { ...prev, [evId]: { source: img, id: newId } };
+                      })
+                    }
                   />
                 ) : studioMode === 'quiz' ? (
                   <QuizInputSection
@@ -5941,25 +6559,27 @@ export default function App() {
                 <div className="grid grid-cols-2 gap-2.5">
                   {(galleryActive
                     ? GALLERY_STYLES_LIST
-                    : studioMode === 'quiz'
-                      ? QUIZ_STYLES_LIST
-                      : studioMode === 'lowerthird'
-                        ? LOWERTHIRD_STYLES_LIST
-                        : studioMode === 'stats'
-                          ? STATS_STYLES_LIST
-                          : studioMode === 'branch'
-                            ? BRANCH_STYLES_LIST
-                            : studioMode === 'video'
-                              ? VIDEO_STYLES_LIST
-                              : studioMode === 'image'
-                                ? IMAGE_STYLES_LIST
-                                : studioMode === 'points'
-                                  ? POINTS_STYLES_LIST
-                                  : studioMode === 'chat'
-                                    ? CHAT_STYLES_LIST
-                                    : studioMode === 'phrase'
-                                      ? PHRASE_STYLES_LIST
-                                      : QUOTE_STYLES_LIST
+                    : studioMode === 'history'
+                      ? HISTORY_STYLES_LIST
+                      : studioMode === 'quiz'
+                        ? QUIZ_STYLES_LIST
+                        : studioMode === 'lowerthird'
+                          ? LOWERTHIRD_STYLES_LIST
+                          : studioMode === 'stats'
+                            ? STATS_STYLES_LIST
+                            : studioMode === 'branch'
+                              ? BRANCH_STYLES_LIST
+                              : studioMode === 'video'
+                                ? VIDEO_STYLES_LIST
+                                : studioMode === 'image'
+                                  ? IMAGE_STYLES_LIST
+                                  : studioMode === 'points'
+                                    ? POINTS_STYLES_LIST
+                                    : studioMode === 'chat'
+                                      ? CHAT_STYLES_LIST
+                                      : studioMode === 'phrase'
+                                        ? PHRASE_STYLES_LIST
+                                        : QUOTE_STYLES_LIST
                   ).map((st) => (
                     <StyleThumbnailCard
                       key={st.id}
@@ -5973,6 +6593,16 @@ export default function App() {
                     />
                   ))}
                 </div>
+
+                {/* Historical Timeline ("خط زمني تاريخي") Style-Specific Controls */}
+                {studioMode === 'history' && (
+                  <HistoryStyleControls
+                    customization={customization}
+                    styleId={resolveHistoryStyleId(activeStyleId)}
+                    hideDirectionSelector={activeStyleMeta.hideHistoryDirectionSelector}
+                    onChange={(patch) => setCustomization((c) => ({ ...c, ...patch }))}
+                  />
+                )}
 
                 {/* Stats ("أرقام") Style-Specific Controls */}
                 {studioMode === 'stats' && (
@@ -6278,6 +6908,35 @@ export default function App() {
                       </label>
                     )}
 
+                    {/* Calm Static Points-Only Reveal Toggle ("بدون أنيميشن — ظهور النقاط فقط") for pts_timeline & pts_flyer */}
+                    {isPointsStaticRevealSupportedStyle(activeStyleId) && (
+                      <label
+                        data-testid="points-static-reveal-control"
+                        className="flex items-center justify-between gap-2.5 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 cursor-pointer"
+                      >
+                        <div>
+                          <span className="block text-xs font-bold text-slate-100">
+                            بدون أنيميشن (ظهور النقاط فقط)
+                          </span>
+                          <span className="block text-[10px] text-slate-400 mt-0.5">
+                            تثبيت المسار والعنوان وإخفاء الكائن الطائر والنبضات مع ظهور النقاط بتلاشي هادئ فقط
+                          </span>
+                        </div>
+                        <input
+                          type="checkbox"
+                          data-testid="points-static-reveal-checkbox"
+                          checked={Boolean(customization.pointsStaticReveal)}
+                          onChange={(e) =>
+                            setCustomization((c) => ({
+                              ...c,
+                              pointsStaticReveal: e.target.checked,
+                            }))
+                          }
+                          className="rounded accent-sky-400 w-4 h-4 shrink-0"
+                        />
+                      </label>
+                    )}
+
                     {/* Points Camera Section ("الكاميرا") */}
                     {(() => {
                       const isRanking = activeStyleId === 'pts_ranking';
@@ -6297,12 +6956,12 @@ export default function App() {
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-xs font-semibold text-slate-200">الكاميرا</span>
                             <span className="text-[10px] text-slate-400 truncate">
-                              {isRanking
+                                {isRanking
                                 ? 'غير متاحة في الترتيب التنازلي'
                                 : activePointsCam === 'follow'
-                                  ? 'تتبع كل نقطة ثم سحب للكامل في النهاية'
+                                  ? 'تتبع استباقي متصل لكل نقطة ثم سحب للكامل'
                                   : activePointsCam === 'auto'
-                                    ? 'تعمل تلقائياً عند صِغر حجم الخط فقط'
+                                    ? 'تفعيل تلقائي عند ضيق الخط أو كثرة النقاط'
                                     : 'كادر ثابت كامل القائمة'}
                             </span>
                           </div>
@@ -6362,7 +7021,7 @@ export default function App() {
                                   type="range"
                                   data-testid="points-camera-zoom-slider"
                                   min={1.1}
-                                  max={1.6}
+                                  max={2.2}
                                   step={0.05}
                                   value={activePointsZoom}
                                   onChange={(e) =>
@@ -6384,42 +7043,56 @@ export default function App() {
                     {activeStyleId === 'pts_timeline' && (
                       <div className="space-y-2.5" data-testid="points-timeline-shape-controls">
                         <div className="space-y-1.5" data-testid="points-timeline-theme-controls">
-                          <div className="flex items-center justify-between">
+                          <div className="flex items-center justify-between gap-2">
                             <span className="block text-xs font-bold text-sky-300">
-                              ثيم الخط الزمني (داكن / بنفسجي / أبيض)
+                              ثيم الخط الزمني (6 ثيمات)
                             </span>
-                            <span className="text-[10px] text-slate-400">
-                              {resolveTimelineTheme(customization) === 'light'
-                                ? 'أبيض ثلجي متدرج + هالة باستيل ونص داكن'
-                                : resolveTimelineTheme(customization) === 'purple'
-                                  ? 'بنفسجي سينمائي عميق متناغم'
-                                  : 'داكن سينمائي فاخر'}
+                            <span className="text-[10px] text-slate-400 truncate">
+                              {TIMELINE_THEME_PALETTES[resolveTimelineTheme(customization)].descAr}
                             </span>
                           </div>
                           <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-950 border border-slate-800 rounded-xl">
-                            {(
-                              [
-                                { id: 'dark', label: 'داكن ليلي' },
-                                { id: 'purple', label: 'بنفسجي سينمائي' },
-                                { id: 'light', label: 'أبيض هادئ' },
-                              ] as { id: TimelineStyleTheme; label: string }[]
-                            ).map((th) => {
+                            {TIMELINE_THEME_OPTIONS.map((th) => {
                               const isSel = resolveTimelineTheme(customization) === th.id;
+                              const activeClasses =
+                                th.id === 'purple'
+                                  ? 'bg-purple-500/20 text-purple-300 font-bold border border-purple-500/40'
+                                  : th.id === 'emerald'
+                                    ? 'bg-emerald-500/20 text-emerald-300 font-bold border border-emerald-500/40'
+                                    : th.id === 'amber'
+                                      ? 'bg-amber-500/20 text-amber-300 font-bold border border-amber-500/40'
+                                      : th.id === 'ocean'
+                                        ? 'bg-cyan-500/20 text-cyan-300 font-bold border border-cyan-500/40'
+                                        : 'bg-sky-500/20 text-sky-300 font-bold border border-sky-500/40';
+                              const swatchClasses =
+                                th.id === 'purple'
+                                  ? 'from-[#0D0718] to-purple-800 border-purple-400/70'
+                                  : th.id === 'light'
+                                    ? 'from-white to-sky-100 border-sky-500/70'
+                                    : th.id === 'emerald'
+                                      ? 'from-[#041411] to-emerald-800 border-emerald-400/70'
+                                      : th.id === 'amber'
+                                        ? 'from-[#120B07] to-amber-700 border-amber-400/70'
+                                        : th.id === 'ocean'
+                                          ? 'from-[#040E1F] to-cyan-800 border-cyan-400/70'
+                                          : 'from-[#060A13] to-blue-900 border-sky-400/70';
                               return (
                                 <button
                                   key={th.id}
                                   type="button"
                                   data-testid={`timeline-theme-btn-${th.id}`}
                                   onClick={() => handleSelectTimelineTheme(th.id)}
-                                  className={`py-1.5 px-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap ${
+                                  className={`py-1.5 px-2 text-[11px] font-medium rounded-lg transition-colors whitespace-nowrap flex items-center justify-center gap-1.5 ${
                                     isSel
-                                      ? th.id === 'purple'
-                                        ? 'bg-purple-500/20 text-purple-300 font-bold border border-purple-500/40'
-                                        : 'bg-sky-500/20 text-sky-300 font-bold border border-sky-500/40'
-                                      : 'text-slate-400 hover:text-white hover:bg-slate-900'
+                                      ? activeClasses
+                                      : 'text-slate-400 hover:text-white hover:bg-slate-900 border border-transparent'
                                   }`}
                                 >
-                                  {th.label}
+                                  <span
+                                    aria-hidden="true"
+                                    className={`w-3 h-3 rounded-full shrink-0 bg-gradient-to-br border ${swatchClasses}`}
+                                  />
+                                  <span className="truncate">{th.labelAr}</span>
                                 </button>
                               );
                             })}
@@ -7278,42 +7951,56 @@ export default function App() {
                 {/* Timeline Theme Selector inside Section 2 for pts_timeline */}
                 {studioMode === 'points' && activeStyleId === 'pts_timeline' && (
                   <div className="space-y-1.5 pt-2 border-t border-slate-800/80">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <span className="block text-xs font-bold text-sky-300">
-                        ثيم الخط الزمني (داكن / بنفسجي / أبيض)
+                        ثيم الخط الزمني (6 ثيمات)
                       </span>
-                      <span className="text-[10px] text-slate-400">
-                        {resolveTimelineTheme(customization) === 'light'
-                          ? 'أبيض ثلجي متدرج + هالة باستيل'
-                          : resolveTimelineTheme(customization) === 'purple'
-                            ? 'بنفسجي سينمائي عميق متناغم'
-                            : 'داكن سينمائي'}
+                      <span className="text-[10px] text-slate-400 truncate">
+                        {TIMELINE_THEME_PALETTES[resolveTimelineTheme(customization)].descAr}
                       </span>
                     </div>
                     <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-950 border border-slate-800 rounded-xl">
-                      {(
-                        [
-                          { id: 'dark', label: 'داكن ليلي' },
-                          { id: 'purple', label: 'بنفسجي سينمائي' },
-                          { id: 'light', label: 'أبيض هادئ' },
-                        ] as { id: TimelineStyleTheme; label: string }[]
-                      ).map((th) => {
+                      {TIMELINE_THEME_OPTIONS.map((th) => {
                         const isSel = resolveTimelineTheme(customization) === th.id;
+                        const activeClasses =
+                          th.id === 'purple'
+                            ? 'bg-purple-500/20 text-purple-300 font-bold border border-purple-500/40'
+                            : th.id === 'emerald'
+                              ? 'bg-emerald-500/20 text-emerald-300 font-bold border border-emerald-500/40'
+                              : th.id === 'amber'
+                                ? 'bg-amber-500/20 text-amber-300 font-bold border border-amber-500/40'
+                                : th.id === 'ocean'
+                                  ? 'bg-cyan-500/20 text-cyan-300 font-bold border border-cyan-500/40'
+                                  : 'bg-sky-500/20 text-sky-300 font-bold border border-sky-500/40';
+                        const swatchClasses =
+                          th.id === 'purple'
+                            ? 'from-[#0D0718] to-purple-800 border-purple-400/70'
+                            : th.id === 'light'
+                              ? 'from-white to-sky-100 border-sky-500/70'
+                              : th.id === 'emerald'
+                                ? 'from-[#041411] to-emerald-800 border-emerald-400/70'
+                                : th.id === 'amber'
+                                  ? 'from-[#120B07] to-amber-700 border-amber-400/70'
+                                  : th.id === 'ocean'
+                                    ? 'from-[#040E1F] to-cyan-800 border-cyan-400/70'
+                                    : 'from-[#060A13] to-blue-900 border-sky-400/70';
                         return (
                           <button
                             key={th.id}
                             type="button"
                             data-testid={`sec2-timeline-theme-btn-${th.id}`}
                             onClick={() => handleSelectTimelineTheme(th.id)}
-                            className={`py-1.5 px-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap ${
+                            className={`py-1.5 px-2 text-[11px] font-medium rounded-lg transition-colors whitespace-nowrap flex items-center justify-center gap-1.5 ${
                               isSel
-                                ? th.id === 'purple'
-                                  ? 'bg-purple-500/20 text-purple-300 font-bold border border-purple-500/40'
-                                  : 'bg-sky-500/20 text-sky-300 font-bold border border-sky-500/40'
-                                : 'text-slate-400 hover:text-white hover:bg-slate-900'
+                                ? activeClasses
+                                : 'text-slate-400 hover:text-white hover:bg-slate-900 border border-transparent'
                             }`}
                           >
-                            {th.label}
+                            <span
+                              aria-hidden="true"
+                              className={`w-3 h-3 rounded-full shrink-0 bg-gradient-to-br border ${swatchClasses}`}
+                            />
+                            <span className="truncate">{th.labelAr}</span>
                           </button>
                         );
                       })}
@@ -7329,6 +8016,7 @@ export default function App() {
                     hasCustomColor={customization.flyerCustomColor}
                     selectedTheme={resolveFlyerTheme(customization)}
                     isCalmMode={isCalmFlyerStyle(customization)}
+                    isStaticReveal={isPointsStaticRevealActive(customization, activeStyleId)}
                     flightSpeed={
                       isCalmFlyerStyle(customization)
                         ? resolveCalmFlyerSpeed(customization)
@@ -7388,29 +8076,32 @@ export default function App() {
                   />
                 )}
 
-                {/* Position Selector (Key Phrase, Chat, Points, Image, Branch, Stats, and Quiz modes) */}
+                {/* Position Selector (Key Phrase, Chat, Points, Image, Branch, Stats, Quiz, and History modes) */}
                 {(studioMode === 'phrase' ||
                   studioMode === 'chat' ||
                   studioMode === 'points' ||
                   (studioMode === 'image' && !galleryActive) ||
                   studioMode === 'branch' ||
                   studioMode === 'stats' ||
-                  studioMode === 'quiz') && (
+                  studioMode === 'quiz' ||
+                  studioMode === 'history') && (
                   <div className="space-y-1.5">
                     <span className="block text-xs font-semibold text-slate-300">
-                      {studioMode === 'quiz'
-                        ? 'موضع بطاقة السؤال على الشاشة (Position)'
-                        : studioMode === 'stats'
-                          ? 'موضع الإحصائيات على الشاشة (Position)'
-                          : studioMode === 'branch'
-                            ? 'موضع شجرة التفرّع على الشاشة (Position)'
-                            : studioMode === 'image'
-                              ? 'موضع الصورة على الشاشة (Position)'
-                              : studioMode === 'points'
-                                ? 'موضع قائمة النقاط على الشاشة (Position)'
-                                : studioMode === 'chat'
-                                  ? 'موضع نافذة المحادثة على الشاشة (Position)'
-                                  : 'موضع الجملة على الشاشة (Position)'}
+                      {studioMode === 'history'
+                        ? 'موضع الخط الزمني على الشاشة (Position)'
+                        : studioMode === 'quiz'
+                          ? 'موضع بطاقة السؤال على الشاشة (Position)'
+                          : studioMode === 'stats'
+                            ? 'موضع الإحصائيات على الشاشة (Position)'
+                            : studioMode === 'branch'
+                              ? 'موضع شجرة التفرّع على الشاشة (Position)'
+                              : studioMode === 'image'
+                                ? 'موضع الصورة على الشاشة (Position)'
+                                : studioMode === 'points'
+                                  ? 'موضع قائمة النقاط على الشاشة (Position)'
+                                  : studioMode === 'chat'
+                                    ? 'موضع نافذة المحادثة على الشاشة (Position)'
+                                    : 'موضع الجملة على الشاشة (Position)'}
                     </span>
                     <div
                       className={`grid ${
@@ -7422,26 +8113,28 @@ export default function App() {
                           : 'grid-cols-3'
                       } gap-1.5 p-1.5 bg-slate-950 border border-slate-800 rounded-xl`}
                     >
-                      {(studioMode === 'quiz'
-                        ? QUIZ_POSITIONS
-                        : studioMode === 'stats'
-                          ? STATS_POSITIONS
-                          : studioMode === 'image'
-                            ? IMAGE_POSITIONS
-                            : studioMode === 'points' || studioMode === 'branch'
-                              ? POINTS_POSITIONS
-                              : studioMode === 'chat'
-                                ? CHAT_POSITIONS
-                                : PHRASE_POSITIONS
+                      {(studioMode === 'history'
+                        ? HISTORY_POSITIONS
+                        : studioMode === 'quiz'
+                          ? QUIZ_POSITIONS
+                          : studioMode === 'stats'
+                            ? STATS_POSITIONS
+                            : studioMode === 'image'
+                              ? IMAGE_POSITIONS
+                              : studioMode === 'points' || studioMode === 'branch'
+                                ? POINTS_POSITIONS
+                                : studioMode === 'chat'
+                                  ? CHAT_POSITIONS
+                                  : PHRASE_POSITIONS
                       ).map((posOpt) => {
                         const isDisabledInVertical =
                           customization.format === '9:16' &&
                           (posOpt.id === 'left' || posOpt.id === 'right');
-                        const currentQuizPos =
-                          studioMode === 'quiz'
+                        const currentPosVal =
+                          studioMode === 'quiz' || studioMode === 'history'
                             ? customization.position || 'fullscreen'
                             : customization.position || 'center';
-                        const isSelected = currentQuizPos === posOpt.id;
+                        const isSelected = currentPosVal === posOpt.id;
                         return (
                           <button
                             key={posOpt.id}
@@ -7467,12 +8160,17 @@ export default function App() {
                         );
                       })}
                     </div>
-                    {isQuizCompactPos && (
+                    {(isQuizCompactPos || isHistoryCompactPos) && (
                       <p data-testid="quiz-compact-pos-note" className="text-[11px] text-sky-300/90">
                         الوضع المدمج: يعمل على خلفية خضراء (Chroma Key) أو سوداء (Screen) فقط للدمج فوق الفيديو، وتُعطّل خلفية الستايل تلقائياً.
                       </p>
                     )}
-                    {customization.format === '9:16' && (
+                    {splitScreenActive && (
+                      <p data-testid="pos-split-note" className="text-[11px] text-sky-300/90">
+                        تقسيم الشاشة مفعّل: يُعرض الستايل تلقائياً بوضع ملء اللوحة دون قص، ويُحفظ موضعك السابق عند الإيقاف.
+                      </p>
+                    )}
+                    {customization.format === '9:16' && !splitScreenActive && (
                       <p data-testid="pos-vertical-note" className="text-[11px] text-amber-300/90">
                         ملاحظة: موضعا (يمين) و(يسار) معطّلان في الأبعاد الطولية 9:16 لضمان وضوح القراءة.
                       </p>
@@ -7538,6 +8236,124 @@ export default function App() {
                   </div>
                 )}
 
+                {/* Split Screen ("تقسيم الشاشة") — Available in all modes except Lower Thirds */}
+                {splitScreenSupported && (
+                  <div
+                    data-testid="split-screen-controls"
+                    className="bg-slate-950/90 border border-slate-800 rounded-xl p-3 space-y-3"
+                  >
+                    <label className="flex items-center justify-between gap-3 cursor-pointer">
+                      <div>
+                        <span className="block text-xs font-bold text-slate-100">
+                          تقسيم الشاشة (Split Screen)
+                        </span>
+                        <span className="block text-[10px] text-slate-400 mt-0.5">
+                          يعرض الستايل في لوحة محصورة وبقية الإطار أخضر نقي (#00FF00) لدمج تصويرك
+                        </span>
+                      </div>
+                      <input
+                        type="checkbox"
+                        data-testid="split-screen-toggle"
+                        checked={splitScreenActive}
+                        onChange={(e) => handleToggleSplitScreen(e.target.checked)}
+                        className="rounded accent-sky-400 w-4 h-4 shrink-0"
+                      />
+                    </label>
+
+                    {splitScreenActive && (
+                      <div className="space-y-3 pt-2 border-t border-slate-800/80">
+                        <div className="space-y-1.5">
+                          <span className="block text-[11px] font-semibold text-slate-300">
+                            موضع لوحة الستايل
+                          </span>
+                          <div className="grid grid-cols-4 gap-1.5 p-1 bg-slate-900 border border-slate-800 rounded-lg">
+                            {(
+                              [
+                                { id: 'right', labelAr: 'يمين' },
+                                { id: 'left', labelAr: 'يسار' },
+                                { id: 'top', labelAr: 'أعلى' },
+                                { id: 'bottom', labelAr: 'أسفل' },
+                              ] as const
+                            ).map((sideOpt) => {
+                              const isSelected = splitScreenSide === sideOpt.id;
+                              return (
+                                <button
+                                  key={sideOpt.id}
+                                  type="button"
+                                  data-testid={`split-side-btn-${sideOpt.id}`}
+                                  onClick={() => handleSelectSplitScreenSide(sideOpt.id)}
+                                  className={`py-1.5 px-2 rounded-md text-xs font-semibold transition-colors ${
+                                    isSelected
+                                      ? 'bg-sky-500/20 text-sky-300 border border-sky-500/40 font-bold'
+                                      : 'text-slate-400 hover:text-white hover:bg-slate-800/70'
+                                  }`}
+                                >
+                                  {sideOpt.labelAr}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <label
+                              htmlFor="split-size-slider"
+                              className="text-slate-300 font-medium"
+                            >
+                              حجم اللوحة (25% – 60%)
+                            </label>
+                            <div className="flex items-center gap-1">
+                              <input
+                                type="number"
+                                data-testid="split-size-input"
+                                min={SPLIT_SCREEN_MIN_PCT}
+                                max={SPLIT_SCREEN_MAX_PCT}
+                                step={1}
+                                value={splitScreenSizePct}
+                                onChange={(e) => {
+                                  const n = parseInt(e.target.value, 10);
+                                  if (!Number.isNaN(n)) {
+                                    handleChangeSplitScreenSizePct(n);
+                                  }
+                                }}
+                                aria-label="حجم لوحة تقسيم الشاشة بالنسبة المئوية"
+                                className="w-14 bg-slate-900 border border-slate-700 rounded-md px-1.5 py-0.5 text-center font-mono-tabular text-xs font-bold text-sky-300 focus:outline-none focus:border-sky-400"
+                              />
+                              <span className="text-slate-400 font-mono-tabular text-xs">%</span>
+                            </div>
+                          </div>
+                          <input
+                            id="split-size-slider"
+                            data-testid="split-size-slider"
+                            type="range"
+                            min={SPLIT_SCREEN_MIN_PCT}
+                            max={SPLIT_SCREEN_MAX_PCT}
+                            step={1}
+                            value={splitScreenSizePct}
+                            onChange={(e) =>
+                              handleChangeSplitScreenSizePct(parseInt(e.target.value, 10))
+                            }
+                            className="w-full accent-sky-500 h-1.5 bg-slate-800 rounded-lg cursor-pointer"
+                          />
+                          <div className="flex items-center justify-between text-[10px] text-slate-400 font-mono-tabular">
+                            <span>
+                              اللوحة: {splitScreenGeometry.sizePct}%
+                            </span>
+                            <span>
+                              الأخضر: {splitScreenGeometry.greenPct}% ({splitScreenGeometry.exportGreenWidth}×{splitScreenGeometry.exportGreenHeight} px)
+                            </span>
+                          </div>
+                        </div>
+
+                        <p className="text-[10px] text-sky-300/85">
+                          يعمل الستايل بوضع ملء اللوحة تلقائياً مع قص النظارات والأشرطة السينمائية داخل اللوحة فقط.
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {/* Background Mode Selector */}
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
@@ -7553,13 +8369,15 @@ export default function App() {
                       const isSelected = currentBgMode === bgOpt.id;
 
                       const tooltipAr = !isStyleSupported
-                        ? bgOpt.id === 'style' && isQuizCompactPos
-                          ? 'خلفية الستايل متاحة فقط في وضع (ملء الشاشة) — المواضع المدمجة مخصصة للتركيب فوق الفيديو'
-                          : bgOpt.id === 'black'
-                            ? studioMode === 'video'
-                              ? 'وضع Screen غير متاح في وضع الفيديو لأن المناطق الداكنة في المقطع ستصبح شفافة عند الدمج — استخدم خلفية الستايل أو أخضر Chroma Key'
-                              : 'غير مدعوم لهذا الستايل لأن الحبر الداكن والورق يختفيان في وضع Screen — استخدم خلفية الستايل أو أخضر Chroma Key'
-                            : 'غير مدعوم لهذا الستايل بسبب التوهج الضوئي المتدرج — استخدم خلفية الستايل أو أسود Screen'
+                        ? bgOpt.id === 'black' && splitScreenActive
+                          ? 'الخلفية السوداء (Screen) غير متاحة في وضع تقسيم الشاشة — استخدم خلفية الستايل أو أخضر Chroma Key'
+                          : bgOpt.id === 'style' && (isQuizCompactPos || isHistoryCompactPos)
+                            ? 'خلفية الستايل متاحة فقط في وضع (ملء الشاشة) — المواضع المدمجة مخصصة للتركيب فوق الفيديو'
+                            : bgOpt.id === 'black'
+                              ? studioMode === 'video'
+                                ? 'وضع Screen غير متاح في وضع الفيديو لأن المناطق الداكنة في المقطع ستصبح شفافة عند الدمج — استخدم خلفية الستايل أو أخضر Chroma Key'
+                                : 'غير مدعوم لهذا الستايل لأن الحبر الداكن والورق يختفيان في وضع Screen — استخدم خلفية الستايل أو أخضر Chroma Key'
+                              : 'غير مدعوم لهذا الستايل بسبب التوهج الضوئي المتدرج — استخدم خلفية الستايل أو أسود Screen'
                         : bgOpt.subLabelAr;
 
                       return (
@@ -7587,6 +8405,20 @@ export default function App() {
                     })}
                   </div>
 
+                  {splitScreenGreenClash.hasClash && (
+                    <div
+                      data-testid="split-screen-green-warning"
+                      className="flex items-center gap-1.5 text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-2.5 py-2"
+                    >
+                      <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400" />
+                      <span>
+                        {currentBgMode === 'green'
+                          ? `تنبيه تقسيم الشاشة: ${splitScreenGreenClash.reasons.join(' و')} بلون أخضر؛ قد تتداخل اللوحة أو تختفي مع الكروما الخضراء (#00FF00). يُنصح باستخدام «خلفية الستايل» وألوان غير خضراء.`
+                          : `تنبيه تقسيم الشاشة: يوجد لون مائل للأخضر في (${splitScreenGreenClash.reasons.join('، ')})، وقد يختفي أو يتأثر عند تفريغ الكروما الخضراء (#00FF00) في المونتاج.`}
+                      </span>
+                    </div>
+                  )}
+
                   {quizGreenInfo?.correctSwappedToBlue && (
                     <div
                       data-testid="quiz-green-swap-note"
@@ -7595,6 +8427,18 @@ export default function App() {
                       <AlertTriangle className="w-4 h-4 shrink-0 text-sky-400" />
                       <span>
                         أمان الكروما الخضراء: تم استبدال تمييز الإجابة الصحيحة تلقائياً إلى الأزرق الواضح (#2F6BFF) مع علامة ✓، وتمييز الخاطئة بالتعتيم و✕ حتى لا يتداخل التمييز الأخضر مع الخلفية عند المونتاج.
+                      </span>
+                    </div>
+                  )}
+
+                  {historyGreenInfo?.eraSwappedToSafe && (
+                    <div
+                      data-testid="history-green-era-swap-note"
+                      className="flex items-center gap-1.5 text-[11px] text-sky-200 bg-sky-500/10 border border-sky-500/35 rounded-lg px-2.5 py-2"
+                    >
+                      <AlertTriangle className="w-4 h-4 shrink-0 text-sky-400" />
+                      <span>
+                        أمان الكروما الخضراء: تم استبدال ألوان الحقب القريبة من الأخضر بألوان واضحة وآمنة تلقائياً عند التصدير على الكروما الخضراء.
                       </span>
                     </div>
                   )}
@@ -7664,6 +8508,11 @@ export default function App() {
                     customization={customization}
                     setCustomization={setCustomization}
                     itemCount={getEffectiveGalleryItems(undefined, customization).length}
+                  />
+                ) : studioMode === 'history' ? (
+                  <HistoryTimingControls
+                    customization={customization}
+                    onChange={(patch) => setCustomization((c) => ({ ...c, ...patch }))}
                   />
                 ) : studioMode === 'quiz' ? (
                   <QuizTimingControls
@@ -8510,19 +9359,21 @@ export default function App() {
                       htmlFor="quote-font-select"
                       className="block text-xs font-semibold text-slate-300"
                     >
-                      {studioMode === 'quiz'
-                        ? 'خط الأسئلة والاختيارات'
-                        : studioMode === 'lowerthird'
-                          ? 'خط العنوان الرئيسي'
-                          : studioMode === 'video' || studioMode === 'image'
-                            ? 'خط التعليق والمصدر'
-                            : studioMode === 'points'
-                              ? 'خط النقاط والعنوان'
-                              : studioMode === 'chat'
-                                ? 'خط رسائل المحادثة'
-                                : studioMode === 'phrase'
-                                  ? 'خط الجملة المحورية'
-                                  : 'خط نص الاقتباس'}
+                      {studioMode === 'history'
+                        ? 'خط الخط الزمني والتواريخ'
+                        : studioMode === 'quiz'
+                          ? 'خط الأسئلة والاختيارات'
+                          : studioMode === 'lowerthird'
+                            ? 'خط العنوان الرئيسي'
+                            : studioMode === 'video' || studioMode === 'image'
+                              ? 'خط التعليق والمصدر'
+                              : studioMode === 'points'
+                                ? 'خط النقاط والعنوان'
+                                : studioMode === 'chat'
+                                  ? 'خط رسائل المحادثة'
+                                  : studioMode === 'phrase'
+                                    ? 'خط الجملة المحورية'
+                                    : 'خط نص الاقتباس'}
                     </label>
                     <select
                       id="quote-font-select"
@@ -8757,298 +9608,257 @@ export default function App() {
             )}
           </section>
 
-          {/* SECTION 6: مؤثر صوتي (Synthesized Web Audio SFX) */}
-          <section id="section-sfx" className="p-4">
+          {/* SECTION 6: الصوت (Schedule-Driven Web Audio Synthesis) */}
+          <section id="section-sound" className="p-4">
             <button
               type="button"
-              onClick={() => toggleSection('sfx')}
-              aria-expanded={openSections.sfx}
+              onClick={() => toggleSection('sound')}
+              aria-expanded={openSections.sound}
               className="w-full flex items-center justify-between text-right py-1"
             >
               <span className="text-sm font-bold text-white flex items-center gap-2">
-                <span>6. مؤثر صوتي (SFX)</span>
-                {sfxSettings.enabled && (
+                <span>6. الصوت</span>
+                {soundSettings.enabled && (
                   <span className="text-[10px] px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 font-semibold">
                     مُفعّل
                   </span>
                 )}
               </span>
-              {openSections.sfx ? (
+              {openSections.sound ? (
                 <ChevronUp className="w-4 h-4 text-slate-400" />
               ) : (
                 <ChevronDown className="w-4 h-4 text-slate-400" />
               )}
             </button>
 
-            {openSections.sfx && (
+            {openSections.sound && (
               <div className="mt-4 space-y-3.5">
                 <label className="flex items-center justify-between bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 cursor-pointer">
                   <span className="text-xs font-bold text-slate-200">
-                    تفعيل المؤثر الصوتي التلقائي (في المعاينة وتصدير MP4)
+                    تفعيل الصوت التلقائي (متزامن مع الرسم وتصدير MP4)
                   </span>
                   <input
                     type="checkbox"
-                    data-testid="sfx-enable-checkbox"
-                    checked={sfxSettings.enabled}
+                    data-testid="sound-enable-checkbox"
+                    checked={soundSettings.enabled}
                     onChange={(e) => {
                       const nextEnabled = e.target.checked;
-                      setSfxSettings((s) => ({ ...s, enabled: nextEnabled }));
+                      setSoundSettings((s) => ({ ...s, enabled: nextEnabled }));
                       if (!nextEnabled) stopLiveSfx();
                     }}
                     className="rounded accent-sky-400 w-4 h-4"
                   />
                 </label>
 
-                {sfxSettings.enabled && (
-                  <div className="space-y-3 bg-slate-950/60 border border-slate-800/80 rounded-xl p-3">
-                    {/* SFX Type Selector */}
-                    <div className="space-y-1">
-                      <label className="block text-xs font-semibold text-slate-300">
-                        نوع المؤثر الصوتي (مولّد عبر Web Audio API)
+                <button
+                  type="button"
+                  data-testid="sound-audition-btn"
+                  onClick={handleToggleAuditionSound}
+                  className={`w-full py-2 px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition-colors ${
+                    isAuditioningSound
+                      ? 'bg-rose-500/15 border-rose-500/40 text-rose-300 hover:bg-rose-500/25'
+                      : 'bg-slate-950 border-slate-800 text-sky-300 hover:border-sky-500/40 hover:bg-slate-900'
+                  }`}
+                >
+                  {isAuditioningSound ? (
+                    <>
+                      <VolumeX className="w-3.5 h-3.5" />
+                      <span>إيقاف تجربة الصوت</span>
+                    </>
+                  ) : (
+                    <>
+                      <Volume2 className="w-3.5 h-3.5" />
+                      <span>تشغيل الصوت فقط ({visibleSoundMarkers.length} حدث)</span>
+                    </>
+                  )}
+                </button>
+
+                <div className="space-y-3.5 bg-slate-950/60 border border-slate-800/80 rounded-xl p-3">
+                  {/* Volume Slider (default 60%) */}
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-xs">
+                      <label htmlFor="sound-volume-slider" className="text-slate-300 font-medium">
+                        مستوى الصوت
                       </label>
-                      <div className="grid grid-cols-2 gap-1.5">
-                        {SFX_TYPE_OPTIONS.map((opt) => (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            onClick={() => setSfxSettings((s) => ({ ...s, type: opt.id }))}
-                            className={`py-1.5 px-2.5 rounded-lg text-xs font-medium text-right transition-colors ${
-                              sfxSettings.type === opt.id
-                                ? 'bg-sky-500/20 text-sky-300 border border-sky-500/40 font-bold'
-                                : 'bg-slate-900 text-slate-400 hover:text-white'
-                            }`}
-                          >
-                            {opt.labelAr}
-                          </button>
-                        ))}
-                      </div>
+                      <span className="font-mono-tabular text-sky-400 font-semibold">
+                        {Math.round(soundSettings.volume * 100)}%
+                      </span>
                     </div>
-
-                    {/* Volume Slider (default 60%) */}
-                    <div className="space-y-1">
-                      <div className="flex justify-between text-xs">
-                        <label htmlFor="sfx-volume-slider" className="text-slate-300 font-medium">
-                          مستوى صوت المؤثر
-                        </label>
-                        <span className="font-mono-tabular text-sky-400 font-semibold">
-                          {Math.round(sfxSettings.volume * 100)}%
-                        </span>
-                      </div>
-                      <input
-                        id="sfx-volume-slider"
-                        type="range"
-                        min={0.05}
-                        max={1.0}
-                        step={0.05}
-                        value={sfxSettings.volume}
-                        onChange={(e) =>
-                          setSfxSettings((s) => ({
-                            ...s,
-                            volume: parseFloat(e.target.value),
-                          }))
-                        }
-                        className="w-full accent-sky-500 h-1.5 bg-slate-800 rounded-lg cursor-pointer"
-                      />
-                    </div>
-
-                    {/* Offset Slider (-0.3s to +0.3s) */}
-                    <div className="space-y-1">
-                      <div className="flex justify-between text-xs">
-                        <label htmlFor="sfx-offset-slider" className="text-slate-300 font-medium">
-                          إزاحة التوقيت (Offset)
-                        </label>
-                        <span className="font-mono-tabular text-sky-400 font-semibold">
-                          {sfxSettings.offset >= 0
-                            ? `+${sfxSettings.offset.toFixed(2)}s`
-                            : `${sfxSettings.offset.toFixed(2)}s`}
-                        </span>
-                      </div>
-                      <input
-                        id="sfx-offset-slider"
-                        type="range"
-                        min={-0.3}
-                        max={0.3}
-                        step={0.05}
-                        value={sfxSettings.offset}
-                        onChange={(e) =>
-                          setSfxSettings((s) => ({
-                            ...s,
-                            offset: parseFloat(e.target.value),
-                          }))
-                        }
-                        className="w-full accent-sky-500 h-1.5 bg-slate-800 rounded-lg cursor-pointer"
-                      />
-                    </div>
-
-                    {/* Keyword Hit Checkbox */}
-                    <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer pt-1">
-                      <input
-                        type="checkbox"
-                        checked={sfxSettings.keywordHit}
-                        onChange={(e) =>
-                          setSfxSettings((s) => ({ ...s, keywordHit: e.target.checked }))
-                        }
-                        className="rounded accent-sky-400"
-                      />
-                      <span>ضربة عند الكلمة المفتاحية (مزامنة تلقائية مع لحظة ظهورها)</span>
-                    </label>
-
-                    {/* Per-Item Hit Checkbox ("نقرة عند كل نقطة" / "صوت عند ظهور كل عنصر") */}
-                    <div className="space-y-2 pt-1">
-                      <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          data-testid="sfx-item-hit-checkbox"
-                          checked={Boolean(sfxSettings.itemHit)}
-                          onChange={(e) =>
-                            setSfxSettings((s) => ({ ...s, itemHit: e.target.checked }))
-                          }
-                          className="rounded accent-sky-400"
-                        />
-                        <span>
-                          {galleryActive
-                            ? 'صوت عند ظهور كل عنصر (Pop / Whoosh / Soft Chime)'
-                            : 'نقرة عند كل نقطة (Soft Pop أو نقرات تيرمينال مع كل عنصر)'}
-                        </span>
-                      </label>
-
-                      {galleryActive && sfxSettings.itemHit && (
-                        <div
-                          className="grid grid-cols-3 gap-1.5 p-1 bg-slate-950 border border-slate-800 rounded-xl"
-                          data-testid="gallery-item-sfx-type"
-                        >
-                          {(
-                            [
-                              { id: 'pop' as const, label: 'Pop (نقرة)' },
-                              { id: 'whoosh' as const, label: 'Whoosh (تمرير)' },
-                              { id: 'chime' as const, label: 'Soft Chime (رنين)' },
-                            ]
-                          ).map((opt) => {
-                            const selected =
-                              (customization.galleryItemSfxType || 'pop') === opt.id;
-                            return (
-                              <button
-                                key={opt.id}
-                                type="button"
-                                onClick={() =>
-                                  setCustomization((c) => ({
-                                    ...c,
-                                    galleryItemSfxType: opt.id,
-                                  }))
-                                }
-                                className={`py-1.5 px-2 rounded-lg text-[11px] font-semibold transition-colors ${
-                                  selected
-                                    ? 'bg-sky-500/20 text-sky-300 border border-sky-500/40 font-bold'
-                                    : 'text-slate-400 hover:text-white'
-                                }`}
-                              >
-                                {opt.label}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Per-Node Hit Checkbox for Branching Mode ("نقرة عند كل عقدة") */}
-                    <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer pt-1">
-                      <input
-                        type="checkbox"
-                        data-testid="sfx-node-hit-checkbox"
-                        checked={Boolean(sfxSettings.nodeHit)}
-                        onChange={(e) =>
-                          setSfxSettings((s) => ({ ...s, nodeHit: e.target.checked }))
-                        }
-                        className="rounded accent-sky-400"
-                      />
-                      <span>نقرة عند كل عقدة (تفرّع: Soft Pop / Chime / نقرات تيرمينال)</span>
-                    </label>
-
-                    {/* Per-Stat Hit Checkbox for Stats Mode ("صوت عند كل رقم") */}
-                    <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer pt-1">
-                      <input
-                        type="checkbox"
-                        data-testid="sfx-stat-hit-checkbox"
-                        checked={Boolean(sfxSettings.statHit)}
-                        onChange={(e) =>
-                          setSfxSettings((s) => ({ ...s, statHit: e.target.checked }))
-                        }
-                        className="rounded accent-sky-400"
-                      />
-                      <span>صوت عند كل رقم (أرقام: نبض العدّاد مع كل إحصائية)</span>
-                    </label>
-
-                    {/* Tag Chip Soft Tick Checkbox for Lower Thirds ("تكة خفيفة عند الشارة") */}
-                    <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer pt-1">
-                      <input
-                        type="checkbox"
-                        data-testid="sfx-tag-hit-checkbox"
-                        checked={Boolean(sfxSettings.tagHit)}
-                        onChange={(e) =>
-                          setSfxSettings((s) => ({ ...s, tagHit: e.target.checked }))
-                        }
-                        className="rounded accent-sky-400"
-                      />
-                      <span>تكة خفيفة عند الشارة (شرائط العناوين)</span>
-                    </label>
-
-                    {(studioMode === 'quiz' || sfxSettings.type === 'quiz') && (
-                      <div className="space-y-1.5 pt-2 border-t border-slate-800/80">
-                        <span className="block text-[11px] font-semibold text-sky-300">
-                          مؤثرات المسابقة (سؤال واختيارات):
-                        </span>
-                        <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            data-testid="sfx-quiz-tick-checkbox"
-                            checked={sfxSettings.quizTickHit !== false}
-                            onChange={(e) =>
-                              setSfxSettings((s) => ({ ...s, quizTickHit: e.target.checked }))
-                            }
-                            className="rounded accent-sky-400"
-                          />
-                          <span>تكات العد التنازلي (تتسارع وتعلو في آخر ٣ ثوانٍ)</span>
-                        </label>
-                        <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            data-testid="sfx-quiz-whoosh-checkbox"
-                            checked={sfxSettings.quizOptionWhoosh !== false}
-                            onChange={(e) =>
-                              setSfxSettings((s) => ({ ...s, quizOptionWhoosh: e.target.checked }))
-                            }
-                            className="rounded accent-sky-400"
-                          />
-                          <span>سحب خفيف مع ظهور كل خيار</span>
-                        </label>
-                        <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            data-testid="sfx-quiz-suspense-checkbox"
-                            checked={sfxSettings.quizSuspenseSwell !== false}
-                            onChange={(e) =>
-                              setSfxSettings((s) => ({ ...s, quizSuspenseSwell: e.target.checked }))
-                            }
-                            className="rounded accent-sky-400"
-                          />
-                          <span>وقفة الترقّب قبل الكشف</span>
-                        </label>
-                        <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            data-testid="sfx-quiz-reveal-checkbox"
-                            checked={sfxSettings.quizRevealChime !== false}
-                            onChange={(e) =>
-                              setSfxSettings((s) => ({ ...s, quizRevealChime: e.target.checked }))
-                            }
-                            className="rounded accent-sky-400"
-                          />
-                          <span>نغمة كشف الإجابة الصحيحة + تعتيم الخاطئة</span>
-                        </label>
-                      </div>
-                    )}
+                    <input
+                      id="sound-volume-slider"
+                      data-testid="sound-volume-slider"
+                      type="range"
+                      min={0.05}
+                      max={1.0}
+                      step={0.05}
+                      value={soundSettings.volume}
+                      onChange={(e) =>
+                        setSoundSettings((s) => ({
+                          ...s,
+                          volume: parseFloat(e.target.value),
+                        }))
+                      }
+                      className="w-full accent-sky-500 h-1.5 bg-slate-800 rounded-lg cursor-pointer"
+                    />
                   </div>
-                )}
+
+                  {/* Intensity Selector */}
+                  <div className="space-y-1.5">
+                    <span className="block text-xs font-semibold text-slate-300">كثافة الصوت</span>
+                    <div className="grid grid-cols-3 gap-1.5" data-testid="sound-intensity-selector">
+                      {(
+                        [
+                          { id: 'light' as SoundIntensity, labelAr: 'خفيف' },
+                          { id: 'medium' as SoundIntensity, labelAr: 'متوسط' },
+                          { id: 'full' as SoundIntensity, labelAr: 'كامل' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() =>
+                            setSoundSettings((s) => ({ ...s, intensity: opt.id }))
+                          }
+                          className={`py-1.5 px-2 rounded-lg text-xs font-medium transition-colors ${
+                            soundSettings.intensity === opt.id
+                              ? 'bg-sky-500/20 text-sky-300 border border-sky-500/40 font-bold'
+                              : 'bg-slate-900 text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          {opt.labelAr}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Offset Slider (-0.30s to +0.30s) */}
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-xs">
+                      <label htmlFor="sound-offset-slider" className="text-slate-300 font-medium">
+                        إزاحة التوقيت (Offset)
+                      </label>
+                      <span className="font-mono-tabular text-sky-400 font-semibold">
+                        {soundSettings.offset >= 0
+                          ? `+${soundSettings.offset.toFixed(2)}s`
+                          : `${soundSettings.offset.toFixed(2)}s`}
+                      </span>
+                    </div>
+                    <input
+                      id="sound-offset-slider"
+                      data-testid="sound-offset-slider"
+                      type="range"
+                      min={-0.3}
+                      max={0.3}
+                      step={0.05}
+                      value={soundSettings.offset}
+                      onChange={(e) =>
+                        setSoundSettings((s) => ({
+                          ...s,
+                          offset: parseFloat(e.target.value),
+                        }))
+                      }
+                      className="w-full accent-sky-500 h-1.5 bg-slate-800 rounded-lg cursor-pointer"
+                    />
+                  </div>
+
+                  {/* Category Checkboxes */}
+                  <div className="space-y-1.5 pt-1 border-t border-slate-800/80">
+                    <span className="block text-xs font-semibold text-slate-300">فئات الأصوات</span>
+                    <div className="grid grid-cols-1 gap-1.5">
+                      {SOUND_CATEGORY_LIST.map((cat) => {
+                        const checked = soundSettings.categories[cat.id] !== false;
+                        return (
+                          <label
+                            key={cat.id}
+                            className="flex items-center justify-between text-xs text-slate-200 cursor-pointer py-0.5"
+                          >
+                            <span className="flex items-center gap-2">
+                              <span className={`w-2 h-2 rounded-full ${cat.dotBgClass}`} />
+                              <span>{cat.labelAr}</span>
+                            </span>
+                            <input
+                              type="checkbox"
+                              data-testid={`sound-category-${cat.id}`}
+                              checked={checked}
+                              onChange={(e) => {
+                                const val = e.target.checked;
+                                setSoundSettings((s) => ({
+                                  ...s,
+                                  categories: {
+                                    ...s.categories,
+                                    [cat.id as SoundCategoryId]: val,
+                                  },
+                                }));
+                              }}
+                              className="rounded accent-sky-400"
+                            />
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Sound Character Variant */}
+                  <div className="space-y-1.5 pt-1 border-t border-slate-800/80">
+                    <span className="block text-xs font-semibold text-slate-300">طابع الصوت</span>
+                    <div className="grid grid-cols-3 gap-1.5" data-testid="sound-variant-selector">
+                      {(
+                        [
+                          { id: 'soft' as SoundVariant, labelAr: 'ناعم' },
+                          { id: 'default' as SoundVariant, labelAr: 'افتراضي' },
+                          { id: 'mechanical' as SoundVariant, labelAr: 'ميكانيكي' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() =>
+                            setSoundSettings((s) => ({ ...s, variant: opt.id }))
+                          }
+                          className={`py-1.5 px-2 rounded-lg text-xs font-medium transition-colors ${
+                            soundSettings.variant === opt.id
+                              ? 'bg-sky-500/20 text-sky-300 border border-sky-500/40 font-bold'
+                              : 'bg-slate-900 text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          {opt.labelAr}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Music Ducking & Timeline Markers Toggles */}
+                  <div className="space-y-2 pt-2 border-t border-slate-800/80">
+                    <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        data-testid="sound-duck-music-checkbox"
+                        checked={soundSettings.duckMusic}
+                        onChange={(e) =>
+                          setSoundSettings((s) => ({ ...s, duckMusic: e.target.checked }))
+                        }
+                        className="rounded accent-sky-400"
+                      />
+                      <span>خفض الموسيقى تحت المؤثرات (-4 dB)</span>
+                    </label>
+
+                    <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        data-testid="sound-timeline-markers-checkbox"
+                        checked={soundSettings.showTimelineMarkers}
+                        onChange={(e) =>
+                          setSoundSettings((s) => ({
+                            ...s,
+                            showTimelineMarkers: e.target.checked,
+                          }))
+                        }
+                        className="rounded accent-sky-400"
+                      />
+                      <span>إظهار علامات الصوت على شريط المعاينة</span>
+                    </label>
+                  </div>
+                </div>
               </div>
             )}
           </section>
@@ -9357,8 +10167,34 @@ export default function App() {
                 }`}
               />
 
+              {/* Split Screen Preview Overlay Label (Preview ONLY, never baked into canvas exports or Clean Mode) */}
+              {splitScreenActive && splitScreenGeometry.greenRect.w > 0 && splitScreenGeometry.greenRect.h > 0 && (
+                <div
+                  data-testid="split-screen-green-label"
+                  className="absolute pointer-events-none select-none flex items-center justify-center p-2"
+                  style={{
+                    left: `${(splitScreenGeometry.greenRect.x / splitScreenGeometry.fullWidth) * 100}%`,
+                    top: `${(splitScreenGeometry.greenRect.y / splitScreenGeometry.fullHeight) * 100}%`,
+                    width: `${(splitScreenGeometry.greenRect.w / splitScreenGeometry.fullWidth) * 100}%`,
+                    height: `${(splitScreenGeometry.greenRect.h / splitScreenGeometry.fullHeight) * 100}%`,
+                  }}
+                >
+                  <div className="bg-slate-950/75 backdrop-blur-sm border border-white/20 text-white rounded-lg px-2.5 py-1 text-center shadow-sm">
+                    <div
+                      dir="ltr"
+                      className="text-[11px] font-bold font-mono-tabular leading-tight"
+                    >
+                      {splitScreenGeometry.greenPct}% · {splitScreenGeometry.exportGreenWidth}×{splitScreenGeometry.exportGreenHeight} px
+                    </div>
+                    <div className="text-[10px] text-emerald-200/90 leading-tight mt-0.5">
+                      منطقة الكروما الخضراء
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {/* Interactive Layout Box Overlay (Video Mode, Gallery Mode, & Lower Thirds Mode) */}
-              {(studioMode === 'video' || galleryActive || studioMode === 'lowerthird') && (() => {
+              {(studioMode === 'video' || galleryActive || studioMode === 'lowerthird') && !splitScreenActive && (() => {
                 const isLt = studioMode === 'lowerthird';
                 const ltDefaultBox =
                   customization.format === '9:16' ? DEFAULT_LT_BOX_9_16 : DEFAULT_LT_BOX_16_9;
@@ -9513,7 +10349,41 @@ export default function App() {
 
           {/* Bottom Playback & Scrubbable Timeline Bar */}
           <div className="bg-slate-900/90 border border-slate-800/90 rounded-2xl p-3.5 space-y-2.5">
-            <div className="space-y-1">
+            <div className="space-y-1.5">
+              {soundSettings.showTimelineMarkers && !isCleanMode && visibleSoundMarkers.length > 0 && (
+                <div
+                  data-testid="sound-timeline-markers"
+                  className="relative h-3 w-full select-none"
+                  dir="ltr"
+                >
+                  {visibleSoundMarkers.map((ev, idx) => {
+                    const markerT = clamp(
+                      ev.t + soundSettings.offset,
+                      0,
+                      effectiveTimeline.total
+                    );
+                    const pct = clamp(
+                      (markerT / Math.max(0.1, effectiveTimeline.total)) * 100,
+                      0,
+                      100
+                    );
+                    const cat = getSoundEventCategory(ev.type);
+                    const catMeta = SOUND_CATEGORY_META[cat];
+                    const tip = `${ev.label || getSoundEventLabelAr(ev)} (${markerT.toFixed(2)}s)`;
+                    return (
+                      <button
+                        key={`${ev.type}-${idx}-${ev.t.toFixed(3)}`}
+                        type="button"
+                        onClick={() => handleScrub(markerT)}
+                        title={tip}
+                        aria-label={tip}
+                        style={{ left: `${pct}%` }}
+                        className={`absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-2 h-2 rounded-full ${catMeta.dotBgClass} ring-1 ring-slate-950/90 hover:scale-150 transition-transform cursor-pointer`}
+                      />
+                    );
+                  })}
+                </div>
+              )}
               <input
                 ref={scrubberInputRef}
                 type="range"

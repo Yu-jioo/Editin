@@ -13,6 +13,7 @@ import {
   drawLineMaskSlideUp,
   drawLowerThirdAvatar,
   drawLowerThirdBackdrop,
+  drawLtGlassPlate,
   getLowerThirdEventTimes,
   LowerThirdFontSpec,
   resolveLowerThirdScene,
@@ -23,7 +24,7 @@ export const LT_BLOCKS_CONFIG: StyleMetadata = {
   mode: 'lowerthird',
   nameAr: 'كتل لونية',
   nameEn: 'Color Blocks',
-  descriptionAr: 'كتلتان لونيتان متداخلتان بقطع مائل جريء مع ظهور السطور من أقنعة علوية',
+  descriptionAr: 'كتلتان هندسيتان زجاجيتان متداخلتان بقطع مائل وتدرجات عميقة وظهور انسيابي',
   defaultAccent: '#F97316',
   defaultKeywordColor: '#FDE047',
   defaultQuoteFont: 'Lalezar',
@@ -85,12 +86,12 @@ export const renderLtBlocks: PureStyleRenderer = (ctx, t, content, timeline, cus
 
   const { barX, barY, barW, barH } = geo;
   const slant = anchorSide === 'left' ? 18 : -18;
-  const pBack = easeOutCubic(clamp(prog.shape * 1.25, 0, 1));
-  const pFront = easeOutCubic(clamp((prog.shape - 0.14) / 0.86, 0, 1));
+  const pBack = easeOutCubic(clamp(prog.shape * 1.2, 0, 1));
+  const pFront = easeOutCubic(clamp((prog.shape - 0.12) / 0.88, 0, 1));
 
-  // Offset Layer 1: Accent Color Block
+  // Offset Layer 1: Luminous Accent Gradient Block
   const offsetDist = anchorSide === 'left' ? -10 : 10;
-  const backW = Math.max(12, barW * pBack);
+  const backW = Math.max(14, barW * pBack);
   const backX =
     anchorSide === 'center'
       ? barX + (barW - backW) * 0.5
@@ -99,54 +100,74 @@ export const renderLtBlocks: PureStyleRenderer = (ctx, t, content, timeline, cus
         : barX + barW - backW;
 
   ctx.save();
-  drawSlantedQuad(ctx, backX + offsetDist * 0.5, barY + 7, backW, barH, slant, slant);
-  ctx.fillStyle = colors.accent;
+  drawSlantedQuad(ctx, backX + offsetDist * 0.55, barY + 7, backW, barH, slant, slant);
+  if (isGreen) {
+    ctx.fillStyle = colors.accent;
+  } else {
+    const backGrad = ctx.createLinearGradient(backX, barY, backX + backW, barY + barH);
+    backGrad.addColorStop(0, mixHexColor(colors.accent, '#FFFFFF', 0.22));
+    backGrad.addColorStop(0.55, colors.accent);
+    backGrad.addColorStop(1, mixHexColor(colors.accent, '#090D18', 0.35));
+    ctx.fillStyle = backGrad;
+  }
   ctx.fill();
   ctx.restore();
 
-  // Offset Layer 2: Foreground Dark/Surface Block with crisp diagonal overlap
+  // Offset Layer 2: Foreground Slanted Glass Block
   if (pFront > 0.02) {
-    const frontW = Math.max(12, barW * pFront);
+    const frontW = Math.max(14, barW * pFront);
     const frontX =
       anchorSide === 'center'
         ? barX + (barW - frontW) * 0.5
         : anchorSide === 'left'
           ? barX
           : barX + barW - frontW;
+    const fx = frontX - offsetDist * 0.35;
 
+    drawLtGlassPlate(
+      ctx,
+      () => drawSlantedQuad(ctx, fx, barY, frontW, barH, slant, slant),
+      {
+        x: fx,
+        y: barY,
+        w: frontW,
+        h: barH,
+        bgMode,
+        accent: colors.accent,
+        panelBg: colors.panelBg,
+        anchorSide,
+        borderColor: isBlack ? colors.border : isGreen ? hexToRgba(colors.accent, 0.9) : undefined,
+        borderWidth: isBlack || isGreen ? 2 : 1.5,
+        tintAlpha: 0.22,
+        sheenStrength: 0.16,
+      }
+    );
+
+    // Diagonal decorative metallic/glass slash cut on anchor edge
     ctx.save();
-    drawSlantedQuad(ctx, frontX - offsetDist * 0.35, barY, frontW, barH, slant, slant);
-    ctx.fillStyle = isBlack
-      ? colors.panelBg
-      : isGreen
-        ? mixHexColor(colors.panelBg, '#0D1322', 0.2)
-        : '#111827';
-    ctx.fill();
-
-    if (isBlack || isGreen) {
-      ctx.strokeStyle = isBlack ? colors.border : hexToRgba(colors.accent, 0.85);
-      ctx.lineWidth = 2;
-      ctx.stroke();
-    }
-
-    // Diagonal decorative stripe cut on anchor edge
-    ctx.save();
+    drawSlantedQuad(ctx, fx, barY, frontW, barH, slant, slant);
     ctx.clip();
-    const stripeW = Math.max(16, Math.round(barH * 0.18));
+    const stripeW = Math.max(14, Math.round(barH * 0.16));
     const stripeX =
       anchorSide === 'left'
-        ? frontX
+        ? fx
         : anchorSide === 'center'
-          ? frontX
-          : frontX + frontW - stripeW;
-    ctx.fillStyle = colors.accent;
+          ? fx
+          : fx + frontW - stripeW;
+    if (isGreen) {
+      ctx.fillStyle = colors.accent;
+    } else {
+      const sGrad = ctx.createLinearGradient(stripeX, barY, stripeX, barY + barH);
+      sGrad.addColorStop(0, mixHexColor(colors.accent, '#FFFFFF', 0.35));
+      sGrad.addColorStop(1, colors.accent);
+      ctx.fillStyle = sGrad;
+    }
     drawSlantedQuad(ctx, stripeX, barY, stripeW, barH, slant, slant);
     ctx.fill();
     ctx.restore();
-    ctx.restore();
   }
 
-  // Chapter type: Giant bold numeral cut by the diagonal accent slash
+  // Chapter type: Slanted glass jewel prism
   if (geo.slotType === 'chapter' && prog.avatar > 0.02) {
     const { slotX, slotY, slotSize } = geo;
     const s = clamp(prog.avatar, 0, 1);
@@ -156,13 +177,19 @@ export const renderLtBlocks: PureStyleRenderer = (ctx, t, content, timeline, cus
     ctx.translate(-(slotX + slotSize * 0.5), -(slotY + slotSize * 0.5));
 
     drawSlantedQuad(ctx, slotX, slotY, slotSize, slotSize, slant * 0.75, slant * 0.75);
-    ctx.fillStyle = colors.accent;
+    if (isGreen) {
+      ctx.fillStyle = colors.accent;
+    } else {
+      const chG = ctx.createLinearGradient(slotX, slotY, slotX + slotSize, slotY + slotSize);
+      chG.addColorStop(0, mixHexColor(colors.accent, '#FFFFFF', 0.26));
+      chG.addColorStop(1, mixHexColor(colors.accent, '#090D16', 0.22));
+      ctx.fillStyle = chG;
+    }
     ctx.fill();
 
     ctx.save();
     ctx.clip();
-    // Diagonal split accent tint inside chapter block
-    ctx.fillStyle = mixHexColor(colors.accent, '#FFFFFF', 0.22);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.18)';
     ctx.beginPath();
     ctx.moveTo(slotX, slotY);
     ctx.lineTo(slotX + slotSize * 0.65, slotY);
@@ -171,6 +198,11 @@ export const renderLtBlocks: PureStyleRenderer = (ctx, t, content, timeline, cus
     ctx.closePath();
     ctx.fill();
     ctx.restore();
+
+    ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+    ctx.lineWidth = 1.4;
+    drawSlantedQuad(ctx, slotX, slotY, slotSize, slotSize, slant * 0.75, slant * 0.75);
+    ctx.stroke();
 
     const numSize = clamp(Math.round(slotSize * 0.62), 24, 72);
     applyStudioCanvasTextProps(ctx, scene.fontFamily, 800, numSize, 'rtl');
@@ -182,21 +214,29 @@ export const renderLtBlocks: PureStyleRenderer = (ctx, t, content, timeline, cus
   } else if (geo.slotType === 'avatar') {
     drawLowerThirdAvatar(ctx, scene, {
       borderColor: colors.accent,
-      borderWidth: 3,
+      borderWidth: 2.8,
+      haloRing: !isGreen,
     });
   }
 
-  // Tag chip
+  // Tag chip slanted ribbon
   if (geo.tagChip.visible && prog.tag > 0.02) {
     const tc = geo.tagChip;
     const s = clamp(prog.tag, 0, 1);
     ctx.save();
     ctx.beginPath();
-    ctx.rect(tc.x - 8, tc.y - 4, tc.w + 16, tc.h + 8);
+    ctx.rect(tc.x - 10, tc.y - 4, tc.w + 20, tc.h + 8);
     ctx.clip();
     const yShift = (1 - s) * tc.h;
     drawSlantedQuad(ctx, tc.x, tc.y + yShift, tc.w, tc.h, slant * 0.45, slant * 0.45);
-    ctx.fillStyle = colors.accent;
+    if (isGreen) {
+      ctx.fillStyle = colors.accent;
+    } else {
+      const tgG = ctx.createLinearGradient(tc.x, tc.y, tc.x + tc.w, tc.y + tc.h);
+      tgG.addColorStop(0, mixHexColor(colors.accent, '#FFFFFF', 0.24));
+      tgG.addColorStop(1, colors.accent);
+      ctx.fillStyle = tgG;
+    }
     ctx.fill();
 
     applyStudioCanvasTextProps(ctx, scene.secFontFamily, 800, tc.fontSize, scene.direction);

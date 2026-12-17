@@ -13,6 +13,13 @@ import {
   ExportQuality,
   ExportResolution,
   GalleryAppearanceMode,
+  HistoryCameraMode,
+  HistoryDirectionMode,
+  HistoryEraItem,
+  HistoryEventItem,
+  HistorySpacingMode,
+  HistoryStyleId,
+  HistoryTimingConfig,
   ImageStyleId,
   LowerThirdAnchor,
   LowerThirdStyleId,
@@ -29,14 +36,17 @@ import {
   QuizTimingConfig,
   RenderSize,
   ResolvedTextDirection,
+  SplitScreenSide,
   SpotlightRegion,
   StatsCounterLayoutMode,
+  StatsDigitMode,
   StatsNumberFormatConfig,
   StatsRowItem,
   StatsStyleId,
   StatsTimingConfig,
   StudioMode,
   StyleCustomization,
+  StyleId,
   TextDirection,
   TimelineConfig,
   VideoEndBehavior,
@@ -375,7 +385,7 @@ export function computePointsSchedule(
   title: string = DEFAULT_POINTS_TITLE,
   items: PointsItem[] = DEFAULT_POINTS_ITEMS,
   timing: PointsTimingConfig = DEFAULT_POINTS_TIMING,
-  styleId: PointsStyleId = 'pts_clean',
+  styleId: PointsStyleId = 'pts_timeline',
   options?: { cameraActive?: boolean }
 ): PointsSceneSchedule {
   void title;
@@ -765,6 +775,9 @@ export function getEffectiveTimeline(
     ltStyleId?: LowerThirdStyleId;
     quizQuestions?: QuizQuestionItem[];
     quizTiming?: QuizTimingConfig;
+    historyEvents?: HistoryEventItem[];
+    historyTiming?: HistoryTimingConfig;
+    historyCamera?: HistoryCameraMode;
   }
 ): {
   enter: number;
@@ -775,6 +788,28 @@ export function getEffectiveTimeline(
   holdExtended?: boolean;
   extendedReasonAr?: string;
 } {
+  if (mode === 'history') {
+    const camMode = typingConfig?.historyCamera ?? 'follow';
+    const sched = computeHistorySchedule(
+      typingConfig?.historyEvents ?? DEFAULT_HISTORY_EVENTS,
+      typingConfig?.historyTiming ?? DEFAULT_HISTORY_TIMING,
+      { cameraActive: camMode !== 'off' }
+    );
+    const enter = sched.enterStart;
+    const exit = sched.exitDuration;
+    const exitStart = sched.exitStart;
+    const total = sched.totalDuration;
+    const hold = Number(Math.max(1.0, exitStart - enter).toFixed(2));
+    return {
+      enter,
+      hold,
+      exit,
+      exitStart,
+      total,
+      holdExtended: sched.holdExtended,
+      extendedReasonAr: sched.extendedReasonAr,
+    };
+  }
   if (mode === 'quiz') {
     const sched = computeQuizSchedule(
       typingConfig?.quizQuestions ?? DEFAULT_QUIZ_QUESTIONS,
@@ -854,14 +889,15 @@ export function getEffectiveTimeline(
     };
   }
   if (mode === 'points') {
-    const activePtsStyle = typingConfig?.pointsStyleId ?? 'pts_clean';
+    const activePtsStyle = typingConfig?.pointsStyleId ?? 'pts_timeline';
     const ptsCamMode = activePtsStyle === 'pts_ranking' ? 'off' : (typingConfig?.pointsCamera ?? 'off');
+    const items = typingConfig?.pointsItems ?? DEFAULT_POINTS_ITEMS;
     const sched = computePointsSchedule(
       typingConfig?.pointsTitle ?? DEFAULT_POINTS_TITLE,
-      typingConfig?.pointsItems ?? DEFAULT_POINTS_ITEMS,
+      items,
       typingConfig?.pointsTiming ?? DEFAULT_POINTS_TIMING,
       activePtsStyle,
-      { cameraActive: ptsCamMode === 'follow' }
+      { cameraActive: ptsCamMode === 'follow' || (ptsCamMode === 'auto' && items.length >= 6) }
     );
     const enter = sched.introDuration;
     const exit = sched.exitDuration;
@@ -1237,9 +1273,19 @@ export function getTypingConfigForCustomization(custom?: StyleCustomization):
       ltStyleId?: LowerThirdStyleId;
       quizQuestions?: QuizQuestionItem[];
       quizTiming?: QuizTimingConfig;
+      historyEvents?: HistoryEventItem[];
+      historyTiming?: HistoryTimingConfig;
+      historyCamera?: HistoryCameraMode;
     }
   | undefined {
   if (!custom) return undefined;
+  if (custom.mode === 'history') {
+    return {
+      historyEvents: custom.historyEvents ?? DEFAULT_HISTORY_EVENTS,
+      historyTiming: custom.historyTiming ?? DEFAULT_HISTORY_TIMING,
+      historyCamera: custom.historyCamera ?? 'follow',
+    };
+  }
   if (custom.mode === 'quiz') {
     return {
       quizQuestions: custom.quizQuestions ?? DEFAULT_QUIZ_QUESTIONS,
@@ -1354,13 +1400,21 @@ export function getTypingConfigForCustomization(custom?: StyleCustomization):
     };
   }
   if (custom.mode === 'points') {
-    const validPointsStyles = new Set<string>(['pts_clean', 'pts_timeline', 'pts_ranking', 'pts_flyer']);
+    const validPointsStyles = new Set<string>([
+      'pts_timeline',
+      'pts_ranking',
+      'pts_flyer',
+      'pts_cinematic',
+      'pts_crystal',
+      'pts_orbit',
+      'pts_steps',
+    ]);
     const activePointsStyle: PointsStyleId =
       custom.pointsStyleId && validPointsStyles.has(custom.pointsStyleId)
         ? custom.pointsStyleId
         : validPointsStyles.has(custom.styleId)
           ? (custom.styleId as PointsStyleId)
-          : 'pts_clean';
+          : 'pts_timeline';
     return {
       pointsTitle: custom.pointsTitle ?? DEFAULT_POINTS_TITLE,
       pointsItems: custom.pointsItems ?? DEFAULT_POINTS_ITEMS,
@@ -1400,14 +1454,215 @@ export function getTypingConfigForCustomization(custom?: StyleCustomization):
   return undefined;
 }
 
+export const DEFAULT_SPLIT_SCREEN_SIZE_PCT = 40;
+export const SPLIT_SCREEN_MIN_PCT = 25;
+export const SPLIT_SCREEN_MAX_PCT = 60;
+
+export interface SplitScreenRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface SplitScreenGeometry {
+  active: boolean;
+  side: SplitScreenSide;
+  sizePct: number;
+  greenPct: number;
+  fullWidth: number;
+  fullHeight: number;
+  panelRect: SplitScreenRect;
+  greenRect: SplitScreenRect;
+  exportGreenWidth: number;
+  exportGreenHeight: number;
+  panelFormat: AspectRatioFormat;
+  panelScale: number;
+  virtualWidth: number;
+  virtualHeight: number;
+}
+
+export function isSplitScreenSupportedMode(mode?: StudioMode): boolean {
+  return (mode || 'quote') !== 'lowerthird';
+}
+
+export function isSplitScreenActive(
+  custom?: Pick<StyleCustomization, 'splitScreenEnabled' | 'mode'> | null
+): boolean {
+  return Boolean(custom?.splitScreenEnabled) && isSplitScreenSupportedMode(custom?.mode);
+}
+
+export function resolveSplitScreenSide(
+  custom?: Pick<StyleCustomization, 'splitScreenSide' | 'format'> | null
+): SplitScreenSide {
+  const raw = custom?.splitScreenSide;
+  if (raw === 'right' || raw === 'left' || raw === 'top' || raw === 'bottom') {
+    return raw;
+  }
+  return custom?.format === '16:9' ? 'right' : 'bottom';
+}
+
+export function resolveSplitScreenSizePct(
+  custom?: Pick<StyleCustomization, 'splitScreenSizePct'> | null
+): number {
+  const raw = custom?.splitScreenSizePct;
+  const val = typeof raw === 'number' && Number.isFinite(raw) ? raw : DEFAULT_SPLIT_SCREEN_SIZE_PCT;
+  return clamp(Math.round(val), SPLIT_SCREEN_MIN_PCT, SPLIT_SCREEN_MAX_PCT);
+}
+
+export function computeSplitScreenGeometry(
+  custom: Pick<
+    StyleCustomization,
+    'format' | 'mode' | 'splitScreenEnabled' | 'splitScreenSide' | 'splitScreenSizePct'
+  >,
+  resolutionScale: number = 1
+): SplitScreenGeometry {
+  const fullWidth = custom.format === '16:9' ? 1920 : 1080;
+  const fullHeight = custom.format === '16:9' ? 1080 : 1920;
+  const active = isSplitScreenActive(custom);
+  const side = resolveSplitScreenSide(custom);
+  const sizePct = resolveSplitScreenSizePct(custom);
+  const greenPct = 100 - sizePct;
+
+  let panelRect: SplitScreenRect = { x: 0, y: 0, w: fullWidth, h: fullHeight };
+  let greenRect: SplitScreenRect = { x: 0, y: 0, w: 0, h: 0 };
+
+  if (active) {
+    if (side === 'left') {
+      const pw = Math.round((fullWidth * sizePct) / 100);
+      panelRect = { x: 0, y: 0, w: pw, h: fullHeight };
+      greenRect = { x: pw, y: 0, w: fullWidth - pw, h: fullHeight };
+    } else if (side === 'right') {
+      const pw = Math.round((fullWidth * sizePct) / 100);
+      panelRect = { x: fullWidth - pw, y: 0, w: pw, h: fullHeight };
+      greenRect = { x: 0, y: 0, w: fullWidth - pw, h: fullHeight };
+    } else if (side === 'top') {
+      const ph = Math.round((fullHeight * sizePct) / 100);
+      panelRect = { x: 0, y: 0, w: fullWidth, h: ph };
+      greenRect = { x: 0, y: ph, w: fullWidth, h: fullHeight - ph };
+    } else {
+      const ph = Math.round((fullHeight * sizePct) / 100);
+      panelRect = { x: 0, y: fullHeight - ph, w: fullWidth, h: ph };
+      greenRect = { x: 0, y: 0, w: fullWidth, h: fullHeight - ph };
+    }
+  }
+
+  const panelFormat: AspectRatioFormat =
+    !active
+      ? custom.format
+      : panelRect.w >= panelRect.h * 1.15
+        ? '16:9'
+        : '9:16';
+
+  const targetMinW = panelFormat === '9:16' ? 720 : 960;
+  const targetMinH = panelFormat === '9:16' ? 920 : 680;
+  const panelScale = active
+    ? Math.min(1, panelRect.w / targetMinW, panelRect.h / targetMinH)
+    : 1;
+
+  const virtualWidth = active ? panelRect.w / panelScale : fullWidth;
+  const virtualHeight = active ? panelRect.h / panelScale : fullHeight;
+
+  return {
+    active,
+    side,
+    sizePct,
+    greenPct,
+    fullWidth,
+    fullHeight,
+    panelRect,
+    greenRect,
+    exportGreenWidth: Math.round(greenRect.w * resolutionScale),
+    exportGreenHeight: Math.round(greenRect.h * resolutionScale),
+    panelFormat,
+    panelScale,
+    virtualWidth,
+    virtualHeight,
+  };
+}
+
 /**
  * Resolves the active BackgroundMode from StyleCustomization (backward-compatible with boolean greenScreen).
+ * In Split Screen mode, 'black' background is disallowed and automatically falls back to 'style'.
  */
 export function resolveBackgroundMode(custom: StyleCustomization): BackgroundMode {
-  if (custom.backgroundMode) {
-    return custom.backgroundMode;
+  const raw: BackgroundMode = custom.backgroundMode
+    ? custom.backgroundMode
+    : custom.greenScreen
+      ? 'green'
+      : 'style';
+  if (isSplitScreenActive(custom) && raw === 'black') {
+    return 'style';
   }
-  return custom.greenScreen ? 'green' : 'style';
+  return raw;
+}
+
+export function resolveSplitScreenRenderParams(
+  custom: StyleCustomization,
+  size: RenderSize
+): {
+  active: boolean;
+  geometry: SplitScreenGeometry;
+  panelCustom: StyleCustomization;
+  panelSize: RenderSize;
+} {
+  const geometry = computeSplitScreenGeometry(custom, size.scale);
+  if (!geometry.active) {
+    return {
+      active: false,
+      geometry,
+      panelCustom: custom,
+      panelSize: size,
+    };
+  }
+
+  const bg = resolveBackgroundMode(custom);
+  const panelCustom: StyleCustomization = {
+    ...custom,
+    format: geometry.panelFormat,
+    position: 'fullscreen',
+    backgroundMode: bg,
+    greenScreen: bg === 'green',
+    videoBox: { x: 6, y: 6, w: 88, h: 88 },
+    videoAllowOutOfMargin: false,
+  };
+
+  const panelSize: RenderSize = {
+    width: Math.max(1, Math.round(geometry.panelRect.w * size.scale)),
+    height: Math.max(1, Math.round(geometry.panelRect.h * size.scale)),
+    baseWidth: geometry.virtualWidth,
+    baseHeight: geometry.virtualHeight,
+    scale: size.scale * geometry.panelScale,
+  };
+
+  return {
+    active: true,
+    geometry,
+    panelCustom,
+    panelSize,
+  };
+}
+
+export function isPointsStaticRevealSupportedStyle(
+  styleId?: StyleId | string | null
+): boolean {
+  return styleId === 'pts_timeline' || styleId === 'pts_flyer';
+}
+
+export function isPointsStaticRevealActive(
+  custom?: Pick<
+    StyleCustomization,
+    'mode' | 'styleId' | 'pointsStyleId' | 'pointsStaticReveal'
+  > | null,
+  explicitStyleId?: StyleId | string | null
+): boolean {
+  if (!custom?.pointsStaticReveal) return false;
+  if (explicitStyleId) {
+    return isPointsStaticRevealSupportedStyle(explicitStyleId);
+  }
+  if (custom.mode && custom.mode !== 'points') return false;
+  const resolved = custom.pointsStyleId || custom.styleId;
+  return isPointsStaticRevealSupportedStyle(resolved);
 }
 
 /**
@@ -3866,6 +4121,577 @@ export function hasQuizGreenColorClash(params: {
     clashingLabelsAr,
   };
 }
+
+// ============================================================
+// Historical Timeline ("خط زمني تاريخي") Helpers
+// ============================================================
+
+export const MIN_HISTORY_EVENTS = 3;
+export const MAX_HISTORY_EVENTS = 12;
+export const MAX_HISTORY_ERAS = 4;
+
+export const HISTORY_INTRO_SEC = 0.8;
+export const HISTORY_EXIT_SEC = 0.6;
+export const HISTORY_CAMERA_GLIDE_SEC = 0.9;
+export const HISTORY_CAMERA_HOLD_BEFORE_PULLBACK_SEC = 0.6;
+export const HISTORY_CAMERA_PULLBACK_SEC = 1.0;
+export const HISTORY_CAMERA_MIN_END_HOLD = 1.5;
+
+export const DEFAULT_HISTORY_TIMING: HistoryTimingConfig = {
+  eventInterval: 2.6,
+  endHold: 2.5,
+  introDuration: HISTORY_INTRO_SEC,
+  exitDuration: HISTORY_EXIT_SEC,
+};
+
+export const DEFAULT_HISTORY_TITLE = '*معالم* الحضارة والعلم';
+
+export const DEFAULT_HISTORY_EVENTS: HistoryEventItem[] = [
+  {
+    id: 'hist_ev_1',
+    dateText: '٦١٠ م',
+    sortKey: 610,
+    title: 'بداية *الرسالة* ونزول الوحي',
+    description: 'انطلاقة التحول الحضاري والتاريخي الكبير في مكة المكرمة.',
+    importance: 'major',
+    imageShape: 'circle',
+  },
+  {
+    id: 'hist_ev_2',
+    dateText: '٦٢٢ م',
+    sortKey: 622,
+    title: 'الهجرة وبناء *الدولة*',
+    description: 'بداية التقويم الهجري وتأسيس مجتمع المدينة المنورة.',
+    importance: 'major',
+    imageShape: 'circle',
+  },
+  {
+    id: 'hist_ev_3',
+    dateText: '٧٦٢ م',
+    sortKey: 762,
+    title: 'تأسيس *بغداد* عاصمة العلم',
+    description: 'انطلاق حركة الترجمة الكبرى وبناء المدن المدورة.',
+    importance: 'normal',
+    imageShape: 'rounded',
+  },
+  {
+    id: 'hist_ev_4',
+    dateText: '٨٣٠ م',
+    sortKey: 830,
+    title: '*بيت الحكمة* وميلاد الجبر',
+    description: 'وضع الخوارزمي أسس الجبر ورسمت خرائط العالم الدقيقة.',
+    importance: 'major',
+    imageShape: 'circle',
+  },
+  {
+    id: 'hist_ev_5',
+    dateText: '١٠٢١ م',
+    sortKey: 1021,
+    title: '*كتاب المناظر* لابن الهيثم',
+    description: 'تأسيس المنهج التجريبي الحديث في علم البصريات.',
+    importance: 'normal',
+    imageShape: 'circle',
+  },
+];
+
+export const DEFAULT_HISTORY_ERAS: HistoryEraItem[] = [
+  {
+    id: 'hist_era_1',
+    name: 'التأسيس والانطلاقة',
+    start: 600,
+    end: 720,
+    color: '#D97706',
+  },
+  {
+    id: 'hist_era_2',
+    name: 'العصر العباسي الذهبي',
+    start: 750,
+    end: 1060,
+    color: '#2563EB',
+  },
+];
+
+/**
+ * Converts Arabic-Indic & Eastern Arabic digits inside a string to ASCII Latin digits.
+ */
+export function normalizeToWesternDigits(input: string): string {
+  return (input || '')
+    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06f0));
+}
+
+/**
+ * Formats only numeric characters inside a string to Arabic-Indic or Western digits
+ * while keeping Hijri/AD/BC suffixes and text intact.
+ */
+export function formatHistoryDigits(
+  input: string,
+  digits: StatsDigitMode = 'arabic-indic'
+): string {
+  const western = normalizeToWesternDigits(input);
+  if (digits === 'western') return western;
+  const arabicIndic = '٠١٢٣٤٥٦٧٨٩';
+  return western.replace(/[0-9]/g, (d) => arabicIndic[Number(d)] ?? d);
+}
+
+/**
+ * Auto-parses a numeric sortKey from any free-text historical date.
+ * - Supports Arabic-Indic and Latin digits.
+ * - Recognizes "ق.م" / "ق م" / "BC" / leading "-" as negative years.
+ * - Keeps Hijri ("هـ") years as typed without converting to Gregorian.
+ */
+export function parseHistoryDateSortKey(dateText: string): number | null {
+  const raw = (dateText || '').trim();
+  if (!raw) return null;
+  const normalized = normalizeToWesternDigits(raw)
+    .replace(/[\u200E\u200F\u202A-\u202E]/g, '')
+    .replace(/[,٬]/g, '');
+
+  const isBC =
+    /ق\s*\.?\s*م/.test(normalized) ||
+    /\bb\.?\s*c\.?\b/i.test(normalized) ||
+    /^\s*-\s*\d/.test(normalized);
+
+  const match = normalized.match(/-?\d+(?:\.\d+)?/);
+  if (!match) return null;
+  const num = Number(match[0]);
+  if (!Number.isFinite(num)) return null;
+  return isBC ? -Math.abs(num) : num;
+}
+
+export function sanitizeHistoryEvents(raw?: HistoryEventItem[]): HistoryEventItem[] {
+  const src = Array.isArray(raw) && raw.length > 0 ? raw : DEFAULT_HISTORY_EVENTS;
+  const out: HistoryEventItem[] = [];
+  for (let i = 0; i < Math.min(MAX_HISTORY_EVENTS, src.length); i++) {
+    const item = src[i];
+    if (!item) continue;
+    const dateText = (item.dateText || '').trim() || `حدث ${i + 1}`;
+    const title = (item.title || '').trim() || `معلم تاريخي ${i + 1}`;
+    const description = item.description ? item.description.trim() : undefined;
+    const sortKey =
+      item.sortKey === null
+        ? null
+        : typeof item.sortKey === 'number' && Number.isFinite(item.sortKey)
+        ? item.sortKey
+        : parseHistoryDateSortKey(dateText);
+
+    out.push({
+      id: item.id || `hist_ev_${i + 1}`,
+      dateText,
+      sortKey,
+      title,
+      description,
+      importance: item.importance === 'major' ? 'major' : 'normal',
+      imageShape: item.imageShape === 'rounded' ? 'rounded' : 'circle',
+      imageCrop: item.imageCrop ? { ...item.imageCrop } : undefined,
+    });
+  }
+  while (out.length < MIN_HISTORY_EVENTS) {
+    const def = DEFAULT_HISTORY_EVENTS[out.length % DEFAULT_HISTORY_EVENTS.length];
+    out.push({
+      ...def,
+      id: `hist_ev_pad_${out.length + 1}`,
+    });
+  }
+  return out;
+}
+
+export function allHistoryEventsHaveSortKeys(events: HistoryEventItem[]): boolean {
+  if (!Array.isArray(events) || events.length < 2) return false;
+  return events.every(
+    (ev) => typeof ev.sortKey === 'number' && Number.isFinite(ev.sortKey)
+  );
+}
+
+export function sanitizeHistoryEras(raw?: HistoryEraItem[]): HistoryEraItem[] {
+  if (!Array.isArray(raw) || raw.length === 0) return [];
+  const out: HistoryEraItem[] = [];
+  for (let i = 0; i < Math.min(MAX_HISTORY_ERAS, raw.length); i++) {
+    const era = raw[i];
+    if (!era) continue;
+    const start = Number.isFinite(era.start) ? era.start : 0;
+    const end = Number.isFinite(era.end) ? era.end : start + 100;
+    out.push({
+      id: era.id || `hist_era_${i + 1}`,
+      name: (era.name || '').trim() || `حقبة ${i + 1}`,
+      start: Math.min(start, end),
+      end: Math.max(start, end),
+      color: (era.color || '').trim() || '#2563EB',
+    });
+  }
+  return out;
+}
+
+/**
+ * Parses lines of "التاريخ | العنوان | الوصف" into HistoryEventItem[].
+ */
+export function parseQuickPasteHistoryEvents(
+  rawText: string,
+  existing?: HistoryEventItem[]
+): HistoryEventItem[] {
+  const lines = (rawText || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length === 0) return sanitizeHistoryEvents(existing);
+
+  const parsed: HistoryEventItem[] = [];
+  for (let i = 0; i < Math.min(MAX_HISTORY_EVENTS, lines.length); i++) {
+    const line = lines[i];
+    const parts = line.includes('|')
+      ? line.split('|').map((p) => p.trim())
+      : line.includes('\t')
+      ? line.split('\t').map((p) => p.trim())
+      : [line];
+    let dateText = '';
+    let title = '';
+    let description: string | undefined = undefined;
+    if (parts.length >= 2) {
+      dateText = parts[0] || `حدث ${i + 1}`;
+      title = parts[1] || dateText;
+      description = parts[2] ? parts.slice(2).join(' — ').trim() : undefined;
+    } else {
+      dateText = `حدث ${i + 1}`;
+      title = parts[0];
+    }
+    const prev = existing && existing[i];
+    parsed.push({
+      id: prev?.id || `hist_ev_${Date.now()}_${i + 1}`,
+      dateText,
+      sortKey: parseHistoryDateSortKey(dateText),
+      title,
+      description,
+      importance: prev?.importance ?? 'normal',
+      imageShape: prev?.imageShape ?? 'circle',
+      imageCrop: prev?.imageCrop,
+    });
+  }
+  return sanitizeHistoryEvents(parsed);
+}
+
+/**
+ * Returns the target region inside the canvas for Historical Timeline positions.
+ * Supports fullscreen, center, top/bottom band, and left/right column in 16:9 only.
+ */
+export function getHistoryPositionBox(
+  position: PhrasePosition = 'fullscreen',
+  format: AspectRatioFormat = '16:9',
+  W: number,
+  H: number
+): {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  effectivePosition: PhrasePosition;
+  isCompact: boolean;
+} {
+  let effectivePosition: PhrasePosition = position || 'fullscreen';
+  if (format === '9:16' && (effectivePosition === 'left' || effectivePosition === 'right')) {
+    effectivePosition = 'center';
+  }
+  if (
+    effectivePosition !== 'fullscreen' &&
+    effectivePosition !== 'center' &&
+    effectivePosition !== 'top' &&
+    effectivePosition !== 'bottom' &&
+    effectivePosition !== 'left' &&
+    effectivePosition !== 'right'
+  ) {
+    effectivePosition = 'fullscreen';
+  }
+
+  if (format === '16:9') {
+    if (effectivePosition === 'top') {
+      return {
+        x: Math.round(W * 0.055),
+        y: Math.round(H * 0.05),
+        w: Math.round(W * 0.89),
+        h: Math.round(H * 0.37),
+        effectivePosition,
+        isCompact: true,
+      };
+    }
+    if (effectivePosition === 'bottom') {
+      return {
+        x: Math.round(W * 0.055),
+        y: Math.round(H * 0.58),
+        w: Math.round(W * 0.89),
+        h: Math.round(H * 0.37),
+        effectivePosition,
+        isCompact: true,
+      };
+    }
+    if (effectivePosition === 'right') {
+      return {
+        x: Math.round(W * 0.54),
+        y: Math.round(H * 0.065),
+        w: Math.round(W * 0.41),
+        h: Math.round(H * 0.87),
+        effectivePosition,
+        isCompact: true,
+      };
+    }
+    if (effectivePosition === 'left') {
+      return {
+        x: Math.round(W * 0.05),
+        y: Math.round(H * 0.065),
+        w: Math.round(W * 0.41),
+        h: Math.round(H * 0.87),
+        effectivePosition,
+        isCompact: true,
+      };
+    }
+    if (effectivePosition === 'center') {
+      return {
+        x: Math.round(W * 0.095),
+        y: Math.round(H * 0.13),
+        w: Math.round(W * 0.81),
+        h: Math.round(H * 0.74),
+        effectivePosition,
+        isCompact: true,
+      };
+    }
+    return {
+      x: Math.round(W * 0.05),
+      y: Math.round(H * 0.06),
+      w: Math.round(W * 0.9),
+      h: Math.round(H * 0.88),
+      effectivePosition: 'fullscreen',
+      isCompact: false,
+    };
+  }
+
+  // 9:16 portrait
+  if (effectivePosition === 'top') {
+    return {
+      x: Math.round(W * 0.06),
+      y: Math.round(H * 0.05),
+      w: Math.round(W * 0.88),
+      h: Math.round(H * 0.39),
+      effectivePosition,
+      isCompact: true,
+    };
+  }
+  if (effectivePosition === 'bottom') {
+    return {
+      x: Math.round(W * 0.06),
+      y: Math.round(H * 0.56),
+      w: Math.round(W * 0.88),
+      h: Math.round(H * 0.39),
+      effectivePosition,
+      isCompact: true,
+    };
+  }
+  if (effectivePosition === 'center') {
+    return {
+      x: Math.round(W * 0.075),
+      y: Math.round(H * 0.135),
+      w: Math.round(W * 0.85),
+      h: Math.round(H * 0.73),
+      effectivePosition,
+      isCompact: true,
+    };
+  }
+  return {
+    x: Math.round(W * 0.055),
+    y: Math.round(H * 0.055),
+    w: Math.round(W * 0.89),
+    h: Math.round(H * 0.89),
+    effectivePosition: 'fullscreen',
+    isCompact: false,
+  };
+}
+
+export interface ScheduledHistoryEvent {
+  index: number;
+  event: HistoryEventItem;
+  startTime: number;
+  cameraGlideStart: number;
+  cameraArrival: number;
+  popTime: number;
+  dateTime: number;
+  titleTime: number;
+  descTime: number;
+  settledTime: number;
+}
+
+export interface HistorySceneSchedule {
+  introDuration: number;
+  enterStart: number;
+  exitDuration: number;
+  eventInterval: number;
+  endHold: number;
+  events: ScheduledHistoryEvent[];
+  eventTimes: number[];
+  cameraMoveTimes: number[];
+  holdBeforePullbackStart: number;
+  pullbackStart: number;
+  pullbackEnd: number;
+  exitStart: number;
+  totalDuration: number;
+  holdExtended: boolean;
+  extendedReasonAr?: string;
+}
+
+/**
+ * Computes the deterministic timeline schedule for Historical Timeline ("خط زمني تاريخي").
+ * - Intro 0.8s, per-event reveal (date -> title -> description/image),
+ *   no camera pullback until after the last event settles (~0.6s hold -> ~1.0s ease out),
+ *   end hold >= 1.5s (auto-extended with Arabic note when requested hold is shorter),
+ *   and exit 0.6s.
+ */
+export function computeHistorySchedule(
+  rawEvents?: HistoryEventItem[],
+  rawTiming?: HistoryTimingConfig,
+  options?: { cameraActive?: boolean }
+): HistorySceneSchedule {
+  const events = sanitizeHistoryEvents(rawEvents);
+  const introDuration = HISTORY_INTRO_SEC; // 0.8s
+  const exitDuration = HISTORY_EXIT_SEC; // 0.6s
+  const eventInterval = clamp(
+    rawTiming?.eventInterval ?? DEFAULT_HISTORY_TIMING.eventInterval,
+    1.5,
+    5.0
+  );
+  const requestedEndHold = clamp(
+    rawTiming?.endHold ?? DEFAULT_HISTORY_TIMING.endHold,
+    1.0,
+    6.0
+  );
+  const cameraActive = options?.cameraActive ?? true;
+
+  const enterStart = introDuration;
+  const scheduled: ScheduledHistoryEvent[] = [];
+  const eventTimes: number[] = [];
+  const cameraMoveTimes: number[] = [];
+
+  for (let i = 0; i < events.length; i++) {
+    const startTime = Number((enterStart + i * eventInterval).toFixed(3));
+    const glideDur = Math.min(HISTORY_CAMERA_GLIDE_SEC, eventInterval * 0.45);
+    const cameraGlideStart = startTime;
+    const cameraArrival = Number((startTime + glideDur).toFixed(3));
+    const popTime = Number((startTime + Math.min(0.32, glideDur * 0.42)).toFixed(3));
+    const dateTime = Number((popTime + 0.14).toFixed(3));
+    const titleTime = Number((dateTime + 0.18).toFixed(3));
+    const descTime = Number((titleTime + 0.22).toFixed(3));
+    const settledTime = Number(
+      Math.min(startTime + eventInterval * 0.9, descTime + 0.34).toFixed(3)
+    );
+
+    scheduled.push({
+      index: i,
+      event: events[i],
+      startTime,
+      cameraGlideStart,
+      cameraArrival,
+      popTime,
+      dateTime,
+      titleTime,
+      descTime,
+      settledTime,
+    });
+    eventTimes.push(popTime);
+    if (cameraActive) {
+      cameraMoveTimes.push(cameraGlideStart);
+    }
+  }
+
+  const lastSettled =
+    scheduled.length > 0 ? scheduled[scheduled.length - 1].settledTime : enterStart + 1.0;
+
+  const holdBeforePullbackStart = lastSettled;
+  const pullbackStart = Number(
+    (holdBeforePullbackStart + (cameraActive ? HISTORY_CAMERA_HOLD_BEFORE_PULLBACK_SEC : 0.2)).toFixed(3)
+  );
+  const pullbackEnd = Number(
+    (pullbackStart + (cameraActive ? HISTORY_CAMERA_PULLBACK_SEC : 0)).toFixed(3)
+  );
+
+  if (cameraActive) {
+    cameraMoveTimes.push(pullbackStart);
+  }
+
+  let effectiveEndHold = requestedEndHold;
+  let holdExtended = false;
+  let extendedReasonAr: string | undefined;
+
+  if (requestedEndHold < HISTORY_CAMERA_MIN_END_HOLD) {
+    effectiveEndHold = HISTORY_CAMERA_MIN_END_HOLD;
+    holdExtended = true;
+    extendedReasonAr =
+      'تم تمديد التثبيت بعد الكشف ليصبح ١.٥ ثانية على الأقل لعرض الخط الزمني كاملاً.';
+  }
+
+  const exitStart = Number((pullbackEnd + effectiveEndHold).toFixed(3));
+  const totalDuration = Number((exitStart + exitDuration).toFixed(2));
+
+  return {
+    introDuration,
+    enterStart,
+    exitDuration,
+    eventInterval,
+    endHold: effectiveEndHold,
+    events: scheduled,
+    eventTimes,
+    cameraMoveTimes,
+    holdBeforePullbackStart,
+    pullbackStart,
+    pullbackEnd,
+    exitStart,
+    totalDuration,
+    holdExtended,
+    extendedReasonAr,
+  };
+}
+
+/**
+ * Replaces green-hued era band colors automatically in Chroma Green mode.
+ */
+export function resolveHistoryEraSafeColor(
+  colorHex: string,
+  bgMode: BackgroundMode = 'style',
+  fallbackIndex: number = 0
+): string {
+  const c = (colorHex || '').trim() || '#2563EB';
+  if (bgMode === 'green' && isGreenishColor(c)) {
+    const safeFallbacks = ['#2F6BFF', '#D97706', '#7C3AED', '#DC2626'];
+    return safeFallbacks[fallbackIndex % safeFallbacks.length];
+  }
+  return c;
+}
+
+/**
+ * Checks Historical Timeline colors against Chroma Green (#00FF00) safety rules.
+ */
+export function hasHistoryGreenColorClash(params: {
+  accentColor: string;
+  keywordColor?: string;
+  eras?: HistoryEraItem[];
+}): {
+  hasClash: boolean;
+  eraSwappedToSafe: boolean;
+  clashingLabelsAr: string[];
+} {
+  const clashingLabelsAr: string[] = [];
+  if (isGreenishColor(params.accentColor)) {
+    clashingLabelsAr.push('لون التمييز');
+  }
+  if (params.keywordColor && isGreenishColor(params.keywordColor)) {
+    clashingLabelsAr.push('لون الكلمة المفتاحية');
+  }
+  const eras = sanitizeHistoryEras(params.eras);
+  const eraSwappedToSafe = eras.some((era) => isGreenishColor(era.color));
+  if (eraSwappedToSafe) {
+    clashingLabelsAr.push('لون الحقبة');
+  }
+  return {
+    hasClash: clashingLabelsAr.length > 0,
+    eraSwappedToSafe,
+    clashingLabelsAr,
+  };
+}
+
 
 
 

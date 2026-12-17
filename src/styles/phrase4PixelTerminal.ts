@@ -25,6 +25,7 @@ import {
   getEffectiveTimeline,
   getPhrasePositionBox,
   hexToRgba,
+  isSplitScreenActive,
   lerp,
   progress,
   resolveBackgroundMode,
@@ -674,16 +675,18 @@ export const renderPixelTerminal: PureStyleRenderer = (
     ctx.drawImage(lcdOverlay, 0, 0, W, H);
     ctx.restore();
 
-    // Thin cinematic letterbox bars sliding in/out
-    const barEnter = easeOutCubic(progress(t, 0, Math.min(0.45, enter * 0.5)));
-    const barExit = 1 - easeInCubic(progress(t, exitStart, total));
-    const barFactor = barEnter * barExit;
-    const maxBarH = Math.round(H * 0.055);
-    const barH = Math.round(maxBarH * barFactor);
-    if (barH > 0) {
-      ctx.fillStyle = '#020306';
-      ctx.fillRect(0, 0, W, barH);
-      ctx.fillRect(0, H - barH, W, barH);
+    // Thin cinematic letterbox bars sliding in/out (hidden in Split Screen)
+    if (!isSplitScreenActive(custom)) {
+      const barEnter = easeOutCubic(progress(t, 0, Math.min(0.45, enter * 0.5)));
+      const barExit = 1 - easeInCubic(progress(t, exitStart, total));
+      const barFactor = barEnter * barExit;
+      const maxBarH = Math.round(H * 0.055);
+      const barH = Math.round(maxBarH * barFactor);
+      if (barH > 0) {
+        ctx.fillStyle = '#020306';
+        ctx.fillRect(0, 0, W, barH);
+        ctx.fillRect(0, H - barH, W, barH);
+      }
     }
   }
 

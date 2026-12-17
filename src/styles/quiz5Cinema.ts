@@ -8,13 +8,14 @@ import {
   TimelineConfig,
 } from '../types';
 import { getCachedFilmGrainTile } from '../utils/assetCache';
-import { clamp, easeOutCubic, hexToRgba, lerp } from '../utils/math';
+import { clamp, easeOutCubic, hexToRgba, isSplitScreenActive, lerp } from '../utils/math';
 import { applyStudioCanvasTextProps, drawBidiWord } from '../utils/textLayout';
 import {
   computeQuizQuestionLayout,
   drawQuizArabicTextLayout,
   drawQuizBackdrop,
   drawQuizConfettiBurst,
+  drawQuizGlassPanel,
   drawQuizHeaderBadges,
   drawQuizQuestionImage,
   drawQuizResultMark,
@@ -55,7 +56,7 @@ export const QUIZ_CINEMA_CONFIG: StyleMetadata = {
   mode: 'quiz',
   nameAr: 'سينمائي',
   nameEn: 'Cinematic',
-  descriptionAr: 'إطار سينمائي عريض مع عداد رقمي ضخم ونبضة ضوئية كاشفة عند الجواب',
+  descriptionAr: 'إطار وثائقي عريض بألواح زجاجية داكنة وعداد دقيق وكشف انسيابي هادئ',
   defaultAccent: QUIZ_CINEMA_THEME.defaultAccent,
   defaultKeywordColor: QUIZ_CINEMA_THEME.defaultKeywordColor,
   defaultQuoteFont: QUIZ_CINEMA_THEME.defaultFont,
@@ -103,35 +104,38 @@ export const renderQuizCinema: PureStyleRenderer = (
     hasQuizQuestionImage(content, q)
   );
 
-  // Subtle heartbeat vignette in style mode (pulses softly in final 3 seconds)
+  // Calm documentary vignette in style mode (steady, no harsh heartbeat strobing)
   if (bgMode === 'style') {
-    const heartbeat = state.isFinal3Sec ? 0.55 + Math.sin(t * Math.PI * 2) * 0.25 : 0.42;
     const vig = ctx.createRadialGradient(
       W * 0.5,
       H * 0.5,
-      Math.min(W, H) * 0.25,
+      Math.min(W, H) * 0.28,
       W * 0.5,
       H * 0.5,
-      Math.max(W, H) * 0.72
+      Math.max(W, H) * 0.75
     );
     vig.addColorStop(0, 'rgba(0,0,0,0)');
     vig.addColorStop(
       1,
       state.isFinal3Sec
-        ? hexToRgba(colors.wrong, heartbeat * 0.42)
-        : `rgba(0, 0, 0, ${heartbeat.toFixed(2)})`
+        ? hexToRgba(colors.wrong, 0.2)
+        : 'rgba(2, 4, 10, 0.42)'
     );
     ctx.fillStyle = vig;
     ctx.fillRect(0, 0, W, H);
   }
 
-  // Letterbox cinema bars in style mode (4.5% top/bottom)
-  if (bgMode === 'style') {
+  // Letterbox cinema bars in style mode (4.5% top/bottom) with soft gold edge hairlines (hidden in Split Screen)
+  if (bgMode === 'style' && !isSplitScreenActive(custom)) {
     const barH = Math.round(H * 0.045);
-    ctx.fillStyle = '#020305';
+    ctx.fillStyle = '#03050A';
     ctx.fillRect(0, 0, W, barH);
     ctx.fillRect(0, H - barH, W, barH);
-    ctx.strokeStyle = hexToRgba(colors.accent, 0.25);
+    const lineGrad = ctx.createLinearGradient(0, 0, W, 0);
+    lineGrad.addColorStop(0, 'rgba(255,255,255,0)');
+    lineGrad.addColorStop(0.5, hexToRgba(colors.accent, 0.38));
+    lineGrad.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.strokeStyle = lineGrad;
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(0, barH);
@@ -147,7 +151,7 @@ export const renderQuizCinema: PureStyleRenderer = (
 
   if (bgMode === 'green' && layout.isCompact) {
     ctx.save();
-    ctx.fillStyle = '#090C14';
+    ctx.fillStyle = '#0B101D';
     ctx.strokeStyle = colors.accent;
     ctx.lineWidth = 2.5;
     ctx.beginPath();
@@ -158,16 +162,26 @@ export const renderQuizCinema: PureStyleRenderer = (
   }
 
   drawQuizHeaderBadges(ctx, layout, {
-    pillBg: bgMode === 'black' ? 'transparent' : 'rgba(15, 23, 42, 0.85)',
-    pillBorder: hexToRgba(colors.accent, 0.7),
+    pillBg:
+      bgMode === 'black'
+        ? 'transparent'
+        : bgMode === 'green'
+          ? '#11182C'
+          : 'rgba(13, 19, 34, 0.82)',
+    pillBorder: hexToRgba(colors.accent, 0.62),
     pillText: '#F8FAFC',
-    catBg: bgMode === 'black' ? 'transparent' : hexToRgba(colors.accent, 0.16),
+    catBg:
+      bgMode === 'black'
+        ? 'transparent'
+        : bgMode === 'green'
+          ? '#1B243D'
+          : hexToRgba(colors.accent, 0.16),
     catText: colors.accent,
     alpha: state.questionFadeIn,
     bgMode,
   });
 
-  // Huge thin cinema countdown numeral + slim ring
+  // Ultra-slim optical documentary countdown dial
   {
     const { cx, cy, radius } = layout.timerPos;
     const tCol = state.isRevealed
@@ -179,11 +193,40 @@ export const renderQuizCinema: PureStyleRenderer = (
     ctx.translate(cx + state.shakeX, cy + state.shakeY);
     ctx.scale(state.pulseScale, state.pulseScale);
 
+    // Subtle dark glass backing
+    if (bgMode !== 'black') {
+      ctx.beginPath();
+      ctx.arc(0, 0, radius, 0, Math.PI * 2);
+      ctx.fillStyle =
+        bgMode === 'green' ? '#0C1220' : 'rgba(10, 14, 26, 0.72)';
+      ctx.fill();
+    }
+
+    // Outer optical hairline ring
+    if (bgMode !== 'green') {
+      ctx.beginPath();
+      ctx.arc(0, 0, radius + 4, 0, Math.PI * 2);
+      ctx.strokeStyle = hexToRgba(tCol, 0.25);
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+
     ctx.beginPath();
     ctx.arc(0, 0, radius, 0, Math.PI * 2);
     ctx.strokeStyle = 'rgba(255,255,255,0.14)';
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 1.8;
     ctx.stroke();
+
+    // Fine optical ticks
+    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+    ctx.lineWidth = 1;
+    for (let ti = 0; ti < 12; ti++) {
+      const ang = (ti / 12) * Math.PI * 2 - Math.PI * 0.5;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(ang) * radius * 0.78, Math.sin(ang) * radius * 0.78);
+      ctx.lineTo(Math.cos(ang) * radius * 0.88, Math.sin(ang) * radius * 0.88);
+      ctx.stroke();
+    }
 
     if (state.countdownFraction > 0.005) {
       ctx.beginPath();
@@ -195,7 +238,8 @@ export const renderQuizCinema: PureStyleRenderer = (
         -Math.PI * 0.5 + Math.PI * 2 * state.countdownFraction
       );
       ctx.strokeStyle = tCol;
-      ctx.lineWidth = 3;
+      ctx.lineWidth = 2.8;
+      ctx.lineCap = 'round';
       ctx.stroke();
     }
 
@@ -203,10 +247,14 @@ export const renderQuizCinema: PureStyleRenderer = (
       ctx,
       'Outfit',
       300,
-      Math.round(radius * 1.15),
+      Math.round(radius * 1.12),
       'ltr'
     );
-    ctx.fillStyle = state.isFinal3Sec ? colors.wrong : '#F8FAFC';
+    ctx.fillStyle = state.isRevealed
+      ? colors.correct
+      : state.isFinal3Sec
+        ? colors.wrong
+        : '#F8FAFC';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(String(state.countdownRemainingSec), 0, 2);
@@ -223,6 +271,62 @@ export const renderQuizCinema: PureStyleRenderer = (
     state.questionFadeIn
   );
 
+  // Sleek framed documentary glass question panel + subtle corner hairlines
+  {
+    const qb = layout.questionBoxRect;
+    const qx = qb.x - 12;
+    const qy = qb.y - 6;
+    const qw = qb.w + 24;
+    const qh = qb.h + 12;
+    if (bgMode !== 'black') {
+      drawQuizGlassPanel(
+        ctx,
+        () => {
+          ctx.beginPath();
+          ctx.roundRect(qx, qy, qw, qh, 10);
+        },
+        {
+          x: qx,
+          y: qy,
+          w: qw,
+          h: qh,
+          bgMode,
+          accent: colors.accent,
+          baseDarkHex: '#0C1220',
+          borderWidth: bgMode === 'green' ? 2 : 1.2,
+          sheenAlpha: 0.08,
+        }
+      );
+    }
+
+    // Subtle precision corner bracket ticks (style & black)
+    if (bgMode !== 'green') {
+      const tick = 14;
+      ctx.save();
+      ctx.strokeStyle = hexToRgba(colors.accent, 0.72);
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      // Top-left
+      ctx.moveTo(qx, qy + tick);
+      ctx.lineTo(qx, qy);
+      ctx.lineTo(qx + tick, qy);
+      // Top-right
+      ctx.moveTo(qx + qw - tick, qy);
+      ctx.lineTo(qx + qw, qy);
+      ctx.lineTo(qx + qw, qy + tick);
+      // Bottom-left
+      ctx.moveTo(qx, qy + qh - tick);
+      ctx.lineTo(qx, qy + qh);
+      ctx.lineTo(qx + tick, qy + qh);
+      // Bottom-right
+      ctx.moveTo(qx + qw - tick, qy + qh);
+      ctx.lineTo(qx + qw, qy + qh);
+      ctx.lineTo(qx + qw, qy + qh - tick);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
   drawQuizArabicTextLayout(ctx, layout.questionLayout, {
     baseColor: '#F8FAFC',
     keywordColor: colors.keyword,
@@ -232,12 +336,12 @@ export const renderQuizCinema: PureStyleRenderer = (
 
   if (state.isSuspense && bgMode !== 'green') {
     ctx.save();
-    ctx.fillStyle = `rgba(0, 0, 0, ${state.suspenseDimAlpha.toFixed(3)})`;
+    ctx.fillStyle = `rgba(0, 0, 0, ${(state.suspenseDimAlpha * 0.75).toFixed(3)})`;
     ctx.fillRect(layout.boxX, layout.boxY, layout.boxWidth, layout.boxHeight);
     ctx.restore();
   }
 
-  // Outlined cinema lines with letter markers & sweeping light beam on reveal
+  // Documentary noir glass option strips with calm silk sheen on reveal
   const isLtr = layout.direction === 'ltr';
   for (let oi = 0; oi < layout.optionSlots.length; oi++) {
     const slot = layout.optionSlots[oi];
@@ -245,17 +349,17 @@ export const renderQuizCinema: PureStyleRenderer = (
     if (pop <= 0.01) continue;
 
     const isCorrect = oi === q.correctIndex;
-    let optScale = clamp(pop, 0, 1.12);
+    let optScale = lerp(0.96, 1, pop);
     let optAlpha = clamp(pop, 0, 1);
 
     if (state.isSuspense) {
-      optAlpha *= 0.72;
+      optAlpha *= 0.8;
     } else if (state.isRevealed) {
       if (isCorrect) {
-        optScale *= lerp(1, 1.04, state.revealProgress);
+        optScale *= lerp(1, 1.03, state.revealProgress);
       } else {
-        optScale *= lerp(1, 0.96, state.revealProgress);
-        optAlpha *= lerp(1, 0.35, state.revealProgress);
+        optScale *= lerp(1, 0.965, state.revealProgress);
+        optAlpha *= lerp(1, 0.38, state.revealProgress);
       }
     }
 
@@ -265,46 +369,44 @@ export const renderQuizCinema: PureStyleRenderer = (
     ctx.scale(optScale, optScale);
     ctx.translate(-slot.centerX, -slot.centerY);
 
-    ctx.beginPath();
-    ctx.roundRect(slot.x, slot.y, slot.w, slot.h, 8);
-    ctx.fillStyle =
-      bgMode === 'black'
-        ? state.isRevealed && isCorrect
-          ? hexToRgba(colors.correct, 0.2)
-          : 'rgba(0,0,0,0)'
-        : bgMode === 'green'
-          ? state.isRevealed && isCorrect
-            ? colors.correct
-            : '#0B0F19'
-          : state.isRevealed && isCorrect
-            ? hexToRgba(colors.correct, 0.24)
-            : 'rgba(15, 23, 42, 0.56)';
-    ctx.fill();
+    drawQuizGlassPanel(
+      ctx,
+      () => {
+        ctx.beginPath();
+        ctx.roundRect(slot.x, slot.y, slot.w, slot.h, 10);
+      },
+      {
+        x: slot.x,
+        y: slot.y,
+        w: slot.w,
+        h: slot.h,
+        bgMode,
+        accent: colors.accent,
+        baseDarkHex: '#0D1322',
+        isHighlighted: state.isRevealed && isCorrect,
+        highlightColor: colors.correct,
+        isWrongDimmed: state.isRevealed && !isCorrect,
+        wrongColor: colors.wrong,
+        borderWidth: state.isRevealed && isCorrect ? 2.6 : 1.5,
+        sheenAlpha: 0.09,
+      }
+    );
 
-    // Sweeping light beam across correct cinema option line on reveal (style/black only)
+    // Calm silk highlight sweep across revealed answer (style/black only, never glaring)
     if (state.isRevealed && isCorrect && bgMode !== 'green') {
       ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(slot.x, slot.y, slot.w, slot.h, 10);
       ctx.clip();
-      const beamX = lerp(slot.x - slot.w * 0.4, slot.x + slot.w * 1.1, state.revealProgress);
-      const beam = ctx.createLinearGradient(beamX, slot.y, beamX + slot.w * 0.45, slot.y);
+      const beamX = lerp(slot.x - slot.w * 0.45, slot.x + slot.w * 1.15, state.revealProgress);
+      const beam = ctx.createLinearGradient(beamX, slot.y, beamX + slot.w * 0.48, slot.y);
       beam.addColorStop(0, 'rgba(255,255,255,0)');
-      beam.addColorStop(0.5, hexToRgba(colors.correct, 0.42));
+      beam.addColorStop(0.5, hexToRgba(colors.correct, 0.18));
       beam.addColorStop(1, 'rgba(255,255,255,0)');
       ctx.fillStyle = beam;
       ctx.fillRect(slot.x, slot.y, slot.w, slot.h);
       ctx.restore();
     }
-
-    ctx.beginPath();
-    ctx.roundRect(slot.x, slot.y, slot.w, slot.h, 8);
-    ctx.strokeStyle =
-      state.isRevealed && isCorrect
-        ? colors.correct
-        : state.isRevealed && !isCorrect
-          ? colors.wrong
-          : hexToRgba(colors.accent, 0.78);
-    ctx.lineWidth = state.isRevealed && isCorrect ? 2.8 : 1.6;
-    ctx.stroke();
 
     // Outlined letter marker box
     const br = layout.badgeRadius;
@@ -312,14 +414,21 @@ export const renderQuizCinema: PureStyleRenderer = (
     const badgeCy = slot.centerY;
 
     ctx.beginPath();
-    ctx.roundRect(badgeCx - br, badgeCy - br, br * 2, br * 2, 6);
+    ctx.roundRect(badgeCx - br, badgeCy - br, br * 2, br * 2, 7);
+    ctx.fillStyle =
+      state.isRevealed && isCorrect
+        ? 'rgba(255,255,255,0.16)'
+        : bgMode === 'green'
+          ? '#162038'
+          : 'rgba(255,255,255,0.05)';
+    ctx.fill();
     ctx.strokeStyle =
       state.isRevealed && isCorrect
         ? '#FFFFFF'
         : state.isRevealed && !isCorrect
           ? colors.wrong
-          : colors.accent;
-    ctx.lineWidth = 1.8;
+          : hexToRgba(colors.accent, 0.85);
+    ctx.lineWidth = 1.6;
     ctx.stroke();
 
     if (state.isRevealed) {
@@ -374,7 +483,7 @@ export const renderQuizCinema: PureStyleRenderer = (
       seed: (custom.seed || 1042) + state.activeIndex * 83,
       bgMode,
       colors: [colors.correct, colors.accent, '#FFFFFF', '#FDE047'],
-      count: 24,
+      count: 18,
     });
   }
 
@@ -382,15 +491,26 @@ export const renderQuizCinema: PureStyleRenderer = (
     const er = layout.explanationRect;
     ctx.save();
     ctx.globalAlpha *= state.explanationAlpha;
-    ctx.strokeStyle = hexToRgba(colors.correct, 0.72);
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.roundRect(er.x, er.y, er.w, er.h, 8);
     if (bgMode !== 'black') {
-      ctx.fillStyle = bgMode === 'green' ? '#0B0F19' : 'rgba(10, 14, 24, 0.85)';
-      ctx.fill();
+      drawQuizGlassPanel(
+        ctx,
+        () => {
+          ctx.beginPath();
+          ctx.roundRect(er.x, er.y, er.w, er.h, 10);
+        },
+        {
+          x: er.x,
+          y: er.y,
+          w: er.w,
+          h: er.h,
+          bgMode,
+          accent: colors.correct,
+          baseDarkHex: '#0A0F1C',
+          borderColor: bgMode === 'green' ? colors.correct : hexToRgba(colors.correct, 0.75),
+          borderWidth: 1.6,
+        }
+      );
     }
-    ctx.stroke();
     drawQuizArabicTextLayout(ctx, layout.explanationLayout, {
       baseColor: '#F8FAFC',
       keywordColor: colors.keyword,
@@ -407,7 +527,7 @@ export const renderQuizCinema: PureStyleRenderer = (
   if (bgMode === 'style') {
     const tile = getCachedFilmGrainTile(Math.floor(t * 24), custom.seed || 1042);
     ctx.save();
-    ctx.globalAlpha = 0.28;
+    ctx.globalAlpha = 0.22;
     ctx.drawImage(tile, 0, 0, W, H);
     ctx.restore();
   }

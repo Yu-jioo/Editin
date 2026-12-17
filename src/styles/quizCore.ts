@@ -13,7 +13,7 @@ import {
   StyleCustomization,
   StyleLightPalette,
 } from '../types';
-import { drawCroppedImage } from '../utils/assetCache';
+import { drawCroppedImage, getCachedQuizBackdrop } from '../utils/assetCache';
 import {
   clamp,
   computeQuizSchedule,
@@ -639,12 +639,12 @@ export function evaluateQuizFrameAtTime(
     sceneExitAlpha = clamp(1 - slideOutP, 0, 1);
   }
   const questionSlideOffset =
-    (1 - questionFadeIn) * 24 - slideOutP * 26;
+    (1 - questionFadeIn) * 16 - slideOutP * 18;
 
-  // Options pop in staggered (easeOutBack)
+  // Options enter calmly with smooth damped cubic glide (zero jerky overshoot)
   const optionPopProgress = activeQ.optionTimes.map((optT) => {
-    const p = progress(t, optT, optT + 0.34);
-    return p <= 0 ? 0 : easeOutBack(p, 1.45);
+    const p = progress(t, optT, optT + 0.38);
+    return p <= 0 ? 0 : easeOutCubic(p);
   });
 
   // Countdown state
@@ -661,36 +661,35 @@ export function evaluateQuizFrameAtTime(
     countdownFraction = 0;
   }
 
-  // Final 3 seconds pulse + seeded tiny shake
+  // Final 3 seconds calm breathing pulse (zero jarring camera/badge shake)
   const isFinal3Sec =
     isCountdownActive && countdownRemainingSec > 0 && countdownRemainingSec <= 3;
   let pulseScale = 1;
-  let shakeX = 0;
-  let shakeY = 0;
+  const shakeX = 0;
+  const shakeY = 0;
   if (isFinal3Sec) {
     const subSec = (t - activeQ.countdownStart) % 1;
-    pulseScale = 1 + Math.sin(subSec * Math.PI) * 0.085;
-    const frameBucket = Math.floor(t * 24);
-    const rng = mulberry32(combineSeed(custom.seed || 1042, 4100 + frameBucket + activeQ.index * 97));
-    shakeX = (rng() - 0.5) * 3.8;
-    shakeY = (rng() - 0.5) * 3.8;
+    pulseScale = 1 + Math.sin(subSec * Math.PI) * 0.045;
   }
+  void easeOutBack;
+  void combineSeed;
+  void mulberry32;
 
   // Suspense beat [countdownEnd, revealTime)
   const isSuspense = t >= activeQ.suspenseStart && t < activeQ.revealTime;
   let suspenseDimAlpha = 0;
   if (isSuspense) {
     const sp = progress(t, activeQ.suspenseStart, activeQ.revealTime);
-    suspenseDimAlpha = Math.sin(Math.min(1, sp * 1.35) * Math.PI * 0.5) * 0.24;
+    suspenseDimAlpha = Math.sin(Math.min(1, sp * 1.25) * Math.PI * 0.5) * 0.18;
   }
 
   // Reveal state
   const isRevealed = t >= activeQ.revealTime;
   const revealProgress = isRevealed
-    ? easeOutCubic(progress(t, activeQ.revealTime, activeQ.revealTime + 0.42))
+    ? easeOutCubic(progress(t, activeQ.revealTime, activeQ.revealTime + 0.48))
     : 0;
   const explanationAlpha = isRevealed
-    ? easeOutCubic(progress(t, activeQ.explanationTime, activeQ.explanationTime + 0.36))
+    ? easeOutCubic(progress(t, activeQ.explanationTime, activeQ.explanationTime + 0.38))
     : 0;
   const confettiTimeSec = isRevealed ? Math.max(0, t - activeQ.revealTime) : -1;
 
@@ -870,24 +869,24 @@ export function drawQuizConfettiBurst(
   if (opts.bgMode === 'green') return; // Strict green-mode rule: zero particles
   if (opts.elapsedSec < 0 || opts.elapsedSec > 1.7) return;
 
-  const p = clamp(opts.elapsedSec / 1.45, 0, 1);
-  const alpha = p < 0.12 ? p / 0.12 : 1 - easeInCubic((p - 0.12) / 0.88);
+  const p = clamp(opts.elapsedSec / 1.35, 0, 1);
+  const alpha = p < 0.15 ? p / 0.15 : 1 - easeInCubic((p - 0.15) / 0.85);
   if (alpha <= 0.01) return;
 
   const rng = mulberry32(combineSeed(opts.seed, 9311));
-  const count = opts.count ?? 28;
+  const count = Math.min(20, opts.count ?? 18);
 
   ctx.save();
   for (let i = 0; i < count; i++) {
-    const startOffsetX = (rng() - 0.5) * opts.spreadW * 0.72;
-    const startOffsetY = (rng() - 0.5) * opts.spreadH * 0.4;
-    const angle = -Math.PI * 0.5 + (rng() - 0.5) * Math.PI * 1.45;
-    const speed = 130 + rng() * 260;
-    const gravity = 280;
-    const rotSpeed = (rng() - 0.5) * 9;
-    const w = 7 + rng() * 8;
-    const h = 4 + rng() * 5;
-    const isCircle = rng() > 0.65;
+    const startOffsetX = (rng() - 0.5) * opts.spreadW * 0.65;
+    const startOffsetY = (rng() - 0.5) * opts.spreadH * 0.35;
+    const angle = -Math.PI * 0.5 + (rng() - 0.5) * Math.PI * 1.25;
+    const speed = 80 + rng() * 140;
+    const gravity = 190;
+    const rotSpeed = (rng() - 0.5) * 5;
+    const w = 5.5 + rng() * 5.5;
+    const h = 3.5 + rng() * 3.5;
+    const isCircle = rng() > 0.45;
     const col = opts.colors[Math.floor(rng() * opts.colors.length)];
 
     const t = opts.elapsedSec;
@@ -899,13 +898,13 @@ export function drawQuizConfettiBurst(
       0.5 * gravity * t * t;
 
     ctx.save();
-    ctx.globalAlpha = clamp(alpha * 0.92, 0, 1);
+    ctx.globalAlpha = clamp(alpha * 0.68, 0, 1);
     ctx.translate(px, py);
     ctx.rotate(rotSpeed * t);
     ctx.fillStyle = col;
     if (isCircle) {
       ctx.beginPath();
-      ctx.arc(0, 0, w * 0.38, 0, Math.PI * 2);
+      ctx.arc(0, 0, w * 0.36, 0, Math.PI * 2);
       ctx.fill();
     } else {
       ctx.fillRect(-w * 0.5, -h * 0.5, w, h);
@@ -965,102 +964,163 @@ export function drawQuizBackdrop(
     revealFlash?: number;
   }
 ): void {
+  ctx.save();
+  ctx.shadowBlur = 0;
+  ctx.shadowColor = 'transparent';
+
   if (bgMode === 'green') {
     ctx.fillStyle = '#00FF00';
     ctx.fillRect(0, 0, W, H);
+    ctx.restore();
     return;
   }
   if (bgMode === 'black') {
     ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, W, H);
-    return;
-  }
-
-  if (styleId === 'quiz_stage') {
-    const grad = ctx.createRadialGradient(W * 0.5, H * 0.18, 20, W * 0.5, H * 0.5, Math.max(W, H) * 0.85);
-    grad.addColorStop(0, '#2B1659');
-    grad.addColorStop(0.48, '#130D2E');
-    grad.addColorStop(1, '#060814');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, W, H);
-
-    // Soft architectural stage spotlight cones from top-left & top-right
-    const sway = Math.sin(opts.t * 0.7) * W * 0.04;
-    const drawBeam = (topX: number, botX: number, col: string) => {
-      const bGrad = ctx.createLinearGradient(topX, 0, botX, H * 0.92);
-      bGrad.addColorStop(0, hexToRgba(col, 0.22));
-      bGrad.addColorStop(0.65, hexToRgba(col, 0.05));
-      bGrad.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = bGrad;
-      ctx.beginPath();
-      ctx.moveTo(topX - W * 0.05, 0);
-      ctx.lineTo(topX + W * 0.05, 0);
-      ctx.lineTo(botX + W * 0.22, H);
-      ctx.lineTo(botX - W * 0.22, H);
-      ctx.closePath();
-      ctx.fill();
-    };
-    drawBeam(W * 0.22, W * 0.36 + sway, '#A855F7');
-    drawBeam(W * 0.78, W * 0.64 - sway, opts.accentColor);
-    return;
-  }
-
-  if (styleId === 'quiz_cards') {
-    const grad = ctx.createLinearGradient(0, 0, W, H);
-    grad.addColorStop(0, '#F8FAFF');
-    grad.addColorStop(0.55, '#F4F6FB');
-    grad.addColorStop(1, '#E6ECF7');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, W, H);
-    return;
-  }
-
-  if (styleId === 'quiz_blocks') {
-    const grad = ctx.createLinearGradient(0, 0, 0, H);
-    grad.addColorStop(0, '#1B1442');
-    grad.addColorStop(0.55, '#131636');
-    grad.addColorStop(1, '#0C0F24');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, W, H);
-
-    // Subtle geometric shapes drifting very gently in background
-    const rng = mulberry32(combineSeed(opts.seed || 1042, 3101));
-    ctx.save();
-    ctx.strokeStyle = 'rgba(255,255,255,0.04)';
-    ctx.lineWidth = 3;
-    for (let i = 0; i < 8; i++) {
-      const bx = rng() * W;
-      const by = rng() * H + Math.sin(opts.t * 0.6 + i) * 14;
-      const sz = 44 + rng() * 80;
-      if (i % 2 === 0) {
-        ctx.beginPath();
-        ctx.arc(bx, by, sz * 0.5, 0, Math.PI * 2);
-        ctx.stroke();
-      } else {
-        ctx.strokeRect(bx - sz * 0.5, by - sz * 0.5, sz, sz);
-      }
-    }
     ctx.restore();
     return;
   }
 
-  if (styleId === 'quiz_paper') {
-    const desk = ctx.createRadialGradient(W * 0.5, H * 0.42, 40, W * 0.5, H * 0.5, Math.max(W, H) * 0.8);
-    desk.addColorStop(0, '#333C4B');
-    desk.addColorStop(0.65, '#1E242E');
-    desk.addColorStop(1, '#12161D');
-    ctx.fillStyle = desk;
-    ctx.fillRect(0, 0, W, H);
-    return;
-  }
+  const cached = getCachedQuizBackdrop(W, H, styleId, opts.accentColor);
+  ctx.drawImage(cached, 0, 0, W, H);
+  ctx.restore();
+}
 
-  // quiz_cinema
-  const cin = ctx.createLinearGradient(0, 0, 0, H);
-  cin.addColorStop(0, '#040508');
-  cin.addColorStop(0.5, '#0B0F18');
-  cin.addColorStop(1, '#040508');
-  ctx.fillStyle = cin;
-  ctx.fillRect(0, 0, W, H);
+/**
+ * Shared educational & cultural glass panel primitive for Quiz styles.
+ * Guarantees crisp opaque fills in Green mode (zero shadowBlur / alpha bleed)
+ * and refined multi-stop gradient glass refraction in Style / Black modes.
+ */
+export function drawQuizGlassPanel(
+  ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
+  tracePath: () => void,
+  opts: {
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    bgMode: BackgroundMode;
+    accent: string;
+    baseDarkHex?: string;
+    isLightTheme?: boolean;
+    isHighlighted?: boolean;
+    highlightColor?: string;
+    isWrongDimmed?: boolean;
+    wrongColor?: string;
+    borderColor?: string;
+    borderWidth?: number;
+    sheenAlpha?: number;
+  }
+): void {
+  const isGreen = opts.bgMode === 'green';
+  const isBlack = opts.bgMode === 'black';
+  const { x, y, w, h, accent } = opts;
+  const darkBase = opts.baseDarkHex || '#121836';
+  const hiCol = opts.highlightColor || accent;
+
+  ctx.save();
+  ctx.shadowBlur = 0;
+  ctx.shadowColor = 'transparent';
+
+  tracePath();
+  ctx.save();
+  ctx.clip();
+
+  if (isBlack) {
+    if (opts.isHighlighted) {
+      const g = ctx.createLinearGradient(x, y, x + w, y + h);
+      g.addColorStop(0, hexToRgba(hiCol, 0.28));
+      g.addColorStop(1, hexToRgba(hiCol, 0.12));
+      ctx.fillStyle = g;
+    } else {
+      ctx.fillStyle = 'rgba(10, 14, 24, 0.25)';
+    }
+    ctx.fillRect(x - 16, y - 4, w + 32, h + 8);
+  } else if (isGreen) {
+    if (opts.isHighlighted) {
+      ctx.fillStyle = hiCol;
+    } else if (opts.isLightTheme) {
+      const lg = ctx.createLinearGradient(x, y, x, y + h);
+      lg.addColorStop(0, '#FFFFFF');
+      lg.addColorStop(1, '#EFF4FB');
+      ctx.fillStyle = lg;
+    } else {
+      const sg = ctx.createLinearGradient(x, y, x, y + h);
+      sg.addColorStop(0, mixHexColor(darkBase, '#FFFFFF', 0.06));
+      sg.addColorStop(1, mixHexColor(darkBase, '#050812', 0.28));
+      ctx.fillStyle = sg;
+    }
+    ctx.fillRect(x - 16, y - 4, w + 32, h + 8);
+  } else if (opts.isLightTheme) {
+    if (opts.isHighlighted) {
+      const hg = ctx.createLinearGradient(x, y, x + w, y + h);
+      hg.addColorStop(0, mixHexColor(hiCol, '#FFFFFF', 0.14));
+      hg.addColorStop(1, hiCol);
+      ctx.fillStyle = hg;
+    } else {
+      const fg = ctx.createLinearGradient(x, y, x + w, y + h);
+      fg.addColorStop(0, 'rgba(255, 255, 255, 0.94)');
+      fg.addColorStop(0.6, 'rgba(248, 250, 254, 0.88)');
+      fg.addColorStop(1, 'rgba(235, 242, 252, 0.92)');
+      ctx.fillStyle = fg;
+    }
+    ctx.fillRect(x - 16, y - 4, w + 32, h + 8);
+  } else {
+    // Rich dark educational gradient glass fill
+    if (opts.isHighlighted) {
+      const hg = ctx.createLinearGradient(x, y, x + w, y + h);
+      hg.addColorStop(0, hexToRgba(mixHexColor(hiCol, '#FFFFFF', 0.18), 0.36));
+      hg.addColorStop(0.55, hexToRgba(mixHexColor(hiCol, darkBase, 0.45), 0.88));
+      hg.addColorStop(1, hexToRgba(mixHexColor(hiCol, '#080D1B', 0.6), 0.92));
+      ctx.fillStyle = hg;
+    } else {
+      const dg = ctx.createLinearGradient(x, y, x + w, y + h);
+      dg.addColorStop(0, hexToRgba(mixHexColor(darkBase, accent, 0.16), 0.82));
+      dg.addColorStop(0.55, hexToRgba(darkBase, 0.8));
+      dg.addColorStop(1, hexToRgba(mixHexColor(darkBase, '#040711', 0.45), 0.88));
+      ctx.fillStyle = dg;
+    }
+    ctx.fillRect(x - 16, y - 4, w + 32, h + 8);
+
+    // Subtle upper diagonal glass sheen (calm, never glaring)
+    const sheenA = opts.sheenAlpha ?? 0.11;
+    const sheen = ctx.createLinearGradient(x, y, x + w * 0.55, y + h * 0.75);
+    sheen.addColorStop(0, `rgba(255, 255, 255, ${sheenA.toFixed(3)})`);
+    sheen.addColorStop(0.5, `rgba(255, 255, 255, ${(sheenA * 0.25).toFixed(3)})`);
+    sheen.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = sheen;
+    ctx.fillRect(x - 16, y - 4, w + 32, h * 0.68);
+  }
+  ctx.restore();
+
+  // Crisp specular rim border
+  tracePath();
+  if (opts.borderColor) {
+    ctx.strokeStyle = opts.borderColor;
+  } else if (opts.isHighlighted) {
+    ctx.strokeStyle = hiCol;
+  } else if (opts.isWrongDimmed && opts.wrongColor) {
+    ctx.strokeStyle = isGreen ? opts.wrongColor : hexToRgba(opts.wrongColor, 0.75);
+  } else if (isGreen) {
+    ctx.strokeStyle = opts.isLightTheme ? '#CBD5E1' : accent;
+  } else if (isBlack) {
+    ctx.strokeStyle = hexToRgba(accent, 0.75);
+  } else if (opts.isLightTheme) {
+    const rim = ctx.createLinearGradient(x, y, x, y + h);
+    rim.addColorStop(0, '#FFFFFF');
+    rim.addColorStop(1, 'rgba(203, 213, 225, 0.85)');
+    ctx.strokeStyle = rim;
+  } else {
+    const rim = ctx.createLinearGradient(x, y, x, y + h);
+    rim.addColorStop(0, 'rgba(255, 255, 255, 0.34)');
+    rim.addColorStop(0.5, hexToRgba(accent, 0.32));
+    rim.addColorStop(1, 'rgba(255, 255, 255, 0.12)');
+    ctx.strokeStyle = rim;
+  }
+  ctx.lineWidth = opts.borderWidth ?? (opts.isHighlighted ? 2.8 : 1.6);
+  ctx.stroke();
+
+  ctx.restore();
 }
 
 /**
@@ -1150,9 +1210,18 @@ export function drawQuizHeaderBadges(
     ctx.beginPath();
     ctx.roundRect(cx, y, cw, pillH, 10);
     ctx.fill();
+    if (opts.bgMode === 'style' && bg !== 'transparent') {
+      ctx.save();
+      ctx.clip();
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+      ctx.fillRect(cx + 4, y + 1, Math.max(0, cw - 8), 1.5);
+      ctx.restore();
+    }
     if (border) {
+      ctx.beginPath();
+      ctx.roundRect(cx, y, cw, pillH, 10);
       ctx.strokeStyle = border;
-      ctx.lineWidth = opts.bgMode === 'green' ? 2 : 1.5;
+      ctx.lineWidth = opts.bgMode === 'green' ? 2 : 1.4;
       ctx.stroke();
     }
     ctx.fillStyle = txt;

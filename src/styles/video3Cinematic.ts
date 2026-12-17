@@ -14,6 +14,7 @@ import {
   clamp,
   easeInCubic,
   easeOutCubic,
+  isSplitScreenActive,
   lerp,
   progress,
 } from '../utils/math';
@@ -205,7 +206,7 @@ export const renderVidCinematic: PureStyleRenderer = (
   if (!isGreen) {
     const barTargetH = Math.max(0, fy);
     const barH = lerp(0, barTargetH, enterP);
-    if (barH > 1) {
+    if (!isSplitScreenActive(custom) && barH > 1) {
       ctx.fillStyle = VID_CINEMATIC_CONFIG.colors.letterboxBar;
       ctx.fillRect(0, 0, W, barH);
       ctx.fillRect(0, H - barH, W, barH);

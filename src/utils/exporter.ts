@@ -3,7 +3,8 @@ import {
   computeGalleryLayout,
   computeGallerySchedule,
   getEffectiveGalleryItems,
-  getSceneEventTimes,
+  getSoundEvents,
+  getStyleSfxProfile,
   isFlyerStyleId,
   isGalleryActive,
   renderQuoteFrame,
@@ -16,7 +17,7 @@ import {
   ExportSettings,
   GalleryRuntimeMediaEntry,
   QuoteContent,
-  SfxSettings,
+  SoundSettings,
   StyleCustomization,
   TimelineConfig,
 } from '../types';
@@ -30,7 +31,10 @@ import {
   getRenderSize,
   getTargetBitrate,
   getTypingConfigForCustomization,
+  isSplitScreenActive,
   resolveBackgroundMode,
+  resolveSplitScreenRenderParams,
+  resolveSplitScreenSide,
   videoBoxToPixels,
 } from './math';
 import {
@@ -84,52 +88,59 @@ export function buildExportFileName(
   const styleId = resolveActiveStyleId(custom);
   const bg = resolveBackgroundMode(custom);
   const suffix = fileNameSuffix ? `-${fileNameSuffix}` : '';
+  const splitSeg = isSplitScreenActive(custom)
+    ? `-split-${resolveSplitScreenSide(custom)}`
+    : '';
   const creatureSeg = isFlyerStyleId(styleId)
     ? `-${resolveFlyerCreature(custom.flyerCreature)}`
     : '';
   if (isGalleryActive(custom)) {
     const pos = custom.position || 'center';
     const galSlug = styleId === 'gal_circle' ? 'circle' : styleId;
-    return `gallery-${galSlug}-${bg}-${pos}-${resolution}${suffix}.${ext}`;
+    return `gallery-${galSlug}-${bg}-${pos}${splitSeg}-${resolution}${suffix}.${ext}`;
   }
   if (mode === 'video') {
     const pos = custom.position || 'center';
-    return `video-${styleId}-${bg}-${pos}-${resolution}${suffix}.${ext}`;
+    return `video-${styleId}-${bg}-${pos}${splitSeg}-${resolution}${suffix}.${ext}`;
   }
   if (mode === 'image') {
     const pos = custom.position || 'center';
-    return `image-${styleId}-${bg}-${pos}-${resolution}${suffix}.${ext}`;
+    return `image-${styleId}-${bg}-${pos}${splitSeg}-${resolution}${suffix}.${ext}`;
   }
   if (mode === 'lowerthird') {
     const ltType = custom.ltType || 'name_role';
     const pos = custom.ltAnchor && custom.ltAnchor !== 'custom' ? custom.ltAnchor : (custom.position || 'bottom-right');
     return `lowerthird-${styleId}-${ltType}-${bg}-${pos}-${resolution}${suffix}.${ext}`;
   }
+  if (mode === 'history') {
+    const pos = custom.position || 'fullscreen';
+    return `history-${styleId}-${bg}-${pos}${splitSeg}-${resolution}${suffix}.${ext}`;
+  }
   if (mode === 'quiz') {
     const pos = custom.position || 'fullscreen';
-    return `quiz-${styleId}-${bg}-${pos}-${resolution}${suffix}.${ext}`;
+    return `quiz-${styleId}-${bg}-${pos}${splitSeg}-${resolution}${suffix}.${ext}`;
   }
   if (mode === 'stats') {
     const pos = custom.position || 'center';
-    return `stats-${styleId}-${bg}-${pos}-${resolution}${suffix}.${ext}`;
+    return `stats-${styleId}-${bg}-${pos}${splitSeg}-${resolution}${suffix}.${ext}`;
   }
   if (mode === 'branch') {
     const pos = custom.position || 'center';
-    return `branch-${styleId}${creatureSeg}-${bg}-${pos}-${resolution}${suffix}.${ext}`;
+    return `branch-${styleId}${creatureSeg}-${bg}-${pos}${splitSeg}-${resolution}${suffix}.${ext}`;
   }
   if (mode === 'points') {
     const pos = custom.position || 'center';
-    return `points-${styleId}${creatureSeg}-${bg}-${pos}-${resolution}${suffix}.${ext}`;
+    return `points-${styleId}${creatureSeg}-${bg}-${pos}${splitSeg}-${resolution}${suffix}.${ext}`;
   }
   if (mode === 'chat') {
     const pos = custom.position || 'center';
-    return `chat-${styleId}-${bg}-${pos}-${resolution}${suffix}.${ext}`;
+    return `chat-${styleId}-${bg}-${pos}${splitSeg}-${resolution}${suffix}.${ext}`;
   }
   if (mode === 'phrase') {
     const pos = custom.position || 'center';
-    return `phrase-${styleId}${creatureSeg}-${bg}-${pos}-${resolution}${suffix}.${ext}`;
+    return `phrase-${styleId}${creatureSeg}-${bg}-${pos}${splitSeg}-${resolution}${suffix}.${ext}`;
   }
-  return `quote-${styleId}-${bg}-${resolution}${suffix}.${ext}`;
+  return `quote-${styleId}-${bg}${splitSeg}-${resolution}${suffix}.${ext}`;
 }
 
 /**
@@ -223,78 +234,440 @@ export async function checkWebCodecsMp4Support(): Promise<boolean> {
   return cfg !== null;
 }
 
+export type Mp4AudioEncoderTier = 'native-aac' | 'wasm-aac' | 'native-opus';
+
+export interface EncodedAudioChunkItem {
+  data: Uint8Array;
+  type: 'key' | 'delta';
+  timestampUs: number;
+  durationUs: number;
+  meta?: EncodedAudioChunkMetadata;
+}
+
+export interface EncodedAudioTrackResult {
+  tier: Mp4AudioEncoderTier;
+  muxerCodec: 'aac' | 'opus';
+  sampleRate: number;
+  numberOfChannels: number;
+  chunks: EncodedAudioChunkItem[];
+}
+
+export interface AudioBufferLike {
+  length: number;
+  numberOfChannels: number;
+  sampleRate: number;
+  getChannelData: (channel: number) => Float32Array;
+}
+
+export interface AudioEncodingBackend {
+  probeNativeAac: (sampleRate: number, numberOfChannels: number) => Promise<AudioEncoderConfig | null>;
+  encodeNativeWebCodecs: (
+    renderedBuffer: AudioBufferLike,
+    config: AudioEncoderConfig,
+    shouldCancel: () => boolean
+  ) => Promise<EncodedAudioChunkItem[]>;
+  encodeWasmAac: (
+    renderedBuffer: AudioBufferLike,
+    sampleRate: number,
+    numberOfChannels: number,
+    shouldCancel: () => boolean
+  ) => Promise<EncodedAudioChunkItem[]>;
+  probeNativeOpus: (sampleRate: number, numberOfChannels: number) => Promise<AudioEncoderConfig | null>;
+}
+
 /**
- * Checks whether WebCodecs AAC AudioEncoder is supported (48 kHz stereo, 192 kbps).
+ * Normalizes encoded audio chunks so timestamps start cleanly at 0 µs and remain
+ * strictly non-negative and monotonically non-decreasing (required by mp4-muxer strict mode).
  */
-async function findSupportedAacConfig(
+export function normalizeEncodedAudioChunks(
+  chunks: readonly EncodedAudioChunkItem[]
+): EncodedAudioChunkItem[] {
+  if (chunks.length === 0) return [];
+  const firstTs = Number.isFinite(chunks[0].timestampUs) ? chunks[0].timestampUs : 0;
+  const offsetUs = firstTs !== 0 ? -firstTs : 0;
+  let lastTs = 0;
+
+  return chunks.map((chunk, idx) => {
+    const rawTs = Number.isFinite(chunk.timestampUs) ? chunk.timestampUs + offsetUs : lastTs;
+    const timestampUs = idx === 0 ? 0 : Math.max(lastTs, Math.round(rawTs));
+    lastTs = timestampUs;
+    const durationUs = Number.isFinite(chunk.durationUs) && chunk.durationUs >= 0
+      ? Math.round(chunk.durationUs)
+      : 0;
+    return {
+      ...chunk,
+      timestampUs,
+      durationUs,
+    };
+  });
+}
+
+/**
+ * Checks whether native WebCodecs AAC-LC AudioEncoder is supported (tries 192 kbps then 128 kbps).
+ */
+export async function findSupportedAacConfig(
   sampleRate: number,
   numberOfChannels: number
 ): Promise<AudioEncoderConfig | null> {
   if (typeof AudioEncoder === 'undefined' || typeof AudioData === 'undefined') {
     return null;
   }
-  const config: AudioEncoderConfig = {
-    codec: 'mp4a.40.2', // AAC-LC
-    sampleRate,
-    numberOfChannels,
-    bitrate: 192_000,
-  };
-  try {
-    const res = await AudioEncoder.isConfigSupported(config);
-    return res.supported ? config : null;
-  } catch {
-    return null;
+  const bitrates = [192_000, 128_000];
+  for (const bitrate of bitrates) {
+    const config: AudioEncoderConfig = {
+      codec: 'mp4a.40.2', // AAC-LC
+      sampleRate,
+      numberOfChannels,
+      bitrate,
+    };
+    try {
+      const res = await AudioEncoder.isConfigSupported(config);
+      if (res.supported) {
+        return res.config || config;
+      }
+    } catch {
+      // Try next candidate
+    }
   }
+  return null;
 }
 
 /**
- * Encodes an AudioBuffer (from OfflineAudioContext 48 kHz stereo mix) into AAC chunks via WebCodecs AudioEncoder.
+ * Checks whether native WebCodecs Opus AudioEncoder is supported (MP4 fallback tier).
  */
-async function encodeAudioBufferToAac(
-  renderedBuffer: AudioBuffer,
-  audioEncoder: AudioEncoder,
+export async function findSupportedOpusConfig(
   sampleRate: number,
-  numberOfChannels: number,
-  shouldCancel: () => boolean
-): Promise<void> {
-  const totalSamples = renderedBuffer.length;
-  const chunkSize = 4096;
-  const chCount = clamp(numberOfChannels, 1, 2);
-
-  for (let offset = 0; offset < totalSamples; offset += chunkSize) {
-    if (shouldCancel()) break;
-    const framesInChunk = Math.min(chunkSize, totalSamples - offset);
-    const planarData = new Float32Array(framesInChunk * chCount);
-
-    for (let ch = 0; ch < chCount; ch++) {
-      const srcChannel = renderedBuffer.getChannelData(
-        Math.min(ch, renderedBuffer.numberOfChannels - 1)
-      );
-      const dstOffset = ch * framesInChunk;
-      for (let i = 0; i < framesInChunk; i++) {
-        planarData[dstOffset + i] = clamp(srcChannel[offset + i], -1, 1);
+  numberOfChannels: number
+): Promise<AudioEncoderConfig | null> {
+  if (typeof AudioEncoder === 'undefined' || typeof AudioData === 'undefined') {
+    return null;
+  }
+  const bitrates = [128_000, 96_000];
+  for (const bitrate of bitrates) {
+    const config: AudioEncoderConfig = {
+      codec: 'opus',
+      sampleRate,
+      numberOfChannels,
+      bitrate,
+    };
+    try {
+      const res = await AudioEncoder.isConfigSupported(config);
+      if (res.supported) {
+        return res.config || config;
       }
+    } catch {
+      // Try next candidate
+    }
+  }
+  return null;
+}
+
+/**
+ * Encodes an AudioBuffer via native WebCodecs AudioEncoder and resolves with all collected raw chunks.
+ * Properly rejects if the async AudioEncoder error callback fires.
+ */
+async function encodeAudioBufferViaWebCodecs(
+  renderedBuffer: AudioBufferLike,
+  config: AudioEncoderConfig,
+  shouldCancel: () => boolean
+): Promise<EncodedAudioChunkItem[]> {
+  if (typeof AudioEncoder === 'undefined' || typeof AudioData === 'undefined') {
+    throw new Error('WebCodecs AudioEncoder is not available in this environment.');
+  }
+
+  const chunks: EncodedAudioChunkItem[] = [];
+  let asyncError: Error | null = null;
+
+  const audioEncoder = new AudioEncoder({
+    output: (chunk, meta) => {
+      const data = new Uint8Array(chunk.byteLength);
+      chunk.copyTo(data);
+      chunks.push({
+        data,
+        type: chunk.type,
+        timestampUs: chunk.timestamp,
+        durationUs: chunk.duration ?? 0,
+        meta,
+      });
+    },
+    error: (err) => {
+      asyncError = err instanceof Error ? err : new Error(String(err));
+    },
+  });
+
+  try {
+    audioEncoder.configure(config);
+    const sampleRate = config.sampleRate;
+    const chCount = clamp(config.numberOfChannels, 1, 2);
+    const totalSamples = renderedBuffer.length;
+    const chunkSize = 4096;
+
+    for (let offset = 0; offset < totalSamples; offset += chunkSize) {
+      if (shouldCancel()) break;
+      if (asyncError) throw asyncError;
+
+      const framesInChunk = Math.min(chunkSize, totalSamples - offset);
+      const planarData = new Float32Array(framesInChunk * chCount);
+
+      for (let ch = 0; ch < chCount; ch++) {
+        const srcChannel = renderedBuffer.getChannelData(
+          Math.min(ch, renderedBuffer.numberOfChannels - 1)
+        );
+        const dstOffset = ch * framesInChunk;
+        for (let i = 0; i < framesInChunk; i++) {
+          planarData[dstOffset + i] = clamp(srcChannel[offset + i], -1, 1);
+        }
+      }
+
+      const timestampUs = Math.round((offset / sampleRate) * 1_000_000);
+      const audioData = new AudioData({
+        format: 'f32-planar',
+        sampleRate,
+        numberOfFrames: framesInChunk,
+        numberOfChannels: chCount,
+        timestamp: timestampUs,
+        data: planarData,
+      });
+
+      try {
+        audioEncoder.encode(audioData);
+      } finally {
+        audioData.close();
+      }
+
+      while (audioEncoder.encodeQueueSize > 16 && !shouldCancel() && !asyncError) {
+        await new Promise((r) => setTimeout(r, 4));
+      }
+      if (asyncError) throw asyncError;
     }
 
-    const timestampUs = Math.round((offset / sampleRate) * 1_000_000);
-    const audioData = new AudioData({
-      format: 'f32-planar',
-      sampleRate,
-      numberOfFrames: framesInChunk,
-      numberOfChannels: chCount,
-      timestamp: timestampUs,
-      data: planarData,
-    });
-
-    audioEncoder.encode(audioData);
-    audioData.close();
-
-    while (audioEncoder.encodeQueueSize > 16 && !shouldCancel()) {
-      await new Promise((r) => setTimeout(r, 4));
+    if (!shouldCancel()) {
+      await audioEncoder.flush();
+    }
+    if (asyncError) throw asyncError;
+  } finally {
+    try {
+      if (audioEncoder.state !== 'closed') {
+        audioEncoder.close();
+      }
+    } catch {
+      // Ignore close errors
     }
   }
 
-  await audioEncoder.flush();
+  return normalizeEncodedAudioChunks(chunks);
+}
+
+/**
+ * Encodes an AudioBuffer into AAC-LC packets using the bundled WASM AAC encoder (@mediabunny/aac-encoder).
+ * Works reliably in browsers that omit native WebCodecs AAC support (e.g., Chromium/Linux or restricted builds).
+ */
+async function encodeAudioBufferViaWasmAac(
+  renderedBuffer: AudioBufferLike,
+  sampleRate: number,
+  numberOfChannels: number,
+  shouldCancel: () => boolean
+): Promise<EncodedAudioChunkItem[]> {
+  const [{ registerAacEncoder }, mb] = await Promise.all([
+    import('@mediabunny/aac-encoder'),
+    import('mediabunny'),
+  ]);
+  registerAacEncoder();
+
+  const chCount = clamp(numberOfChannels, 1, 2);
+  const target = new mb.BufferTarget();
+  const output = new mb.Output({
+    format: new mb.Mp4OutputFormat(),
+    target,
+  });
+  const source = new mb.AudioSampleSource({
+    codec: 'aac',
+    bitrate: 160_000,
+  });
+  output.addAudioTrack(source);
+  await output.start();
+
+  let finalized = false;
+  try {
+    const totalSamples = renderedBuffer.length;
+    const chunkSize = 4096;
+
+    for (let offset = 0; offset < totalSamples; offset += chunkSize) {
+      if (shouldCancel()) {
+        await output.cancel().catch(() => {});
+        return [];
+      }
+
+      const framesInChunk = Math.min(chunkSize, totalSamples - offset);
+      const interleaved = new Float32Array(framesInChunk * chCount);
+
+      for (let ch = 0; ch < chCount; ch++) {
+        const srcChannel = renderedBuffer.getChannelData(
+          Math.min(ch, renderedBuffer.numberOfChannels - 1)
+        );
+        for (let i = 0; i < framesInChunk; i++) {
+          interleaved[i * chCount + ch] = clamp(srcChannel[offset + i], -1, 1);
+        }
+      }
+
+      const sample = new mb.AudioSample({
+        data: interleaved,
+        format: 'f32',
+        numberOfChannels: chCount,
+        sampleRate,
+        timestamp: offset / sampleRate,
+      });
+
+      try {
+        await source.add(sample);
+      } finally {
+        sample.close();
+      }
+    }
+
+    if (shouldCancel()) {
+      await output.cancel().catch(() => {});
+      return [];
+    }
+
+    await output.finalize();
+    finalized = true;
+  } finally {
+    if (!finalized) {
+      await output.cancel().catch(() => {});
+    }
+  }
+
+  const mp4Buffer = target.buffer;
+  if (!mp4Buffer || mp4Buffer.byteLength === 0) {
+    throw new Error('WASM AAC encoder produced an empty output buffer.');
+  }
+
+  const input = new mb.Input({
+    formats: [mb.MP4],
+    source: new mb.BufferSource(mp4Buffer),
+  });
+  try {
+    const audioTrack = await input.getPrimaryAudioTrack();
+    if (!audioTrack) {
+      throw new Error('WASM AAC encoder output did not contain an audio track.');
+    }
+    const decoderConfig = await audioTrack.getDecoderConfig();
+    const sink = new mb.EncodedPacketSink(audioTrack);
+    const chunks: EncodedAudioChunkItem[] = [];
+    let isFirst = true;
+
+    for await (const packet of sink.packets()) {
+      if (shouldCancel()) return [];
+      chunks.push({
+        data: packet.data,
+        type: packet.type,
+        timestampUs: Math.round(packet.timestamp * 1_000_000),
+        durationUs: Math.round(packet.duration * 1_000_000),
+        meta: isFirst && decoderConfig ? { decoderConfig } : undefined,
+      });
+      isFirst = false;
+    }
+
+    return normalizeEncodedAudioChunks(chunks);
+  } finally {
+    input.dispose();
+  }
+}
+
+const DEFAULT_AUDIO_ENCODING_BACKEND: AudioEncodingBackend = {
+  probeNativeAac: findSupportedAacConfig,
+  encodeNativeWebCodecs: encodeAudioBufferViaWebCodecs,
+  encodeWasmAac: encodeAudioBufferViaWasmAac,
+  probeNativeOpus: findSupportedOpusConfig,
+};
+
+/**
+ * Encodes a mixed AudioBuffer through a resilient 3-tier pipeline:
+ * 1) Native WebCodecs AAC-LC (`mp4a.40.2`)
+ * 2) Bundled in-browser WASM AAC-LC (`@mediabunny/aac-encoder`)
+ * 3) Native WebCodecs Opus fallback (supported inside MP4)
+ */
+export async function encodeAudioMixWithFallback(params: {
+  renderedBuffer: AudioBufferLike;
+  sampleRate?: number;
+  numberOfChannels?: number;
+  shouldCancel?: () => boolean;
+  backend?: AudioEncodingBackend;
+}): Promise<EncodedAudioTrackResult | null> {
+  const {
+    renderedBuffer,
+    sampleRate = 48000,
+    numberOfChannels = 2,
+    shouldCancel = () => false,
+    backend = DEFAULT_AUDIO_ENCODING_BACKEND,
+  } = params;
+
+  // Tier 1: Native WebCodecs AAC-LC
+  try {
+    const nativeAacConfig = await backend.probeNativeAac(sampleRate, numberOfChannels);
+    if (nativeAacConfig && !shouldCancel()) {
+      const chunks = normalizeEncodedAudioChunks(
+        await backend.encodeNativeWebCodecs(renderedBuffer, nativeAacConfig, shouldCancel)
+      );
+      if (chunks.length > 0 && !shouldCancel()) {
+        return {
+          tier: 'native-aac',
+          muxerCodec: 'aac',
+          sampleRate,
+          numberOfChannels,
+          chunks,
+        };
+      }
+    }
+  } catch (err) {
+    console.warn('Native WebCodecs AAC encoding failed; falling back to WASM AAC encoder:', err);
+  }
+
+  if (shouldCancel()) return null;
+
+  // Tier 2: In-browser WASM AAC-LC encoder
+  try {
+    const chunks = normalizeEncodedAudioChunks(
+      await backend.encodeWasmAac(renderedBuffer, sampleRate, numberOfChannels, shouldCancel)
+    );
+    if (chunks.length > 0 && !shouldCancel()) {
+      return {
+        tier: 'wasm-aac',
+        muxerCodec: 'aac',
+        sampleRate,
+        numberOfChannels,
+        chunks,
+      };
+    }
+  } catch (err) {
+    console.warn('WASM AAC encoding failed; trying Opus fallback:', err);
+  }
+
+  if (shouldCancel()) return null;
+
+  // Tier 3: Native WebCodecs Opus inside MP4
+  try {
+    const opusConfig = await backend.probeNativeOpus(sampleRate, numberOfChannels);
+    if (opusConfig && !shouldCancel()) {
+      const chunks = normalizeEncodedAudioChunks(
+        await backend.encodeNativeWebCodecs(renderedBuffer, opusConfig, shouldCancel)
+      );
+      if (chunks.length > 0 && !shouldCancel()) {
+        return {
+          tier: 'native-opus',
+          muxerCodec: 'opus',
+          sampleRate,
+          numberOfChannels,
+          chunks,
+        };
+      }
+    }
+  } catch (err) {
+    console.warn('Native WebCodecs Opus encoding also failed:', err);
+  }
+
+  return null;
 }
 
 /**
@@ -305,7 +678,7 @@ export async function exportMp4Video(params: {
   timeline: TimelineConfig;
   custom: StyleCustomization;
   exportSettings: ExportSettings;
-  sfxSettings?: SfxSettings;
+  soundSettings?: SoundSettings;
   videoFile?: File | null;
   fileNameSuffix?: string;
   onProgress: (state: ExportProgressState) => void;
@@ -316,7 +689,7 @@ export async function exportMp4Video(params: {
     timeline,
     custom,
     exportSettings,
-    sfxSettings,
+    soundSettings,
     videoFile,
     fileNameSuffix,
     onProgress,
@@ -429,29 +802,35 @@ export async function exportMp4Video(params: {
       videoFile &&
       content.videoMeta?.hasAudio !== false &&
       (custom.videoAudioEnabled ?? true) &&
-      Math.abs(videoSpeed - 1) < 0.01 &&
       (custom.videoAudioVolume ?? 0.85) > 0.01
   );
   const cricketAudioEnabled = hasFlyerCricketAudio(custom);
   const hasAudioToExport = Boolean(
     exportSettings.audioFile ||
-      sfxSettings?.enabled ||
+      soundSettings?.enabled ||
       hasClipAudioToExport ||
       galleryAudioConfigs.length > 0 ||
       cricketAudioEnabled
   );
-  let audioConfig: AudioEncoderConfig | null = null;
+  let encodedAudio: EncodedAudioTrackResult | null = null;
   let audioSkippedNotice: string | undefined;
   const audioSampleRate = 48000;
   const audioChannels = 2;
 
-  if (hasAudioToExport) {
-    audioConfig = await findSupportedAacConfig(audioSampleRate, audioChannels);
-    if (!audioConfig) {
-      audioSkippedNotice =
-        'ملاحظة: متصفحك لا يدعم ترميز الصوت AAC داخل MP4، لذلك تم تصدير الفيديو بدون المسار الصوتي.';
-    }
+  // Create OffscreenCanvas (or fallback HTMLCanvasElement) at exact export pixel dimensions
+  const useOffscreen = typeof OffscreenCanvas !== 'undefined';
+  const renderCanvas = useOffscreen
+    ? new OffscreenCanvas(renderSize.width, renderSize.height)
+    : document.createElement('canvas');
+
+  if (!useOffscreen) {
+    (renderCanvas as HTMLCanvasElement).width = renderSize.width;
+    (renderCanvas as HTMLCanvasElement).height = renderSize.height;
   }
+
+  const ctx = renderCanvas.getContext('2d', { alpha: false }) as
+    | CanvasRenderingContext2D
+    | OffscreenCanvasRenderingContext2D;
 
   // 3. Try File System Access API (showSaveFilePicker) if available in top-level context; fallback to ArrayBufferTarget
   let writableStream: FileSystemWritableFileStream | null = null;
@@ -484,6 +863,103 @@ export async function exportMp4Video(params: {
     }
   }
 
+  // 4. Pre-flight offline audio mixing & tiered encoding (Native AAC -> WASM AAC-LC -> Opus)
+  // Done BEFORE creating the Muxer so the audio track codec & valid packets are 100% guaranteed.
+  if (hasAudioToExport && !abortSignal.cancelled) {
+    onProgress({
+      status: 'encoding-audio',
+      currentFrame: 0,
+      totalFrames,
+      percentage: 2,
+      estimatedRemainingSeconds: null,
+    });
+    try {
+      const audioClipSpans: Array<{ start: number; end: number }> = [];
+      if (hasClipAudioToExport) {
+        audioClipSpans.push({ start: vt.clipStart, end: vt.clipEnd });
+      }
+      for (const ga of galleryAudioConfigs) {
+        audioClipSpans.push({ start: ga.clipStartSec, end: ga.clipEndSec });
+      }
+      const soundEvents = getSoundEvents({
+        ctx,
+        content,
+        timeline,
+        custom,
+        size: renderSize,
+        hasVideoClipAudio: audioClipSpans.length > 0,
+        videoClipAudioSpans: audioClipSpans.length > 0 ? audioClipSpans : undefined,
+        intensity: soundSettings?.intensity,
+        totalDurationOverride: effectiveTimeline.total,
+      });
+      const soundProfile = getStyleSfxProfile(activeStyleId, mode, custom);
+      const mixedBuffer = await renderOfflineAudioMix({
+        targetDurationSec: exportDurationSec,
+        soundSettings,
+        soundProfile,
+        soundEvents,
+        musicFile: exportSettings.audioFile,
+        musicVolume: exportSettings.audioVolume,
+        seed: custom.seed,
+        flyerCricket: cricketAudioEnabled
+          ? {
+              enabled: true,
+              preset: resolveFlyerCricketPreset(custom.flyerCricketPreset),
+              volume: resolveFlyerCricketVolume(custom.flyerCricketVolume),
+            }
+          : undefined,
+        videoClipAudio:
+          !galleryActive && mode === 'video' && videoFile
+            ? {
+                file: videoFile,
+                hasAudio: content.videoMeta?.hasAudio,
+                enabled: custom.videoAudioEnabled ?? true,
+                speed: videoSpeed,
+                volume: custom.videoAudioVolume ?? 0.85,
+                trimIn: vt.trimIn,
+                trimOut: vt.trimOut,
+                clipStartSec: vt.clipStart,
+                clipEndSec: vt.clipEnd,
+                endBehavior: custom.videoEndBehavior || 'freeze',
+              }
+            : undefined,
+        galleryVideoAudios:
+          galleryAudioConfigs.length > 0 ? galleryAudioConfigs : undefined,
+      });
+
+      encodedAudio = await encodeAudioMixWithFallback({
+        renderedBuffer: mixedBuffer,
+        sampleRate: audioSampleRate,
+        numberOfChannels: audioChannels,
+        shouldCancel: () => abortSignal.cancelled,
+      });
+
+      if (!encodedAudio && !abortSignal.cancelled) {
+        audioSkippedNotice =
+          'تعذر ترميز المسار الصوتي داخل المتصفح، لذلك تم تصدير الفيديو بدون صوت.';
+      }
+    } catch (audioErr) {
+      console.warn('Failed to prepare/encode audio mix:', audioErr);
+      encodedAudio = null;
+      audioSkippedNotice =
+        'تعذر معالجة المسار الصوتي، لذلك تم تصدير الفيديو بدون صوت.';
+    }
+  }
+
+  if (abortSignal.cancelled) {
+    if (writableStream) {
+      await writableStream.abort().catch(() => {});
+    }
+    onProgress({
+      status: 'cancelled',
+      currentFrame: 0,
+      totalFrames,
+      percentage: 0,
+      estimatedRemainingSeconds: null,
+    });
+    return;
+  }
+
   const muxerTarget = writableStream
     ? new FileSystemWritableFileStreamTarget(writableStream)
     : new ArrayBufferTarget();
@@ -495,11 +971,11 @@ export async function exportMp4Video(params: {
       width: renderSize.width,
       height: renderSize.height,
     },
-    audio: audioConfig
+    audio: encodedAudio
       ? {
-          codec: 'aac',
-          sampleRate: audioSampleRate,
-          numberOfChannels: audioChannels,
+          codec: encodedAudio.muxerCodec,
+          sampleRate: encodedAudio.sampleRate,
+          numberOfChannels: encodedAudio.numberOfChannels,
         }
       : undefined,
     fastStart: writableStream ? false : 'in-memory',
@@ -518,33 +994,16 @@ export async function exportMp4Video(params: {
 
   videoEncoder.configure(videoEncoderConfig);
 
-  let audioEncoder: AudioEncoder | null = null;
-  if (audioConfig) {
-    audioEncoder = new AudioEncoder({
-      output: (chunk, meta) => {
-        muxer.addAudioChunk(chunk, meta);
-      },
-      error: (err) => {
-        console.warn('AudioEncoder error:', err);
-      },
-    });
-    audioEncoder.configure(audioConfig);
-  }
-
-  // Create OffscreenCanvas (or fallback HTMLCanvasElement) at exact export pixel dimensions
-  const useOffscreen = typeof OffscreenCanvas !== 'undefined';
-  const renderCanvas = useOffscreen
-    ? new OffscreenCanvas(renderSize.width, renderSize.height)
-    : document.createElement('canvas');
-
-  if (!useOffscreen) {
-    (renderCanvas as HTMLCanvasElement).width = renderSize.width;
-    (renderCanvas as HTMLCanvasElement).height = renderSize.height;
-  }
-
-  const ctx = renderCanvas.getContext('2d', { alpha: false }) as
-    | CanvasRenderingContext2D
-    | OffscreenCanvasRenderingContext2D;
+  let audioChunkCursor = 0;
+  const feedEncodedAudioUpTo = (limitTimestampUs: number) => {
+    if (!encodedAudio) return;
+    while (audioChunkCursor < encodedAudio.chunks.length) {
+      const ch = encodedAudio.chunks[audioChunkCursor];
+      if (ch.timestampUs > limitTimestampUs) break;
+      muxer.addAudioChunkRaw(ch.data, ch.type, ch.timestampUs, ch.durationUs, ch.meta);
+      audioChunkCursor++;
+    }
+  };
 
   const startTimePerf = performance.now();
   const frameDurationUs = Math.round((1 / fps) * 1_000_000);
@@ -566,12 +1025,16 @@ export async function exportMp4Video(params: {
 
   try {
     let activeContent = content;
+    const splitResolved = resolveSplitScreenRenderParams(custom, renderSize);
+    const decCustom = splitResolved.active ? splitResolved.panelCustom : custom;
+    const decSizeW = splitResolved.active ? splitResolved.panelSize.width : renderSize.width;
+    const decSizeH = splitResolved.active ? splitResolved.panelSize.height : renderSize.height;
     if (galleryActive && gallerySchedule) {
       const boxPx = videoBoxToPixels(
-        custom.videoBox,
-        renderSize.width,
-        renderSize.height,
-        Boolean(custom.videoAllowOutOfMargin)
+        decCustom.videoBox,
+        decSizeW,
+        decSizeH,
+        Boolean(decCustom.videoAllowOutOfMargin)
       );
       const galLayout = computeGalleryLayout({
         items: galleryItems,
@@ -579,11 +1042,11 @@ export async function exportMp4Video(params: {
         boxY: boxPx.boxY,
         boxWidth: boxPx.boxWidth,
         boxHeight: boxPx.boxHeight,
-        format: custom.format,
-        seed: custom.seed,
+        format: decCustom.format,
+        seed: decCustom.seed,
         styleId: resolveGalleryStyleId(activeStyleId),
-        floatIntensity: custom.galleryFloatIntensity ?? 1.0,
-        highlightEnabled: custom.galleryHighlightCurrent !== false,
+        floatIntensity: decCustom.galleryFloatIntensity ?? 1.0,
+        highlightEnabled: decCustom.galleryHighlightCurrent !== false,
       });
 
       const patchedMedia: Record<string, GalleryRuntimeMediaEntry> = {
@@ -629,10 +1092,10 @@ export async function exportMp4Video(params: {
       };
     } else if (mode === 'video' && videoFile) {
       const boxPx = videoBoxToPixels(
-        custom.videoBox,
-        renderSize.width,
-        renderSize.height,
-        Boolean(custom.videoAllowOutOfMargin)
+        decCustom.videoBox,
+        decSizeW,
+        decSizeH,
+        Boolean(decCustom.videoAllowOutOfMargin)
       );
       exportVideoDecoder = await createVideoExportDecoder({
         file: videoFile,
@@ -653,7 +1116,6 @@ export async function exportMp4Video(params: {
       if (abortSignal.cancelled) {
         try {
           videoEncoder.close();
-          if (audioEncoder && audioEncoder.state !== 'closed') audioEncoder.close();
           if (writableStream) await writableStream.abort();
         } catch {
           // Ignore close errors
@@ -714,6 +1176,9 @@ export async function exportMp4Video(params: {
       videoEncoder.encode(videoFrame, { keyFrame: isKeyFrame });
       videoFrame.close();
 
+      // Interleave pre-encoded audio chunks up to the current video frame timestamp
+      feedEncodedAudioUpTo(timestampUs);
+
       while (videoEncoder.encodeQueueSize > 8 && !abortSignal.cancelled) {
         await new Promise((r) => setTimeout(r, 4));
       }
@@ -737,63 +1202,6 @@ export async function exportMp4Video(params: {
       }
     }
 
-    // Encode optional audio track (OfflineAudioContext 48 kHz stereo mix of SFX + Music + Clip Audio)
-    if (hasAudioToExport && audioEncoder && !abortSignal.cancelled) {
-      onProgress({
-        status: 'encoding-audio',
-        currentFrame: totalFrames,
-        totalFrames,
-        percentage: 98,
-        estimatedRemainingSeconds: 1,
-        audioSkippedNotice,
-      });
-      try {
-        const eventTimes = getSceneEventTimes(ctx, activeContent, timeline, custom, renderSize);
-        const mixedBuffer = await renderOfflineAudioMix({
-          targetDurationSec: exportDurationSec,
-          sfxSettings,
-          eventTimes,
-          musicFile: exportSettings.audioFile,
-          musicVolume: exportSettings.audioVolume,
-          seed: custom.seed,
-          flyerCricket: cricketAudioEnabled
-            ? {
-                enabled: true,
-                preset: resolveFlyerCricketPreset(custom.flyerCricketPreset),
-                volume: resolveFlyerCricketVolume(custom.flyerCricketVolume),
-              }
-            : undefined,
-          videoClipAudio:
-            !galleryActive && mode === 'video' && videoFile
-              ? {
-                  file: videoFile,
-                  hasAudio: content.videoMeta?.hasAudio,
-                  enabled: custom.videoAudioEnabled ?? true,
-                  speed: videoSpeed,
-                  volume: custom.videoAudioVolume ?? 0.85,
-                  trimIn: vt.trimIn,
-                  trimOut: vt.trimOut,
-                  clipStartSec: vt.clipStart,
-                  clipEndSec: vt.clipEnd,
-                  endBehavior: custom.videoEndBehavior || 'freeze',
-                }
-              : undefined,
-          galleryVideoAudios:
-            galleryAudioConfigs.length > 0 ? galleryAudioConfigs : undefined,
-        });
-        await encodeAudioBufferToAac(
-          mixedBuffer,
-          audioEncoder,
-          audioSampleRate,
-          audioChannels,
-          () => abortSignal.cancelled
-        );
-      } catch (audioErr) {
-        console.warn('Failed to render/encode audio mix:', audioErr);
-        audioSkippedNotice = 'تعذر معالجة المسار الصوتي، تم تصدير الفيديو بدون صوت.';
-      }
-    }
-
     onProgress({
       status: 'finalizing',
       currentFrame: totalFrames,
@@ -805,9 +1213,9 @@ export async function exportMp4Video(params: {
 
     await videoEncoder.flush();
     videoEncoder.close();
-    if (audioEncoder && audioEncoder.state !== 'closed') {
-      audioEncoder.close();
-    }
+
+    // Flush any trailing pre-encoded audio chunks into the muxer
+    feedEncodedAudioUpTo(Number.POSITIVE_INFINITY);
 
     muxer.finalize();
 
@@ -836,10 +1244,9 @@ export async function exportMp4Video(params: {
   } catch (err: unknown) {
     try {
       if (videoEncoder.state !== 'closed') videoEncoder.close();
-      if (audioEncoder && audioEncoder.state !== 'closed') audioEncoder.close();
       if (writableStream) await writableStream.abort();
     } catch {
-      // Ignore cleanup errors
+      // Ignore close errors
     }
     const rawMsg = err instanceof Error ? err.message : String(err);
     const friendlyMsg = /decoding error/i.test(rawMsg)
@@ -958,12 +1365,16 @@ export async function exportWebMFallback(params: {
   let activeContent = content;
 
   try {
+    const splitResolvedWebm = resolveSplitScreenRenderParams(custom, renderSize);
+    const decCustomWebm = splitResolvedWebm.active ? splitResolvedWebm.panelCustom : custom;
+    const decSizeWebmW = splitResolvedWebm.active ? splitResolvedWebm.panelSize.width : renderSize.width;
+    const decSizeWebmH = splitResolvedWebm.active ? splitResolvedWebm.panelSize.height : renderSize.height;
     if (galleryActive && gallerySchedule) {
       const boxPx = videoBoxToPixels(
-        custom.videoBox,
-        renderSize.width,
-        renderSize.height,
-        Boolean(custom.videoAllowOutOfMargin)
+        decCustomWebm.videoBox,
+        decSizeWebmW,
+        decSizeWebmH,
+        Boolean(decCustomWebm.videoAllowOutOfMargin)
       );
       const galLayout = computeGalleryLayout({
         items: galleryItems,
@@ -971,11 +1382,11 @@ export async function exportWebMFallback(params: {
         boxY: boxPx.boxY,
         boxWidth: boxPx.boxWidth,
         boxHeight: boxPx.boxHeight,
-        format: custom.format,
-        seed: custom.seed,
+        format: decCustomWebm.format,
+        seed: decCustomWebm.seed,
         styleId: resolveGalleryStyleId(activeStyleId),
-        floatIntensity: custom.galleryFloatIntensity ?? 1.0,
-        highlightEnabled: custom.galleryHighlightCurrent !== false,
+        floatIntensity: decCustomWebm.galleryFloatIntensity ?? 1.0,
+        highlightEnabled: decCustomWebm.galleryHighlightCurrent !== false,
       });
       const patchedMedia: Record<string, GalleryRuntimeMediaEntry> = {
         ...(content.galleryMedia || {}),
@@ -1014,10 +1425,10 @@ export async function exportWebMFallback(params: {
       activeContent = { ...content, galleryMedia: patchedMedia };
     } else if (mode === 'video' && videoFile) {
       const boxPx = videoBoxToPixels(
-        custom.videoBox,
-        renderSize.width,
-        renderSize.height,
-        Boolean(custom.videoAllowOutOfMargin)
+        decCustomWebm.videoBox,
+        decSizeWebmW,
+        decSizeWebmH,
+        Boolean(decCustomWebm.videoAllowOutOfMargin)
       );
       exportVideoDecoder = await createVideoExportDecoder({
         file: videoFile,
@@ -1164,6 +1575,7 @@ export async function exportStillPng(params: {
           mode === 'points' ||
           mode === 'branch' ||
           mode === 'stats' ||
+          mode === 'history' ||
           isGalleryActive(custom)
         ? Math.max(effective.enter + 0.2, effective.exitStart - 0.35)
         : effective.enter + effective.hold * 0.5;

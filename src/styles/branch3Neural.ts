@@ -419,8 +419,7 @@ export function getBrNeuralEventTimes(
     timeline,
     custom,
     size,
-    BR_NEURAL_LAYOUT_OPTS,
-    'chime'
+    BR_NEURAL_LAYOUT_OPTS
   );
 }
 

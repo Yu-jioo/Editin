@@ -1,4 +1,4 @@
-import { CropState, ImageFitMode, ResolvedTextDirection, TimelineStyleTheme } from '../types';
+import { CropState, ImageFitMode, QuizStyleId, ResolvedTextDirection, TimelineStyleTheme } from '../types';
 import { clamp, hexToRgba, isRgbPixelGreenHue, lerp, mixHexColor } from './math';
 import { combineSeed, mulberry32 } from './random';
 import { applyStudioCanvasTextProps, drawBidiWord, parseKeywordMarkup } from './textLayout';
@@ -472,6 +472,172 @@ export function getCachedParchmentCanvas(
     burn.addColorStop(1, 'rgba(14, 6, 1, 0.82)');
     ctx.fillStyle = burn;
     ctx.fillRect(0, 0, w, h);
+  });
+}
+
+/**
+ * Generates and caches a crisp aged papyrus / historical parchment texture for hist_scroll.
+ */
+export function getCachedHistoryParchmentCanvas(
+  baseWidth: number,
+  baseHeight: number,
+  seed: number,
+  isSheetCard: boolean = false
+): HTMLCanvasElement {
+  const w = Math.max(240, Math.round(baseWidth * 0.5));
+  const h = Math.max(180, Math.round(baseHeight * 0.5));
+  const key = `hist-parchment-v1|${w}x${h}|${seed}|sheet=${isSheetCard ? 1 : 0}`;
+
+  return getOrGenerateCachedCanvas(key, w, h, (ctx) => {
+    const cx = w * 0.5;
+    const cy = h * 0.46;
+    const rad = ctx.createRadialGradient(
+      cx,
+      cy,
+      w * 0.05,
+      w * 0.5,
+      h * 0.5,
+      Math.max(w, h) * 0.78
+    );
+    rad.addColorStop(0, '#FBF1DA');
+    rad.addColorStop(0.52, '#EFE0BC');
+    rad.addColorStop(0.84, '#DFC48F');
+    rad.addColorStop(1, isSheetCard ? '#CFAF74' : '#B79056');
+    ctx.fillStyle = rad;
+    ctx.fillRect(0, 0, w, h);
+
+    const rng = mulberry32(combineSeed(seed, 4209));
+    // Papyrus criss-cross reed fibers
+    ctx.save();
+    for (let i = 0; i < 95; i++) {
+      const horiz = rng() > 0.38;
+      ctx.strokeStyle =
+        rng() > 0.5
+          ? `rgba(122, 82, 34, ${(0.03 + rng() * 0.045).toFixed(3)})`
+          : `rgba(255, 248, 232, ${(0.05 + rng() * 0.06).toFixed(3)})`;
+      ctx.lineWidth = 0.8 + rng() * 1.4;
+      ctx.beginPath();
+      if (horiz) {
+        const y = rng() * h;
+        const x0 = rng() * w * 0.35;
+        const x1 = x0 + w * (0.28 + rng() * 0.65);
+        ctx.moveTo(x0, y);
+        ctx.bezierCurveTo(
+          x0 + (x1 - x0) * 0.35,
+          y + (rng() - 0.5) * 4,
+          x0 + (x1 - x0) * 0.7,
+          y + (rng() - 0.5) * 4,
+          Math.min(w, x1),
+          y + (rng() - 0.5) * 3
+        );
+      } else {
+        const x = rng() * w;
+        const y0 = rng() * h * 0.35;
+        const y1 = y0 + h * (0.28 + rng() * 0.65);
+        ctx.moveTo(x, y0);
+        ctx.lineTo(x + (rng() - 0.5) * 4, Math.min(h, y1));
+      }
+      ctx.stroke();
+    }
+
+    // Gentle tea/age stains
+    for (let i = 0; i < 14; i++) {
+      const sx = rng() * w;
+      const sy = rng() * h;
+      const sr = (0.07 + rng() * 0.16) * Math.min(w, h);
+      const stain = ctx.createRadialGradient(sx, sy, sr * 0.1, sx, sy, sr);
+      stain.addColorStop(0, 'rgba(120, 74, 28, 0.07)');
+      stain.addColorStop(1, 'rgba(120, 74, 28, 0)');
+      ctx.fillStyle = stain;
+      ctx.beginPath();
+      ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    if (!isSheetCard) {
+      // Soft aged burn at the outer corners
+      const burn = ctx.createRadialGradient(
+        cx,
+        cy,
+        Math.min(w, h) * 0.36,
+        w * 0.5,
+        h * 0.5,
+        Math.max(w, h) * 0.72
+      );
+      burn.addColorStop(0, 'rgba(72, 40, 12, 0)');
+      burn.addColorStop(0.76, 'rgba(72, 40, 12, 0.14)');
+      burn.addColorStop(1, 'rgba(42, 20, 4, 0.42)');
+      ctx.fillStyle = burn;
+      ctx.fillRect(0, 0, w, h);
+    }
+  });
+}
+
+/**
+ * Generates and caches faint topographic contour lines on a soft dusk terrain gradient for hist_path.
+ */
+export function getCachedHistoryContourCanvas(
+  baseWidth: number,
+  baseHeight: number,
+  seed: number,
+  darkTheme: boolean = false
+): HTMLCanvasElement {
+  const w = Math.max(240, Math.round(baseWidth * 0.5));
+  const h = Math.max(180, Math.round(baseHeight * 0.5));
+  const key = `hist-contour-v1|${w}x${h}|${seed}|dark=${darkTheme ? 1 : 0}`;
+
+  return getOrGenerateCachedCanvas(key, w, h, (ctx) => {
+    const grad = ctx.createLinearGradient(0, 0, w, h);
+    if (darkTheme) {
+      grad.addColorStop(0, '#090D16');
+      grad.addColorStop(0.55, '#0F172A');
+      grad.addColorStop(1, '#1A1328');
+    } else {
+      // Soft dusk warm cream -> misty lavender sky
+      grad.addColorStop(0, '#F5EFE6');
+      grad.addColorStop(0.52, '#EAE4EE');
+      grad.addColorStop(1, '#DFD8E8');
+    }
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+
+    const rng = mulberry32(combineSeed(seed, 5317));
+    const centers = [
+      { cx: w * (0.2 + rng() * 0.16), cy: h * (0.25 + rng() * 0.16) },
+      { cx: w * (0.7 + rng() * 0.16), cy: h * (0.68 + rng() * 0.16) },
+      { cx: w * (0.48 + rng() * 0.1), cy: h * (0.46 + rng() * 0.1) },
+    ];
+
+    ctx.save();
+    ctx.lineWidth = 1;
+    for (let ci = 0; ci < centers.length; ci++) {
+      const c = centers[ci];
+      const rings = 7;
+      for (let r = 1; r <= rings; r++) {
+        const radX = r * Math.min(w, h) * 0.085;
+        const radY = r * Math.min(w, h) * 0.062;
+        ctx.strokeStyle = darkTheme
+          ? `rgba(148, 163, 184, ${(0.065 - r * 0.005).toFixed(3)})`
+          : `rgba(100, 88, 118, ${(0.095 - r * 0.008).toFixed(3)})`;
+        ctx.beginPath();
+        const steps = 36;
+        for (let s = 0; s <= steps; s++) {
+          const ang = (s / steps) * Math.PI * 2;
+          const wobble =
+            1 +
+            0.09 * Math.sin(ang * 3 + ci * 1.3 + r * 0.4) +
+            0.05 * Math.cos(ang * 5 - ci * 0.9);
+          const px = c.cx + Math.cos(ang) * radX * wobble;
+          const py = c.cy + Math.sin(ang) * radY * wobble;
+          if (s === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
   });
 }
 
@@ -1209,56 +1375,6 @@ export function getCachedTypewriterPaperSheet(
 // ============================================================================
 
 /**
- * pts_clean: Deep navy gradient #0B0F1A -> #141B2D with a faint grid.
- */
-export function getCachedPtsCleanBackdrop(
-  baseWidth: number,
-  baseHeight: number,
-  accentHex: string = '#4C8DFF'
-): HTMLCanvasElement {
-  const w = Math.round(baseWidth * 0.5);
-  const h = Math.round(baseHeight * 0.5);
-  const key = `pts-clean-bg|${w}x${h}|${accentHex}`;
-
-  return getOrGenerateCachedCanvas(key, w, h, (ctx) => {
-    const grad = ctx.createLinearGradient(0, 0, w, h);
-    grad.addColorStop(0, '#0B0F1A');
-    grad.addColorStop(1, '#141B2D');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, w, h);
-
-    // Subtle radial ambient glow
-    const glow = ctx.createRadialGradient(
-      w * 0.5,
-      h * 0.45,
-      w * 0.05,
-      w * 0.5,
-      h * 0.5,
-      Math.max(w, h) * 0.65
-    );
-    glow.addColorStop(0, hexToRgba(accentHex, 0.1));
-    glow.addColorStop(1, 'rgba(11, 15, 26, 0)');
-    ctx.fillStyle = glow;
-    ctx.fillRect(0, 0, w, h);
-
-    // Faint grid
-    const step = 32;
-    ctx.strokeStyle = 'rgba(242, 245, 250, 0.038)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    for (let x = step; x < w; x += step) {
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, h);
-    }
-    for (let y = step; y < h; y += step) {
-      ctx.moveTo(0, y);
-      ctx.lineTo(w, y);
-    }
-    ctx.stroke();
-  });
-}
-
-/**
  * pts_cards: Soft light gradient #EEF1F7 -> #E2E7F2.
  */
 export function getCachedPtsCardsBackdrop(
@@ -1347,9 +1463,12 @@ export function getCachedChecklistPaperSheet(
 
 /**
  * pts_timeline:
- * - 'dark': Luxury dark #070B14 -> #0E1526 with dual ambient glows and subtle architectural micro-grid.
- * - 'light': Calm snow-white gradient (#FFFFFF -> #F8FAFC -> #F1F5F9) with soft pastel accent halo and delicate micro-grid.
- * - 'purple': Slightly dark cinematic velvet purple (#0D0718 -> #160B2A -> #1E1038) with soft amethyst glow & vignette.
+ * - 'dark': Luxury midnight #070B14 -> #0D1324 with volumetric cyan/indigo glows, soft light shaft & vignette.
+ * - 'purple': Deep cinematic velvet purple (#0D0718 -> #160B2A -> #1E1038) with orchid nebula glow & vignette.
+ * - 'light': Calm snow-white gradient (#FFFFFF -> #F8FAFC -> #EFF6FF) with soft pastel halos & delicate grid.
+ * - 'emerald': Abyssal emerald-obsidian (#041411 -> #08231D -> #0B2D24) with mint/teal volumetric glows.
+ * - 'amber': Obsidian espresso-gold (#120B07 -> #1D110A -> #27170C) with warm amber/coral studio lighting.
+ * - 'ocean': Deep abyssal ocean (#040E1F -> #081C38 -> #0C284D) with bioluminescent azure/teal depth glow.
  */
 export function getCachedPtsTimelineBackdrop(
   baseWidth: number,
@@ -1359,198 +1478,152 @@ export function getCachedPtsTimelineBackdrop(
 ): HTMLCanvasElement {
   const w = Math.round(baseWidth * 0.5);
   const h = Math.round(baseHeight * 0.5);
-  const key = `pts-timeline-bg-v4|${w}x${h}|${accentHex}|${theme}`;
+  const key = `pts-timeline-bg-v6|${w}x${h}|${accentHex}|${theme}`;
 
   return getOrGenerateCachedCanvas(key, w, h, (ctx) => {
-    if (theme === 'purple') {
-      const baseGrad = ctx.createLinearGradient(0, 0, w, h);
-      baseGrad.addColorStop(0, '#0D0718');
-      baseGrad.addColorStop(0.5, '#160B2A');
-      baseGrad.addColorStop(1, '#1E1038');
-      ctx.fillStyle = baseGrad;
-      ctx.fillRect(0, 0, w, h);
+    const isLight = theme === 'light';
 
-      // Soft upper-left orchid-violet nebula glow
-      const glow1 = ctx.createRadialGradient(
-        w * 0.28,
-        h * 0.34,
-        w * 0.03,
-        w * 0.28,
-        h * 0.34,
-        Math.max(w, h) * 0.6
-      );
-      glow1.addColorStop(0, hexToRgba(accentHex, 0.22));
-      glow1.addColorStop(0.45, 'rgba(168, 85, 247, 0.10)');
-      glow1.addColorStop(1, 'rgba(13, 7, 24, 0)');
-      ctx.fillStyle = glow1;
-      ctx.fillRect(0, 0, w, h);
-
-      // Deep royal amethyst lower-right cinema glow
-      const glow2 = ctx.createRadialGradient(
-        w * 0.74,
-        h * 0.66,
-        w * 0.03,
-        w * 0.74,
-        h * 0.66,
-        Math.max(w, h) * 0.62
-      );
-      glow2.addColorStop(0, 'rgba(124, 58, 237, 0.24)');
-      glow2.addColorStop(0.55, 'rgba(91, 33, 182, 0.09)');
-      glow2.addColorStop(1, 'rgba(13, 7, 24, 0)');
-      ctx.fillStyle = glow2;
-      ctx.fillRect(0, 0, w, h);
-
-      // Subtle warm-lavender mid-frame cinema haze
-      const midGlow = ctx.createRadialGradient(
-        w * 0.5,
-        h * 0.5,
-        w * 0.02,
-        w * 0.5,
-        h * 0.5,
-        Math.max(w, h) * 0.48
-      );
-      midGlow.addColorStop(0, 'rgba(192, 132, 252, 0.065)');
-      midGlow.addColorStop(1, 'rgba(13, 7, 24, 0)');
-      ctx.fillStyle = midGlow;
-      ctx.fillRect(0, 0, w, h);
-
-      // Subtle lavender-tinted architectural micro-grid + intersection dots
-      const step = 36;
-      ctx.strokeStyle = 'rgba(221, 214, 254, 0.032)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      for (let x = step; x < w; x += step) {
-        ctx.moveTo(x, 0);
-        ctx.lineTo(x, h);
+    const themeSpecs: Record<
+      TimelineStyleTheme,
+      {
+        stops: [string, string, string];
+        glow1Alpha: number;
+        glow2Color: string;
+        midColor: string;
+        beamColor: string;
+        gridStroke: string;
+        crossColor: string;
+        vignetteEdge: string;
       }
-      for (let y = step; y < h; y += step) {
-        ctx.moveTo(0, y);
-        ctx.lineTo(w, y);
-      }
-      ctx.stroke();
+    > = {
+      dark: {
+        stops: ['#080C15', '#0D1424', '#121C32'],
+        glow1Alpha: 0.14,
+        glow2Color: 'rgba(59, 130, 246, 0.11)',
+        midColor: 'rgba(148, 163, 184, 0.035)',
+        beamColor: 'rgba(226, 232, 240, 0.035)',
+        gridStroke: 'rgba(226, 232, 240, 0.026)',
+        crossColor: hexToRgba(accentHex, 0.12),
+        vignetteEdge: 'rgba(3, 6, 12, 0.56)',
+      },
+      purple: {
+        stops: ['#0D0916', '#150F24', '#1C1430'],
+        glow1Alpha: 0.16,
+        glow2Color: 'rgba(139, 92, 246, 0.13)',
+        midColor: 'rgba(192, 132, 252, 0.045)',
+        beamColor: 'rgba(233, 213, 255, 0.035)',
+        gridStroke: 'rgba(233, 213, 255, 0.026)',
+        crossColor: 'rgba(192, 132, 252, 0.12)',
+        vignetteEdge: 'rgba(6, 4, 12, 0.58)',
+      },
+      light: {
+        stops: ['#FFFFFF', '#F8FAFC', '#F1F5F9'],
+        glow1Alpha: 0.08,
+        glow2Color: 'rgba(59, 130, 246, 0.055)',
+        midColor: 'rgba(241, 245, 249, 0.35)',
+        beamColor: 'rgba(255, 255, 255, 0.55)',
+        gridStroke: 'rgba(15, 23, 42, 0.028)',
+        crossColor: 'rgba(30, 64, 175, 0.10)',
+        vignetteEdge: 'rgba(203, 213, 225, 0.24)',
+      },
+      emerald: {
+        stops: ['#051310', '#091F1A', '#0D2A23'],
+        glow1Alpha: 0.15,
+        glow2Color: 'rgba(16, 185, 129, 0.12)',
+        midColor: 'rgba(52, 211, 153, 0.04)',
+        beamColor: 'rgba(209, 250, 229, 0.035)',
+        gridStroke: 'rgba(209, 250, 229, 0.025)',
+        crossColor: 'rgba(52, 211, 153, 0.12)',
+        vignetteEdge: 'rgba(2, 10, 8, 0.58)',
+      },
+      amber: {
+        stops: ['#110C09', '#1A120D', '#241911'],
+        glow1Alpha: 0.15,
+        glow2Color: 'rgba(217, 119, 6, 0.13)',
+        midColor: 'rgba(229, 169, 82, 0.04)',
+        beamColor: 'rgba(254, 243, 199, 0.032)',
+        gridStroke: 'rgba(254, 243, 199, 0.024)',
+        crossColor: 'rgba(229, 169, 82, 0.12)',
+        vignetteEdge: 'rgba(8, 5, 3, 0.58)',
+      },
+      ocean: {
+        stops: ['#06101C', '#0A1A2E', '#0F2540'],
+        glow1Alpha: 0.16,
+        glow2Color: 'rgba(14, 165, 233, 0.13)',
+        midColor: 'rgba(56, 189, 248, 0.045)',
+        beamColor: 'rgba(224, 242, 254, 0.035)',
+        gridStroke: 'rgba(224, 242, 254, 0.026)',
+        crossColor: 'rgba(56, 189, 248, 0.12)',
+        vignetteEdge: 'rgba(3, 8, 16, 0.58)',
+      },
+    };
 
-      ctx.fillStyle = 'rgba(192, 132, 252, 0.12)';
-      for (let x = step; x < w; x += step * 2) {
-        for (let y = step; y < h; y += step * 2) {
-          ctx.fillRect(x - 1, y - 1, 2, 2);
-        }
-      }
+    const spec = themeSpecs[theme] || themeSpecs.light;
 
-      // Soft cinema vignette framing the edges
-      const vignette = ctx.createRadialGradient(
-        w * 0.5,
-        h * 0.5,
-        Math.min(w, h) * 0.26,
-        w * 0.5,
-        h * 0.5,
-        Math.max(w, h) * 0.78
-      );
-      vignette.addColorStop(0, 'rgba(5, 2, 12, 0)');
-      vignette.addColorStop(0.65, 'rgba(5, 2, 12, 0.18)');
-      vignette.addColorStop(1, 'rgba(5, 2, 12, 0.56)');
-      ctx.fillStyle = vignette;
-      ctx.fillRect(0, 0, w, h);
-      return;
-    }
-
-    if (theme === 'light') {
-      const baseGrad = ctx.createLinearGradient(0, 0, w, h);
-      baseGrad.addColorStop(0, '#FFFFFF');
-      baseGrad.addColorStop(0.52, '#F8FAFC');
-      baseGrad.addColorStop(1, '#F1F5F9');
-      ctx.fillStyle = baseGrad;
-      ctx.fillRect(0, 0, w, h);
-
-      const glow1 = ctx.createRadialGradient(
-        w * 0.32,
-        h * 0.36,
-        w * 0.03,
-        w * 0.32,
-        h * 0.36,
-        Math.max(w, h) * 0.62
-      );
-      glow1.addColorStop(0, hexToRgba(accentHex, 0.16));
-      glow1.addColorStop(0.55, hexToRgba(accentHex, 0.06));
-      glow1.addColorStop(1, 'rgba(255, 255, 255, 0)');
-      ctx.fillStyle = glow1;
-      ctx.fillRect(0, 0, w, h);
-
-      const glow2 = ctx.createRadialGradient(
-        w * 0.72,
-        h * 0.64,
-        w * 0.03,
-        w * 0.72,
-        h * 0.64,
-        Math.max(w, h) * 0.58
-      );
-      glow2.addColorStop(0, 'rgba(124, 92, 255, 0.10)');
-      glow2.addColorStop(0.55, 'rgba(124, 92, 255, 0.035)');
-      glow2.addColorStop(1, 'rgba(255, 255, 255, 0)');
-      ctx.fillStyle = glow2;
-      ctx.fillRect(0, 0, w, h);
-
-      // Subtle architectural micro-grid + intersection dots for calm white theme
-      const step = 36;
-      ctx.strokeStyle = 'rgba(15, 23, 42, 0.032)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      for (let x = step; x < w; x += step) {
-        ctx.moveTo(x, 0);
-        ctx.lineTo(x, h);
-      }
-      for (let y = step; y < h; y += step) {
-        ctx.moveTo(0, y);
-        ctx.lineTo(w, y);
-      }
-      ctx.stroke();
-
-      ctx.fillStyle = hexToRgba(accentHex, 0.16);
-      for (let x = step; x < w; x += step * 2) {
-        for (let y = step; y < h; y += step * 2) {
-          ctx.fillRect(x - 1, y - 1, 2, 2);
-        }
-      }
-      return;
-    }
-
+    // 1. Rich multi-stop diagonal canvas gradient
     const baseGrad = ctx.createLinearGradient(0, 0, w, h);
-    baseGrad.addColorStop(0, '#070B14');
-    baseGrad.addColorStop(0.5, '#0A0F1D');
-    baseGrad.addColorStop(1, '#0D1324');
+    baseGrad.addColorStop(0, spec.stops[0]);
+    baseGrad.addColorStop(0.52, spec.stops[1]);
+    baseGrad.addColorStop(1, spec.stops[2]);
     ctx.fillStyle = baseGrad;
     ctx.fillRect(0, 0, w, h);
 
+    // 2. Volumetric Glow 1 (upper-left primary accent bloom)
     const glow1 = ctx.createRadialGradient(
-      w * 0.32,
-      h * 0.38,
-      w * 0.03,
-      w * 0.32,
-      h * 0.38,
-      Math.max(w, h) * 0.58
+      w * 0.28,
+      h * 0.34,
+      w * 0.02,
+      w * 0.28,
+      h * 0.34,
+      Math.max(w, h) * 0.62
     );
-    glow1.addColorStop(0, hexToRgba(accentHex, 0.19));
-    glow1.addColorStop(0.55, hexToRgba(accentHex, 0.06));
-    glow1.addColorStop(1, 'rgba(7, 11, 20, 0)');
+    glow1.addColorStop(0, hexToRgba(accentHex, spec.glow1Alpha));
+    glow1.addColorStop(0.45, hexToRgba(accentHex, spec.glow1Alpha * 0.42));
+    glow1.addColorStop(1, 'rgba(0, 0, 0, 0)');
     ctx.fillStyle = glow1;
     ctx.fillRect(0, 0, w, h);
 
+    // 3. Volumetric Glow 2 (lower-right harmonic accent bloom)
     const glow2 = ctx.createRadialGradient(
-      w * 0.7,
-      h * 0.62,
-      w * 0.03,
-      w * 0.7,
-      h * 0.62,
-      Math.max(w, h) * 0.58
+      w * 0.74,
+      h * 0.66,
+      w * 0.02,
+      w * 0.74,
+      h * 0.66,
+      Math.max(w, h) * 0.62
     );
-    glow2.addColorStop(0, 'rgba(124, 92, 255, 0.18)');
-    glow2.addColorStop(0.55, 'rgba(124, 92, 255, 0.05)');
-    glow2.addColorStop(1, 'rgba(7, 11, 20, 0)');
+    glow2.addColorStop(0, spec.glow2Color);
+    glow2.addColorStop(0.55, isLight ? 'rgba(30, 64, 175, 0.025)' : 'rgba(0, 0, 0, 0)');
+    glow2.addColorStop(1, 'rgba(0, 0, 0, 0)');
     ctx.fillStyle = glow2;
     ctx.fillRect(0, 0, w, h);
 
-    // Subtle luxury architectural grid + intersection dots
+    // 4. Center atmospheric haze
+    const midGlow = ctx.createRadialGradient(
+      w * 0.5,
+      h * 0.5,
+      w * 0.01,
+      w * 0.5,
+      h * 0.5,
+      Math.max(w, h) * 0.48
+    );
+    midGlow.addColorStop(0, spec.midColor);
+    midGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = midGlow;
+    ctx.fillRect(0, 0, w, h);
+
+    // 5. Subtle diagonal studio glass light beam
+    const beamGrad = ctx.createLinearGradient(w * 0.08, 0, w * 0.72, h);
+    beamGrad.addColorStop(0, 'rgba(255, 255, 255, 0)');
+    beamGrad.addColorStop(0.42, spec.beamColor);
+    beamGrad.addColorStop(0.58, spec.beamColor);
+    beamGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = beamGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    // 6. Architectural micro-grid + subtle crosshair nodes
     const step = 36;
-    ctx.strokeStyle = 'rgba(242, 245, 250, 0.026)';
+    ctx.strokeStyle = spec.gridStroke;
     ctx.lineWidth = 1;
     ctx.beginPath();
     for (let x = step; x < w; x += step) {
@@ -1563,12 +1636,236 @@ export function getCachedPtsTimelineBackdrop(
     }
     ctx.stroke();
 
-    ctx.fillStyle = hexToRgba(accentHex, 0.08);
-    for (let x = step; x < w; x += step * 2) {
-      for (let y = step; y < h; y += step * 2) {
-        ctx.fillRect(x - 1, y - 1, 2, 2);
+    ctx.strokeStyle = spec.crossColor;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let x = step * 2; x < w; x += step * 2) {
+      for (let y = step * 2; y < h; y += step * 2) {
+        ctx.moveTo(x - 2.5, y);
+        ctx.lineTo(x + 2.5, y);
+        ctx.moveTo(x, y - 2.5);
+        ctx.lineTo(x, y + 2.5);
       }
     }
+    ctx.stroke();
+
+    // 7. Soft cinema edge vignette
+    const vignette = ctx.createRadialGradient(
+      w * 0.5,
+      h * 0.5,
+      Math.min(w, h) * 0.26,
+      w * 0.5,
+      h * 0.5,
+      Math.max(w, h) * 0.78
+    );
+    vignette.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    vignette.addColorStop(0.68, isLight ? 'rgba(226, 232, 240, 0.06)' : 'rgba(0, 0, 0, 0.16)');
+    vignette.addColorStop(1, spec.vignetteEdge);
+    ctx.fillStyle = vignette;
+    ctx.fillRect(0, 0, w, h);
+  });
+}
+
+export type PointsPackBackdropId =
+  | 'pts_cinematic'
+  | 'pts_crystal'
+  | 'pts_orbit'
+  | 'pts_steps';
+
+/**
+ * Cached 0.5x resolution studio backdrops for the visually distinct Points styles.
+ * Eliminates per-frame gradient/grid/vignette overhead during 60fps preview & 4K export.
+ */
+export function getCachedPointsPackBackdrop(
+  styleId: PointsPackBackdropId,
+  baseWidth: number,
+  baseHeight: number,
+  accentHex: string = '#38BDF8'
+): HTMLCanvasElement {
+  const w = Math.max(64, Math.round(baseWidth * 0.5));
+  const h = Math.max(64, Math.round(baseHeight * 0.5));
+  const key = `pts-pack-bg-v3|${styleId}|${w}x${h}|${accentHex}`;
+
+  return getOrGenerateCachedCanvas(key, w, h, (ctx) => {
+    const paletteMap: Record<
+      PointsPackBackdropId,
+      { top: string; mid: string; bot: string; bloom2: string; centerBloom: string }
+    > = {
+      pts_cinematic: {
+        top: '#04060B',
+        mid: '#090E1A',
+        bot: '#111626',
+        bloom2: 'rgba(251, 146, 60, 0.16)',
+        centerBloom: 'rgba(244, 63, 94, 0.08)',
+      },
+      pts_crystal: {
+        top: '#07051A',
+        mid: '#110E32',
+        bot: '#1A1645',
+        bloom2: 'rgba(56, 189, 248, 0.24)',
+        centerBloom: 'rgba(167, 139, 250, 0.12)',
+      },
+      pts_orbit: {
+        top: '#040714',
+        mid: '#08122E',
+        bot: '#0D1E46',
+        bloom2: 'rgba(56, 189, 248, 0.22)',
+        centerBloom: 'rgba(129, 140, 248, 0.14)',
+      },
+      pts_steps: {
+        top: '#050B14',
+        mid: '#0B172A',
+        bot: '#11253E',
+        bloom2: 'rgba(56, 189, 248, 0.2)',
+        centerBloom: 'rgba(16, 185, 129, 0.1)',
+      },
+    };
+
+    const pal = paletteMap[styleId];
+    const grad = ctx.createLinearGradient(0, 0, w, h);
+    grad.addColorStop(0, pal.top);
+    grad.addColorStop(0.52, pal.mid);
+    grad.addColorStop(1, pal.bot);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+
+    // Primary, secondary, and center atmospheric studio blooms
+    const r1 = Math.max(w, h) * 0.65;
+    const bloom1 = ctx.createRadialGradient(w * 0.2, h * 0.18, w * 0.02, w * 0.2, h * 0.18, r1);
+    bloom1.addColorStop(0, hexToRgba(accentHex, 0.24));
+    bloom1.addColorStop(0.5, hexToRgba(accentHex, 0.08));
+    bloom1.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = bloom1;
+    ctx.fillRect(0, 0, w, h);
+
+    const bloom2 = ctx.createRadialGradient(w * 0.82, h * 0.8, w * 0.02, w * 0.82, h * 0.8, r1 * 0.92);
+    bloom2.addColorStop(0, pal.bloom2);
+    bloom2.addColorStop(0.55, 'rgba(0,0,0,0)');
+    bloom2.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = bloom2;
+    ctx.fillRect(0, 0, w, h);
+
+    const bloom3 = ctx.createRadialGradient(w * 0.5, h * 0.5, 0, w * 0.5, h * 0.5, r1 * 0.72);
+    bloom3.addColorStop(0, pal.centerBloom);
+    bloom3.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = bloom3;
+    ctx.fillRect(0, 0, w, h);
+
+    // Style-distinct studio architecture
+    if (styleId === 'pts_steps') {
+      // Rising vertical architectural light pillars + isometric perspective floor grid
+      for (const px of [0.16, 0.38, 0.62, 0.84]) {
+        const pillarW = Math.max(24, w * 0.08);
+        const pg = ctx.createLinearGradient(0, h, 0, h * 0.12);
+        pg.addColorStop(0, hexToRgba(accentHex, 0.11));
+        pg.addColorStop(0.6, hexToRgba(accentHex, 0.03));
+        pg.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = pg;
+        ctx.fillRect(w * px - pillarW * 0.5, h * 0.12, pillarW, h * 0.88);
+      }
+
+      ctx.strokeStyle = hexToRgba(accentHex, 0.1);
+      ctx.lineWidth = 1;
+      const horizonY = h * 0.24;
+      const stepX = Math.max(32, Math.round(w / 14));
+      ctx.beginPath();
+      for (let x = -w * 0.35; x <= w * 1.35; x += stepX) {
+        ctx.moveTo(w * 0.5 + (x - w * 0.5) * 0.22, horizonY);
+        ctx.lineTo(x, h);
+      }
+      for (let row = 0; row < 9; row++) {
+        const frac = row / 8;
+        const y = horizonY + frac * frac * (h - horizonY);
+        ctx.moveTo(0, y);
+        ctx.lineTo(w, y);
+      }
+      ctx.stroke();
+    } else if (styleId === 'pts_cinematic') {
+      // Diagonal volumetric studio light shaft + anamorphic dual horizon flare
+      const shaft = ctx.createLinearGradient(0, 0, w * 0.75, h);
+      shaft.addColorStop(0, 'rgba(255,255,255,0.035)');
+      shaft.addColorStop(0.45, hexToRgba(accentHex, 0.055));
+      shaft.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = shaft;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(w * 0.42, 0);
+      ctx.lineTo(w * 0.86, h);
+      ctx.lineTo(w * 0.22, h);
+      ctx.closePath();
+      ctx.fill();
+
+      const beam = ctx.createLinearGradient(0, h * 0.42, 0, h * 0.58);
+      beam.addColorStop(0, 'rgba(0,0,0,0)');
+      beam.addColorStop(0.5, hexToRgba(accentHex, 0.1));
+      beam.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = beam;
+      ctx.fillRect(0, h * 0.42, w, h * 0.16);
+
+      // Razor anamorphic flare core line
+      const core = ctx.createLinearGradient(w * 0.08, 0, w * 0.92, 0);
+      core.addColorStop(0, 'rgba(0,0,0,0)');
+      core.addColorStop(0.5, 'rgba(255, 255, 255, 0.12)');
+      core.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = core;
+      ctx.fillRect(w * 0.08, h * 0.5 - 1, w * 0.84, 2);
+    } else if (styleId === 'pts_crystal') {
+      // Translucent faceted crystal prism shards & lattice lines
+      const rng = mulberry32(4219);
+      for (let k = 0; k < 8; k++) {
+        const px = rng() * w;
+        const py = rng() * h;
+        const dx1 = (rng() - 0.5) * w * 0.34;
+        const dy1 = (rng() - 0.5) * h * 0.34;
+        const dx2 = (rng() - 0.5) * w * 0.34;
+        const dy2 = (rng() - 0.5) * h * 0.34;
+        ctx.fillStyle = k % 2 === 0 ? hexToRgba(accentHex, 0.045) : 'rgba(56, 189, 248, 0.04)';
+        ctx.strokeStyle = k % 2 === 0 ? hexToRgba(accentHex, 0.12) : 'rgba(255, 255, 255, 0.07)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.lineTo(px + dx1, py + dy1);
+        ctx.lineTo(px + dx2, py + dy2);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+    } else if (styleId === 'pts_orbit') {
+      // Soft cosmic nebula veil + dual-brightness starfield (rings render dynamically around active orbit center)
+      const nebula = ctx.createLinearGradient(w * 0.1, h * 0.85, w * 0.9, h * 0.15);
+      nebula.addColorStop(0, 'rgba(0,0,0,0)');
+      nebula.addColorStop(0.45, hexToRgba(accentHex, 0.055));
+      nebula.addColorStop(0.65, 'rgba(56, 189, 248, 0.045)');
+      nebula.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = nebula;
+      ctx.fillRect(0, 0, w, h);
+
+      const rng = mulberry32(7731);
+      for (let i = 0; i < 68; i++) {
+        const sx = rng() * w;
+        const sy = rng() * h;
+        const sr = 0.55 + rng() * 1.25;
+        ctx.fillStyle = i % 5 === 0 ? hexToRgba(accentHex, 0.45) : 'rgba(248, 250, 252, 0.28)';
+        ctx.beginPath();
+        ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Gentle cinema edge vignette
+    const vignette = ctx.createRadialGradient(
+      w * 0.5,
+      h * 0.5,
+      Math.min(w, h) * 0.28,
+      w * 0.5,
+      h * 0.5,
+      Math.max(w, h) * 0.8
+    );
+    vignette.addColorStop(0, 'rgba(0,0,0,0)');
+    vignette.addColorStop(0.7, 'rgba(0,0,0,0.16)');
+    vignette.addColorStop(1, 'rgba(2, 4, 10, 0.6)');
+    ctx.fillStyle = vignette;
+    ctx.fillRect(0, 0, w, h);
   });
 }
 
@@ -2425,6 +2722,16 @@ export function getCachedLtInkBrushCanvas(params: {
       ctx.lineTo(sx2, sy + (rng() - 0.5) * 2.5);
       ctx.stroke();
     }
+
+    // Refined warm gold-ochre calligraphy hairline along upper and lower paper inner margin
+    ctx.strokeStyle = params.isGreen ? 'rgba(180, 128, 56, 0.36)' : 'rgba(180, 128, 56, 0.32)';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(padX + innerH * 0.18, padY + 6);
+    ctx.lineTo(padX + innerW - innerH * 0.16, padY + 6);
+    ctx.moveTo(padX + innerH * 0.16, padY + innerH - 6);
+    ctx.lineTo(padX + innerW - innerH * 0.18, padY + innerH - 6);
+    ctx.stroke();
     ctx.restore();
 
     // Seeded ink droplets near trailing edge
@@ -2524,6 +2831,227 @@ export function getCachedQuizPaperSheet(
     ctx.strokeStyle = isGreen ? '#C7B894' : 'rgba(150, 132, 98, 0.42)';
     ctx.lineWidth = 2;
     ctx.strokeRect(1, 1, w - 2, h - 2);
+  });
+}
+
+/**
+ * Cached luminous studio backdrops for Lower Thirds ('style' mode only).
+ * Built at 0.5x logical resolution for fast single-blit rendering at any FPS or 4K scale.
+ */
+export function getCachedLowerThirdBackdrop(
+  baseWidth: number,
+  baseHeight: number,
+  accentHex: string = '#38BDF8',
+  variant: 'dark' | 'broadcast' | 'glass' | 'ink' | 'minimal' = 'dark'
+): HTMLCanvasElement {
+  const w = Math.max(120, Math.round(baseWidth * 0.5));
+  const h = Math.max(120, Math.round(baseHeight * 0.5));
+  const key = `lt-studio-bg-v2|${w}x${h}|${accentHex}|${variant}`;
+
+  return getOrGenerateCachedCanvas(key, w, h, (ctx) => {
+    if (variant === 'ink') {
+      const base = ctx.createLinearGradient(0, 0, w, h);
+      base.addColorStop(0, '#EBE3D5');
+      base.addColorStop(0.55, '#DFD4BF');
+      base.addColorStop(1, '#CFC1A8');
+      ctx.fillStyle = base;
+      ctx.fillRect(0, 0, w, h);
+
+      const warmSpot = ctx.createRadialGradient(w * 0.45, h * 0.38, w * 0.04, w * 0.5, h * 0.48, Math.max(w, h) * 0.72);
+      warmSpot.addColorStop(0, 'rgba(255, 250, 240, 0.46)');
+      warmSpot.addColorStop(0.65, 'rgba(235, 224, 202, 0.08)');
+      warmSpot.addColorStop(1, 'rgba(92, 72, 48, 0.2)');
+      ctx.fillStyle = warmSpot;
+      ctx.fillRect(0, 0, w, h);
+      return;
+    }
+
+    const baseStops: Record<Exclude<typeof variant, 'ink'>, [string, string, string]> = {
+      dark: ['#060B16', '#0B1325', '#0E1930'],
+      broadcast: ['#060F22', '#0B1B38', '#071124'],
+      glass: ['#081022', mixHexColor('#101D3B', accentHex, 0.14), '#060A15'],
+      minimal: ['#070A12', '#0D1322', '#080C16'],
+    };
+    const stops = baseStops[variant];
+    const grad = ctx.createLinearGradient(0, 0, w, h);
+    grad.addColorStop(0, stops[0]);
+    grad.addColorStop(0.52, stops[1]);
+    grad.addColorStop(1, stops[2]);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+
+    // Volumetric dual blooms
+    const bloom1 = ctx.createRadialGradient(w * 0.74, h * 0.7, w * 0.01, w * 0.74, h * 0.7, Math.max(w, h) * 0.58);
+    bloom1.addColorStop(0, hexToRgba(accentHex, variant === 'minimal' ? 0.11 : 0.2));
+    bloom1.addColorStop(0.45, hexToRgba(accentHex, 0.06));
+    bloom1.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = bloom1;
+    ctx.fillRect(0, 0, w, h);
+
+    const bloom2 = ctx.createRadialGradient(w * 0.22, h * 0.26, w * 0.01, w * 0.22, h * 0.26, Math.max(w, h) * 0.55);
+    bloom2.addColorStop(0, variant === 'broadcast' ? 'rgba(59, 130, 246, 0.14)' : 'rgba(124, 92, 255, 0.12)');
+    bloom2.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = bloom2;
+    ctx.fillRect(0, 0, w, h);
+
+    // Soft diagonal architectural studio light shaft
+    const shaft = ctx.createLinearGradient(w * 0.15, 0, w * 0.78, h);
+    shaft.addColorStop(0, 'rgba(255,255,255,0)');
+    shaft.addColorStop(0.5, 'rgba(255,255,255,0.032)');
+    shaft.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = shaft;
+    ctx.fillRect(0, 0, w, h);
+
+    // Delicate dark studio grid (ultra-subtle architectural calibration)
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.024)';
+    ctx.lineWidth = 1;
+    const step = Math.max(36, Math.round(Math.min(w, h) * 0.11));
+    ctx.beginPath();
+    for (let x = step; x < w; x += step) {
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, h);
+    }
+    for (let y = step; y < h; y += step) {
+      ctx.moveTo(0, y);
+      ctx.lineTo(w, y);
+    }
+    ctx.stroke();
+
+    // Soft studio vignette
+    const vig = ctx.createRadialGradient(w * 0.5, h * 0.5, Math.min(w, h) * 0.25, w * 0.5, h * 0.5, Math.max(w, h) * 0.78);
+    vig.addColorStop(0, 'rgba(0,0,0,0)');
+    vig.addColorStop(1, 'rgba(2, 4, 10, 0.55)');
+    ctx.fillStyle = vig;
+    ctx.fillRect(0, 0, w, h);
+  });
+}
+
+/**
+ * Cached serene educational & cultural studio backdrops for Quiz styles ('style' mode only).
+ */
+export function getCachedQuizBackdrop(
+  baseWidth: number,
+  baseHeight: number,
+  styleId: QuizStyleId,
+  accentHex: string = '#38BDF8'
+): HTMLCanvasElement {
+  const w = Math.max(120, Math.round(baseWidth * 0.5));
+  const h = Math.max(120, Math.round(baseHeight * 0.5));
+  const key = `quiz-studio-bg-v2|${w}x${h}|${styleId}|${accentHex}`;
+
+  return getOrGenerateCachedCanvas(key, w, h, (ctx) => {
+    if (styleId === 'quiz_cards') {
+      const grad = ctx.createLinearGradient(0, 0, w, h);
+      grad.addColorStop(0, '#F8FBFF');
+      grad.addColorStop(0.5, '#F1F5FC');
+      grad.addColorStop(1, '#E2EBF8');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+
+      const glowA = ctx.createRadialGradient(w * 0.2, h * 0.2, 8, w * 0.2, h * 0.2, Math.max(w, h) * 0.6);
+      glowA.addColorStop(0, hexToRgba(accentHex, 0.11));
+      glowA.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = glowA;
+      ctx.fillRect(0, 0, w, h);
+
+      const glowB = ctx.createRadialGradient(w * 0.82, h * 0.82, 8, w * 0.82, h * 0.82, Math.max(w, h) * 0.55);
+      glowB.addColorStop(0, 'rgba(139, 92, 246, 0.08)');
+      glowB.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = glowB;
+      ctx.fillRect(0, 0, w, h);
+
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.028)';
+      ctx.lineWidth = 1;
+      const step = Math.max(36, Math.round(Math.min(w, h) * 0.1));
+      ctx.beginPath();
+      for (let x = step; x < w; x += step) {
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, h);
+      }
+      for (let y = step; y < h; y += step) {
+        ctx.moveTo(0, y);
+        ctx.lineTo(w, y);
+      }
+      ctx.stroke();
+      return;
+    }
+
+    if (styleId === 'quiz_paper') {
+      const desk = ctx.createRadialGradient(w * 0.5, h * 0.36, 20, w * 0.5, h * 0.5, Math.max(w, h) * 0.82);
+      desk.addColorStop(0, '#323C4D');
+      desk.addColorStop(0.55, '#1D232E');
+      desk.addColorStop(1, '#10141B');
+      ctx.fillStyle = desk;
+      ctx.fillRect(0, 0, w, h);
+
+      // Subtle warm study lamp wash
+      const lamp = ctx.createRadialGradient(w * 0.5, h * 0.16, 10, w * 0.5, h * 0.2, Math.max(w, h) * 0.6);
+      lamp.addColorStop(0, 'rgba(253, 230, 138, 0.09)');
+      lamp.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = lamp;
+      ctx.fillRect(0, 0, w, h);
+      return;
+    }
+
+    if (styleId === 'quiz_cinema') {
+      const cin = ctx.createLinearGradient(0, 0, w, h);
+      cin.addColorStop(0, '#04060A');
+      cin.addColorStop(0.5, '#0B101B');
+      cin.addColorStop(1, '#040508');
+      ctx.fillStyle = cin;
+      ctx.fillRect(0, 0, w, h);
+
+      const rim = ctx.createRadialGradient(w * 0.5, h * 0.45, 10, w * 0.5, h * 0.45, Math.max(w, h) * 0.64);
+      rim.addColorStop(0, hexToRgba(accentHex, 0.11));
+      rim.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = rim;
+      ctx.fillRect(0, 0, w, h);
+      return;
+    }
+
+    if (styleId === 'quiz_blocks') {
+      const blk = ctx.createLinearGradient(0, 0, w, h);
+      blk.addColorStop(0, '#0F1534');
+      blk.addColorStop(0.55, '#161C44');
+      blk.addColorStop(1, '#0B0E24');
+      ctx.fillStyle = blk;
+      ctx.fillRect(0, 0, w, h);
+
+      const g1 = ctx.createRadialGradient(w * 0.22, h * 0.28, 10, w * 0.22, h * 0.28, Math.max(w, h) * 0.55);
+      g1.addColorStop(0, 'rgba(59, 130, 246, 0.18)');
+      g1.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g1;
+      ctx.fillRect(0, 0, w, h);
+
+      const g2 = ctx.createRadialGradient(w * 0.78, h * 0.72, 10, w * 0.78, h * 0.72, Math.max(w, h) * 0.52);
+      g2.addColorStop(0, hexToRgba(accentHex, 0.16));
+      g2.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g2;
+      ctx.fillRect(0, 0, w, h);
+      return;
+    }
+
+    // quiz_stage: Refined cultural amphitheater gradient with subtle architectural rings
+    const stageGrad = ctx.createRadialGradient(w * 0.5, h * 0.18, 12, w * 0.5, h * 0.48, Math.max(w, h) * 0.86);
+    stageGrad.addColorStop(0, '#221C54');
+    stageGrad.addColorStop(0.48, '#111132');
+    stageGrad.addColorStop(1, '#060814');
+    ctx.fillStyle = stageGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    const accentGlow = ctx.createRadialGradient(w * 0.5, h * 0.25, 10, w * 0.5, h * 0.25, Math.max(w, h) * 0.54);
+    accentGlow.addColorStop(0, hexToRgba(accentHex, 0.16));
+    accentGlow.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = accentGlow;
+    ctx.fillRect(0, 0, w, h);
+
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.032)';
+    ctx.lineWidth = 1;
+    for (let r = 1; r <= 3; r++) {
+      ctx.beginPath();
+      ctx.arc(w * 0.5, h * 0.92, Math.min(w, h) * (0.35 * r), Math.PI * 1.12, Math.PI * 1.88);
+      ctx.stroke();
+    }
   });
 }
 

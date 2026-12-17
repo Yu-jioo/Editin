@@ -29,6 +29,7 @@ interface FlyerCreatureSelectorProps {
   selectedTheme?: CalmStyleTheme;
   flightSpeed?: number;
   isCalmMode?: boolean;
+  isStaticReveal?: boolean;
   pointsLayout?: PointsFlyerLayout;
   cricketEnabled?: boolean;
   cricketPreset?: FlyerCricketPresetId;
@@ -102,6 +103,7 @@ export const FlyerCreatureSelector: React.FC<FlyerCreatureSelectorProps> = ({
   selectedTheme = 'dark',
   flightSpeed = DEFAULT_FLYER_FLIGHT_SPEED,
   isCalmMode = false,
+  isStaticReveal = false,
   pointsLayout = 'vertical',
   cricketEnabled = false,
   cricketPreset = DEFAULT_FLYER_CRICKET_PRESET,
@@ -232,6 +234,15 @@ export const FlyerCreatureSelector: React.FC<FlyerCreatureSelectorProps> = ({
         </div>
       )}
 
+      {isStaticReveal && (
+        <div
+          data-testid="flyer-static-reveal-note"
+          className="bg-slate-950/80 border border-slate-800 rounded-xl px-3 py-2 text-[11px] text-sky-300/90 leading-relaxed"
+        >
+          خيار «بدون أنيميشن (ظهور النقاط فقط)» مفعّل: تبقى خيارات الكائنات الحية وألوانها متاحة هنا، بينما يختفي الكائن الطائر والحركة من المشهد نفسه.
+        </div>
+      )}
+
       {onChangeFlightSpeed && (
         <div
           className="space-y-1.5 bg-slate-950/90 border border-slate-800 rounded-xl p-2.5"
@@ -312,7 +323,7 @@ export const FlyerCreatureSelector: React.FC<FlyerCreatureSelectorProps> = ({
 
       <div className="flex items-center justify-between pt-0.5">
         <span className="text-xs font-bold text-sky-300">
-          الكائن الطائر المضيء (4 كائنات مع معاينة حية)
+          الكائن الطائر المضيء (8 كائنات مع معاينة حية)
         </span>
         <span className="text-[10px] text-slate-400">
           نفس المسار الانسيابي والتوقيت لكل كائن

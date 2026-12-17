@@ -448,7 +448,13 @@ export const BranchingStyleControls: React.FC<BranchingStyleControlsProps> = ({
   onChangeTiming,
 }) => {
   const timing = branchTiming || DEFAULT_BRANCH_TIMING;
-  const cameraActive = branchCamera === 'follow';
+  const totalNodesCount =
+    1 +
+    (branchData?.branches?.length ?? 0) +
+    (branchData?.branches?.reduce((acc, b) => acc + (b.subs?.length ?? 0), 0) ?? 0);
+  const cameraActive =
+    branchCamera === 'follow' ||
+    (branchCamera === 'auto' && (totalNodesCount >= 10 || (branchData?.branches?.length ?? 0) >= 4));
   const schedule = useMemo(
     () => computeBranchSchedule(branchData, timing, { cameraActive }),
     [branchData, timing, cameraActive]
@@ -583,9 +589,9 @@ export const BranchingStyleControls: React.FC<BranchingStyleControlsProps> = ({
           <span className="text-xs font-semibold text-slate-300">الكاميرا</span>
           <span className="text-[10px] text-slate-500">
             {branchCamera === 'follow'
-              ? 'تركيز على كل فرع مع نقاطه الفرعية'
+              ? 'تتبع استباقي متصل لكل فرع ونقاطه'
               : branchCamera === 'auto'
-                ? 'تتبع تلقائي عند صِغر النص فقط'
+                ? 'تفعيل تلقائي عند ضيق النص أو تعدد الفروع'
                 : 'كادر ثابت كامل الشجرة'}
           </span>
         </div>
@@ -619,7 +625,7 @@ export const BranchingStyleControls: React.FC<BranchingStyleControlsProps> = ({
               type="range"
               data-testid="branch-camera-zoom-slider"
               min={1.1}
-              max={1.8}
+              max={2.2}
               step={0.05}
               value={branchCameraZoom}
               onChange={(e) => onChangeCameraZoom(parseFloat(e.target.value))}

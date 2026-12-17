@@ -32,7 +32,14 @@ import {
   drawBidiWord,
   layoutArabicQuote,
 } from '../utils/textLayout';
-import { withCameraLayer } from './pointsCamera';
+import {
+  computeUnionBox,
+  evaluateCinematicCameraTrajectory,
+  frameCameraTarget,
+  FramedCameraTarget,
+  PointsCameraBox,
+  withCameraLayer,
+} from './pointsCamera';
 
 export type ResolvedBranchLayout = 'radial' | 'horizontal' | 'vertical';
 
@@ -94,7 +101,7 @@ export interface BranchCameraTransform {
 export const DEFAULT_BRANCH_CAMERA: BranchCameraMode = 'follow';
 export const DEFAULT_BRANCH_CAMERA_ZOOM = 1.4;
 export const BRANCH_CAMERA_MIN_ZOOM = 1.1;
-export const BRANCH_CAMERA_MAX_ZOOM = 1.8;
+export const BRANCH_CAMERA_MAX_ZOOM = 2.2;
 
 export function resolveBranchCameraMode(
   custom?: Partial<StyleCustomization> | null
@@ -1190,7 +1197,16 @@ export function buildBranchTreeLayout(params: BuildBranchLayoutParams): BranchTr
       };
       solved = solveForStage(stage, true);
     }
-  } else if (cameraMode === 'auto' && !solved.fitsLegibly) {
+  } else if (
+    cameraMode === 'auto' &&
+    (!solved.fitsLegibly ||
+      solved.hasOverlap ||
+      1 +
+        schedule.tree.branches.length +
+        schedule.tree.branches.reduce((acc, b) => acc + b.subs.length, 0) >=
+        10 ||
+      (schedule.tree.branches.length >= 4 && boxW < W * 0.85))
+  ) {
     cameraEnabled = true;
     // Recompute schedule with camera end-hold extension when auto camera activates
     schedule = computeBranchSchedule(
@@ -1404,10 +1420,10 @@ function getEffectiveBranchCameraBox(plan: BranchTreeLayoutPlan): {
 /**
  * Deterministic pan/zoom camera for Branching Points mode.
  * - Pure deterministic function of t.
- * - In "تتبع" (and triggered "تلقائي"): when each branch starts appearing, glides (easeInOutCubic, ~0.9s)
- *   to frame that branch node together with its sub-points (NOT pulling back mid-reveal), stays while its
- *   sub-points appear, then glides to the next branch.
- * - Pulls back to full tree ONLY after the last node settles: hold ~0.6s -> ease out ~1.0s -> full view >= 1.5s.
+ * - In "تتبع" (and triggered "تلقائي"): anticipates each branch shortly before its connector draws,
+ *   glides smoothly (C2 quintic + continuous micro-push) to frame that branch + its sub-points
+ *   without mid-reveal pull-back, stays while its sub-points appear, then glides to the next branch.
+ * - Pulls back to full tree ONLY after the last node settles: hold ~0.6s -> ease out ~1.0s -> steady full view >= 1.5s.
  * - Clamps camera so no node in the active cluster (or full tree) is cut off and the 6% safe margin holds.
  */
 export function sampleBranchCamera(
@@ -1431,191 +1447,82 @@ export function sampleBranchCamera(
 
   const maxZoom = clamp(plan.cameraZoom || DEFAULT_BRANCH_CAMERA_ZOOM, BRANCH_CAMERA_MIN_ZOOM, BRANCH_CAMERA_MAX_ZOOM);
 
-  // Full-tree bounding rect
-  let treeMinX = Infinity;
-  let treeMinY = Infinity;
-  let treeMaxX = -Infinity;
-  let treeMaxY = -Infinity;
-  for (const n of plan.allNodes) {
-    treeMinX = Math.min(treeMinX, n.x);
-    treeMinY = Math.min(treeMinY, n.y);
-    treeMaxX = Math.max(treeMaxX, n.x + n.w);
-    treeMaxY = Math.max(treeMaxY, n.y + n.h);
-  }
-  const treePad = 18;
-  const fullLeft = treeMinX - treePad;
-  const fullRight = treeMaxX + treePad;
-  const fullTop = treeMinY - treePad;
-  const fullBottom = treeMaxY + treePad;
+  const nodesBox = (nodes: BranchNodeGeometry[]): PointsCameraBox =>
+    computeUnionBox(nodes.map((n) => ({ x: n.x, y: n.y, w: n.w, h: n.h })));
 
-  // Computes a clamped view framing `nodes` cleanly inside effBox (zero cutoff, respects 6% safe margin)
-  const computeBoundsView = (
-    nodes: BranchNodeGeometry[],
-    padPx: number,
-    desiredMaxScale: number,
-    clampInsideTree: boolean
-  ) => {
-    let minX = Infinity;
-    let minY = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
-    for (const n of nodes) {
-      minX = Math.min(minX, n.x);
-      minY = Math.min(minY, n.y);
-      maxX = Math.max(maxX, n.x + n.w);
-      maxY = Math.max(maxY, n.y + n.h);
-    }
-    const reqW = Math.max(110, maxX - minX + padPx * 2);
-    const reqH = Math.max(80, maxY - minY + padPx * 2);
-    const fitScale = Math.min(effBox.w / reqW, effBox.h / reqH);
-    const scale = clamp(Math.min(desiredMaxScale, fitScale), 0.38, desiredMaxScale);
+  const fullBounds = nodesBox(plan.allNodes);
+  const fullView = frameCameraTarget({
+    targetRect: fullBounds,
+    maxScale: 1.0,
+    padPx: 20,
+    effBox,
+    clampToFull: false,
+    minScale: 0.38,
+  });
 
-    const halfVisW = (effBox.w * 0.5) / scale;
-    const halfVisH = (effBox.h * 0.5) / scale;
-
-    let focusX = (minX + maxX) * 0.5;
-    let focusY = (minY + maxY) * 0.5;
-
-    if (clampInsideTree) {
-      if (fullRight - fullLeft > halfVisW * 2) {
-        focusX = clamp(focusX, fullLeft + halfVisW, fullRight - halfVisW);
-      } else {
-        focusX = (fullLeft + fullRight) * 0.5;
-      }
-      if (fullBottom - fullTop > halfVisH * 2) {
-        focusY = clamp(focusY, fullTop + halfVisH, fullBottom - halfVisH);
-      } else {
-        focusY = (fullTop + fullBottom) * 0.5;
-      }
-
-      // Hard guarantee: no node in the active cluster is ever cut off outside effBox
-      const reqMinFx = maxX + padPx - halfVisW;
-      const reqMaxFx = minX - padPx + halfVisW;
-      if (reqMinFx <= reqMaxFx) {
-        focusX = clamp(focusX, reqMinFx, reqMaxFx);
-      } else {
-        focusX = (minX + maxX) * 0.5;
-      }
-      const reqMinFy = maxY + padPx - halfVisH;
-      const reqMaxFy = minY - padPx + halfVisH;
-      if (reqMinFy <= reqMaxFy) {
-        focusY = clamp(focusY, reqMinFy, reqMaxFy);
-      } else {
-        focusY = (minY + maxY) * 0.5;
-      }
-    }
-
-    return { focusX, focusY, scale };
-  };
-
-  // Wide full-tree view (used ONLY during end hold after all nodes finish appearing)
-  const fullView = computeBoundsView(plan.allNodes, 20, 1.0, false);
-
-  // Intro view frames the root node smoothly before branch 0 begins (never wider than fullView)
-  const rawRootView = computeBoundsView([plan.root], 48, maxZoom, true);
-  const rootView =
+  const rootRect = nodesBox([plan.root]);
+  const rawRootView = frameCameraTarget({
+    targetRect: rootRect,
+    maxScale: maxZoom,
+    padPx: 44,
+    effBox,
+    fullBounds,
+    clampToFull: true,
+    minScale: 0.38,
+  });
+  const rootView: FramedCameraTarget =
     rawRootView.scale < fullView.scale
-      ? computeBoundsView([plan.root], 18, maxZoom, true)
+      ? frameCameraTarget({
+          targetRect: rootRect,
+          maxScale: maxZoom,
+          padPx: 18,
+          effBox,
+          fullBounds,
+          clampToFull: true,
+          minScale: 0.38,
+        })
       : rawRootView;
 
-  // Per-branch view frames THAT branch node together with its sub-points (active cluster).
-  // Padding (18px) <= fullView padding (20px) guarantees cluster scale is always >= fullView.scale
-  // while keeping every cluster node comfortably inside the 6% safe margin.
   const branchViews = plan.branches.map((b, bi) =>
-    computeBoundsView([b, ...plan.subs[bi]], 18, maxZoom, true)
+    frameCameraTarget({
+      targetRect: nodesBox([b, ...plan.subs[bi]]),
+      maxScale: maxZoom,
+      padPx: 18,
+      effBox,
+      fullBounds,
+      clampToFull: true,
+      minScale: 0.38,
+    })
   );
-
-  interface CamKeyframe {
-    time: number;
-    focusX: number;
-    focusY: number;
-    scale: number;
-  }
-
-  const keys: CamKeyframe[] = [{ time: 0, ...rootView }];
-
-  const pushKey = (time: number, view: { focusX: number; focusY: number; scale: number }) => {
-    const prev = keys[keys.length - 1];
-    const safeT = Math.max(prev.time + 0.002, time);
-    keys.push({ time: safeT, ...view });
-  };
 
   const pullBackStart =
     plan.schedule.pullBackStart ?? Number((plan.schedule.lastNodeSettledTime + 0.6).toFixed(3));
   const pullBackEnd =
     plan.schedule.pullBackEnd ?? Number((pullBackStart + 1.0).toFixed(3));
 
-  for (let bi = 0; bi < plan.schedule.branches.length; bi++) {
-    const sb = plan.schedule.branches[bi];
-    const bv = branchViews[bi];
-    const nextStart =
-      bi + 1 < plan.schedule.branches.length
-        ? plan.schedule.branches[bi + 1].connectorStart
-        : pullBackStart;
-
-    const moveStart = sb.connectorStart;
-    const prevView = bi === 0 ? rootView : branchViews[bi - 1];
-    if (moveStart > keys[keys.length - 1].time + 0.01) {
-      pushKey(moveStart, prevView);
-    }
-
-    // Glide ~0.9s (easeInOutCubic) to frame the active branch + its sub-points
-    const availSpan = Math.max(0.22, nextStart - moveStart);
-    const glideDur = Math.min(0.9, availSpan * 0.78);
-    const arriveT = moveStart + glideDur;
-    pushKey(arriveT, bv);
-
-    // Stay focused on this branch cluster while all its sub-points appear (NO mid-tree pull-back)
-    const holdUntil =
-      bi + 1 < plan.schedule.branches.length ? nextStart : pullBackStart;
-    if (holdUntil > arriveT + 0.01) {
-      pushKey(holdUntil, bv);
-    }
-  }
-
-  // Pull back to full view ONLY after the last node settles + ~0.6s hold -> ~1.0s ease-out
-  const effectivePullStart = Math.max(keys[keys.length - 1].time, pullBackStart);
-  if (effectivePullStart > keys[keys.length - 1].time + 0.005 && branchViews.length > 0) {
-    pushKey(effectivePullStart, branchViews[branchViews.length - 1]);
-  }
-  const effectivePullEnd = Math.max(effectivePullStart + 0.25, pullBackEnd);
-  pushKey(effectivePullEnd, fullView);
-  pushKey(Math.max(effectivePullEnd + 0.5, plan.schedule.totalDuration + 1), fullView);
-
-  // Evaluate piecewise easeInOutCubic interpolation
-  if (t <= keys[0].time) {
-    return {
-      active: true,
-      scale: keys[0].scale,
-      focusX: keys[0].focusX,
-      focusY: keys[0].focusY,
-      viewportCenterX: vpCx,
-      viewportCenterY: vpCy,
-    };
-  }
-
-  for (let i = 0; i < keys.length - 1; i++) {
-    const k0 = keys[i];
-    const k1 = keys[i + 1];
-    if (t >= k0.time && t <= k1.time) {
-      const span = Math.max(0.001, k1.time - k0.time);
-      const u = easeInOutCubic(clamp((t - k0.time) / span, 0, 1));
-      return {
-        active: true,
-        scale: lerp(k0.scale, k1.scale, u),
-        focusX: lerp(k0.focusX, k1.focusX, u),
-        focusY: lerp(k0.focusY, k1.focusY, u),
-        viewportCenterX: vpCx,
-        viewportCenterY: vpCy,
-      };
-    }
-  }
+  const traj = evaluateCinematicCameraTrajectory({
+    introView: rootView,
+    stages: plan.schedule.branches.map((sb, bi) => ({
+      startTime: sb.connectorStart,
+      moveStartOverride:
+        bi === 0
+          ? Math.max(0.16, sb.connectorStart - 0.14)
+          : Math.max(0.24, sb.connectorStart - 0.18),
+      maxGlideSec: 0.82,
+      view: branchViews[bi],
+    })),
+    fullView,
+    pullBackStart,
+    pullBackEnd,
+    effBox,
+    t,
+  });
 
   return {
     active: true,
-    scale: fullView.scale,
-    focusX: fullView.focusX,
-    focusY: fullView.focusY,
+    scale: traj.scale,
+    focusX: traj.focusX,
+    focusY: traj.focusY,
     viewportCenterX: vpCx,
     viewportCenterY: vpCy,
   };
@@ -2111,8 +2018,7 @@ function drawRoughKeywordHighlights(
  * Standard SceneEventTimes builder shared by all Branching Points styles.
  */
 export function buildBranchSceneEventTimes(
-  plan: BranchTreeLayoutPlan,
-  nodeSfxStyle: 'pop' | 'chime'
+  plan: BranchTreeLayoutPlan
 ): SceneEventTimes {
   return {
     enterStart: 0,
@@ -2120,7 +2026,6 @@ export function buildBranchSceneEventTimes(
     branchTimes: [...plan.schedule.branchTimes],
     subTimes: plan.schedule.subTimes.map((arr) => [...arr]),
     keywordTimes: [...plan.allKeywordTimes],
-    nodeSfxStyle,
   };
 }
 
@@ -2133,8 +2038,7 @@ export function getStandardBranchEventTimes(
   _timeline: TimelineConfig,
   custom: StyleCustomization,
   size: RenderSize,
-  styleConfig: Omit<BuildBranchLayoutParams, 'ctx' | 'custom' | 'size'>,
-  nodeSfxStyle: 'pop' | 'chime'
+  styleConfig: Omit<BuildBranchLayoutParams, 'ctx' | 'custom' | 'size'>
 ): SceneEventTimes {
   const plan = buildBranchTreeLayout({
     ctx,
@@ -2142,5 +2046,5 @@ export function getStandardBranchEventTimes(
     size,
     ...styleConfig,
   });
-  return buildBranchSceneEventTimes(plan, nodeSfxStyle);
+  return buildBranchSceneEventTimes(plan);
 }

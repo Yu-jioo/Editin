@@ -1,21 +1,15 @@
 import {
   ArabicFontFamily,
-  BackgroundMode,
   EnglishFontFamily,
   PointsItem,
   PointsMarkerType,
   PointsStyleId,
   PointsTimingConfig,
-  PureStyleRenderer,
   QuoteContent,
   RenderSize,
   ResolvedTextDirection,
-  SceneEventTimes,
   StyleCustomization,
-  StyleLightPalette,
-  TimelineConfig,
 } from '../types';
-import { getCachedPtsCleanBackdrop } from '../utils/assetCache';
 import {
   clamp,
   computePointsSchedule,
@@ -23,15 +17,12 @@ import {
   DEFAULT_POINTS_TIMING,
   DEFAULT_POINTS_TITLE,
   detectTextDirection,
-  easeInCubic,
-  easeOutBack,
   easeOutCubic,
   formatPointMarker,
   getPointsPositionBox,
   hexToRgba,
   lerp,
   progress,
-  resolveBackgroundMode,
   ScheduledPointItem,
 } from '../utils/math';
 import {
@@ -42,92 +33,10 @@ import {
   layoutArabicQuote,
 } from '../utils/textLayout';
 import {
-  computeUnionBox,
   isPointsCameraActive,
-  PointsCameraBox,
-  PointsCameraItemBox,
   resolvePointsCameraMode,
-  resolvePointsCameraZoom,
-  samplePointsCamera,
-  withPointsCameraLayer,
+  shouldTriggerAutoPointsCamera,
 } from './pointsCamera';
-
-export const PTS_CLEAN_LIGHT_PALETTE: StyleLightPalette = {
-  textPrimary: '#F2F5FA',
-  textSecondary: '#94A3B8',
-  accent: '#4C8DFF',
-  keyword: '#FFD166',
-  border: '#4C8DFF',
-};
-
-export const PTS_CLEAN_CONFIG = {
-  id: 'pts_clean' as const,
-  mode: 'points' as const,
-  nameAr: 'قائمة مرقمة نظيفة',
-  nameEn: 'Clean Numbered List',
-  descriptionAr:
-    'خلفية كحلية داكنة بشبكة خفيفة وأرقام كبيرة نابضة وخطوط فاصلة رفيعة مع مسح انسيابي للنص',
-  defaultAccent: '#4C8DFF',
-  defaultKeywordColor: '#FFD166',
-  defaultQuoteFont: 'Cairo' as ArabicFontFamily,
-  defaultAuthorFont: 'Cairo' as ArabicFontFamily,
-  defaultEnglishQuoteFont: 'Plus Jakarta Sans' as EnglishFontFamily,
-  defaultEnglishAuthorFont: 'Plus Jakarta Sans' as EnglishFontFamily,
-  supportedBackgrounds: ['style', 'green', 'black'] as BackgroundMode[],
-  recommendedBackground: 'green' as BackgroundMode,
-  lightPalette: PTS_CLEAN_LIGHT_PALETTE,
-  allowedFonts: [
-    'Cairo',
-    'Readex Pro',
-    'Tajawal',
-    'Almarai',
-    'Almarai Bold',
-    'Almarai ExtraBold',
-    'KOMission Black',
-    'Zain Rounded instance mob',
-    '29LT Azahar Display AL TN Trial Bold',
-    'Lifta Swash Fixed Regular',
-    'Palestine Regular',
-  ] as ArabicFontFamily[],
-  allowedEnglishFonts: ['Plus Jakarta Sans', 'Outfit', 'Manrope'] as EnglishFontFamily[],
-  supportedMarkerTypes: [
-    'arabic-indic',
-    'western',
-    'bullets',
-    'checks',
-    'none',
-  ] as PointsMarkerType[],
-  defaultMarkerType: 'arabic-indic' as PointsMarkerType,
-  colors: {
-    bgTop: '#0B0F1A',
-    bgBottom: '#141B2D',
-    panelGreenFill: '#0D1322',
-    textPrimary: '#F2F5FA',
-    textSecondary: '#A8B3C7',
-    accent: '#4C8DFF',
-    keyword: '#FFD166',
-    divider: 'rgba(242, 245, 250, 0.14)',
-  },
-  fonts: {
-    arabic: 'Cairo' as ArabicFontFamily,
-    english: 'Plus Jakarta Sans' as EnglishFontFamily,
-    weight: 700,
-    titleWeight: 800,
-  },
-  sizes: {
-    minFontSize: 22,
-    maxFontSize: 46,
-    lineHeightRatio: 1.58,
-    markerScale: 1.38,
-  },
-  timings: {
-    introDuration: 0.6,
-    exitDuration: 0.6,
-    defaultInterval: 1.2,
-    itemWipeDuration: 0.38,
-    dimTransitionSec: 0.24,
-  },
-};
 
 export interface PrelaidPointSlot {
   sched: ScheduledPointItem;
@@ -449,7 +358,15 @@ export function buildAutoFitPointsLayout(params: {
   }
 
   const belowMinFont = finalFontSize < minFontSize;
-  const cameraActive = isPointsCameraActive(custom, styleId, belowMinFont);
+  const autoTriggered = shouldTriggerAutoPointsCamera({
+    belowMinFont,
+    finalFontSize,
+    minFontSize,
+    itemsCount,
+    boxW: posBox.boxWidth,
+    frameW: W,
+  });
+  const cameraActive = isPointsCameraActive(custom, styleId, autoTriggered);
   if (cameraActive && requestedCamMode === 'auto') {
     schedule = computePointsSchedule(rawTitle, rawItems, timing, styleId, {
       cameraActive: true,
@@ -764,297 +681,3 @@ export function drawPointTextWithWipeAndKeywords(params: {
 
   ctx.restore();
 }
-
-export function getPtsCleanEventTimes(
-  ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
-  content: QuoteContent,
-  timeline: TimelineConfig,
-  custom: StyleCustomization,
-  size: RenderSize
-): SceneEventTimes {
-  void timeline;
-  const { schedule, layout } = buildAutoFitPointsLayout({
-    ctx,
-    content,
-    custom,
-    size,
-    styleId: 'pts_clean',
-    allowedArabicFonts: PTS_CLEAN_CONFIG.allowedFonts,
-    defaultArabicFont: PTS_CLEAN_CONFIG.defaultQuoteFont,
-    defaultEnglishFont: PTS_CLEAN_CONFIG.defaultEnglishQuoteFont,
-    fontWeight: PTS_CLEAN_CONFIG.fonts.weight,
-    minFontSize: PTS_CLEAN_CONFIG.sizes.minFontSize,
-    maxFontSize: PTS_CLEAN_CONFIG.sizes.maxFontSize,
-    lineHeightRatio: PTS_CLEAN_CONFIG.sizes.lineHeightRatio,
-    supportedMarkerTypes: PTS_CLEAN_CONFIG.supportedMarkerTypes,
-    defaultMarkerType: PTS_CLEAN_CONFIG.defaultMarkerType,
-  });
-
-  return {
-    enterStart: schedule.introDuration,
-    itemTimes: schedule.itemTimes,
-    keywordTimes: layout.allKeywordTimes,
-  };
-}
-
-export const renderPtsClean: PureStyleRenderer = (
-  ctx,
-  t,
-  content: QuoteContent,
-  timeline: TimelineConfig,
-  custom: StyleCustomization,
-  size: RenderSize
-) => {
-  void timeline;
-  const { baseWidth: W, baseHeight: H } = size;
-  const bgMode = resolveBackgroundMode(custom);
-  const isGreen = bgMode === 'green';
-  const isBlack = bgMode === 'black';
-
-  const { schedule, layout } = buildAutoFitPointsLayout({
-    ctx,
-    content,
-    custom,
-    size,
-    styleId: 'pts_clean',
-    allowedArabicFonts: PTS_CLEAN_CONFIG.allowedFonts,
-    defaultArabicFont: PTS_CLEAN_CONFIG.defaultQuoteFont,
-    defaultEnglishFont: PTS_CLEAN_CONFIG.defaultEnglishQuoteFont,
-    fontWeight: PTS_CLEAN_CONFIG.fonts.weight,
-    minFontSize: PTS_CLEAN_CONFIG.sizes.minFontSize,
-    maxFontSize: PTS_CLEAN_CONFIG.sizes.maxFontSize,
-    lineHeightRatio: PTS_CLEAN_CONFIG.sizes.lineHeightRatio,
-    supportedMarkerTypes: PTS_CLEAN_CONFIG.supportedMarkerTypes,
-    defaultMarkerType: PTS_CLEAN_CONFIG.defaultMarkerType,
-  });
-
-  const accentColor =
-    custom.accentColor && custom.accentColor !== '#6FA8FF'
-      ? custom.accentColor
-      : PTS_CLEAN_CONFIG.colors.accent;
-  const keywordColor =
-    custom.keywordColor && custom.keywordColor !== '#FFD166'
-      ? custom.keywordColor
-      : PTS_CLEAN_CONFIG.colors.keyword;
-  const textColor = isBlack
-    ? PTS_CLEAN_LIGHT_PALETTE.textPrimary
-    : PTS_CLEAN_CONFIG.colors.textPrimary;
-
-  // 1. Background
-  ctx.save();
-  if (isGreen) {
-    ctx.fillStyle = '#00FF00';
-    ctx.fillRect(0, 0, W, H);
-  } else if (isBlack) {
-    ctx.fillStyle = '#000000';
-    ctx.fillRect(0, 0, W, H);
-  } else {
-    const bgCanvas = getCachedPtsCleanBackdrop(W, H, accentColor);
-    ctx.drawImage(bgCanvas, 0, 0, W, H);
-  }
-
-  // Master enter & exit
-  const introP = easeOutCubic(progress(t, 0.04, schedule.introDuration * 0.85));
-  const exitP = progress(t, schedule.exitStart, schedule.totalDuration);
-  const exitFactor = 1 - easeInCubic(exitP);
-  const masterAlpha = clamp(introP * exitFactor, 0, 1);
-
-  if (masterAlpha <= 0.005) {
-    ctx.restore();
-    return;
-  }
-
-  ctx.globalAlpha = masterAlpha;
-
-  // In Green mode, draw a crisp hard-edged dark navy panel behind the list so white text & dividers chroma-key cleanly
-  if (isGreen) {
-    const padPanelX = 28;
-    const padPanelY = 24;
-    const panelX = Math.max(12, layout.boxX - padPanelX);
-    const panelY = Math.max(12, layout.contentTopY - padPanelY);
-    const panelW = Math.min(W - 24, layout.boxW + padPanelX * 2);
-    const panelH = Math.min(
-      H - 24,
-      layout.contentBottomY - layout.contentTopY + padPanelY * 2
-    );
-
-    // Hard offset shadow (no blur)
-    ctx.fillStyle = '#050811';
-    ctx.beginPath();
-    ctx.roundRect(panelX + 8, panelY + 8, panelW, panelH, 18);
-    ctx.fill();
-
-    ctx.fillStyle = PTS_CLEAN_CONFIG.colors.panelGreenFill;
-    ctx.strokeStyle = accentColor;
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.roundRect(panelX, panelY, panelW, panelH, 18);
-    ctx.fill();
-    ctx.stroke();
-  }
-
-  // Deterministic Points Camera (content layer only — backdrop & fixed green panel never move)
-  const camViewportBox: PointsCameraBox = {
-    x: layout.boxX,
-    y: layout.boxY,
-    w: layout.boxW,
-    h: layout.boxH,
-  };
-  const camItems: PointsCameraItemBox[] = layout.items.map((slot) => ({
-    x: slot.slotX,
-    y: slot.slotY,
-    w: slot.slotW,
-    h: slot.slotH,
-    startTime: slot.sched.startTime,
-    revealEnd: slot.sched.revealEnd,
-  }));
-  const titleOriginXForCam =
-    layout.titleLayout && layout.titleText.length > 0
-      ? layout.titleDirection === 'ltr'
-        ? layout.boxX + Math.round(layout.boxW * 0.04)
-        : layout.boxX +
-          layout.boxW -
-          Math.round(layout.boxW * 0.04) -
-          layout.titleLayout.boxWidth
-      : 0;
-  const titleCamBox: PointsCameraBox | null =
-    layout.titleLayout && layout.titleText.length > 0
-      ? {
-          x: titleOriginXForCam,
-          y: layout.titleY,
-          w: layout.titleLayout.boxWidth,
-          h: layout.titleLayout.totalHeight + 16,
-        }
-      : null;
-  const fullCamBounds = computeUnionBox(
-    titleCamBox ? [titleCamBox, ...camItems] : camItems
-  );
-  const cam = samplePointsCamera({
-    items: camItems,
-    fullBounds: fullCamBounds,
-    viewportBox: camViewportBox,
-    frameW: W,
-    frameH: H,
-    schedule,
-    zoom: resolvePointsCameraZoom(custom),
-    t,
-    active: layout.cameraActive,
-    titleBox: titleCamBox,
-  });
-  withPointsCameraLayer(ctx, cam, { frameW: W, frameH: H, pixelScale: size.scale, bgMode }, (ctx) => {
-
-  // 2. Optional Title
-  if (layout.titleLayout && layout.titleText.length > 0) {
-    const titleWipe = easeOutCubic(progress(t, 0.1, 0.52));
-    const isTitleLtr = layout.titleDirection === 'ltr';
-    const titleOriginX = isTitleLtr
-      ? layout.boxX + Math.round(layout.boxW * 0.04)
-      : layout.boxX +
-        layout.boxW -
-        Math.round(layout.boxW * 0.04) -
-        layout.titleLayout.boxWidth;
-
-    drawPointTextWithWipeAndKeywords({
-      ctx,
-      layout: layout.titleLayout,
-      originX: titleOriginX,
-      originY: layout.titleY,
-      wipeProgress: titleWipe,
-      textColor,
-      keywordColor,
-      underlineKeywords: true,
-    });
-
-    // Accent bar beneath title
-    const barW = Math.min(180, layout.boxW * 0.24) * titleWipe;
-    if (barW > 1) {
-      const barY = layout.titleY + layout.titleLayout.totalHeight + 10;
-      const barX = isTitleLtr
-        ? titleOriginX
-        : titleOriginX + layout.titleLayout.boxWidth - barW;
-      ctx.fillStyle = accentColor;
-      ctx.fillRect(barX, barY, barW, 4);
-    }
-  }
-
-  // 3. Items List with Popping Large Numerals + Thin Divider Lines + RTL Clip Wipe
-  const highlightCurrent = custom.pointsHighlightCurrent ?? true;
-
-  for (let i = 0; i < layout.items.length; i++) {
-    const slot = layout.items[i];
-    const sched = slot.sched;
-    if (t < sched.startTime) continue;
-
-    const itemAlpha = getPointHighlightAlpha(t, i, schedule.items, highlightCurrent, 0.45);
-    const numPopP = progress(t, sched.startTime, sched.startTime + 0.34);
-    const numScale = easeOutBack(numPopP, 1.85);
-    const wipeP = easeOutCubic(
-      progress(
-        t,
-        sched.startTime + 0.04,
-        sched.startTime + PTS_CLEAN_CONFIG.timings.itemWipeDuration
-      )
-    );
-
-    ctx.save();
-    ctx.globalAlpha = masterAlpha * itemAlpha;
-
-    // Large numeral / marker in accent color
-    if (slot.markerText) {
-      const scaleFactor =
-        slot.markerText.length >= 2
-          ? PTS_CLEAN_CONFIG.sizes.markerScale * 0.84
-          : PTS_CLEAN_CONFIG.sizes.markerScale;
-      const markerFontSize = Math.round(layout.fontSize * scaleFactor);
-      ctx.save();
-      ctx.translate(slot.markerCenterX, slot.markerCenterY);
-      ctx.scale(numScale, numScale);
-      applyStudioCanvasTextProps(
-        ctx,
-        layout.fontFamily,
-        800,
-        markerFontSize,
-        slot.direction
-      );
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = accentColor;
-      ctx.fillText(slot.markerText, 0, 2);
-      ctx.restore();
-    }
-
-    // Item text revealed by right-to-left (or LTR) clip wipe
-    drawPointTextWithWipeAndKeywords({
-      ctx,
-      layout: slot.layout,
-      originX: slot.textX,
-      originY: slot.textY,
-      wipeProgress: wipeP,
-      textColor,
-      keywordColor,
-      underlineKeywords: true,
-    });
-
-    // Thin divider line below item (except after the last item)
-    if (i < layout.items.length - 1) {
-      const divW = slot.slotW * wipeP;
-      const isItemLtr = slot.direction === 'ltr';
-      const divX = isItemLtr ? slot.slotX : slot.slotX + slot.slotW - divW;
-      const divY = Math.round(slot.slotY + slot.slotH + (layout.items[i + 1].slotY - (slot.slotY + slot.slotH)) * 0.5);
-
-      ctx.strokeStyle = isBlack
-        ? hexToRgba(accentColor, 0.38)
-        : PTS_CLEAN_CONFIG.colors.divider;
-      ctx.lineWidth = isBlack ? 1.5 : 1.2;
-      ctx.beginPath();
-      ctx.moveTo(divX, divY);
-      ctx.lineTo(divX + divW, divY);
-      ctx.stroke();
-    }
-
-    ctx.restore();
-  }
-
-  });
-  ctx.restore();
-};

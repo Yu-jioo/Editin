@@ -1,4 +1,6 @@
-export type StudioMode = 'quote' | 'phrase' | 'chat' | 'points' | 'branch' | 'image' | 'video' | 'stats' | 'lowerthird' | 'quiz';
+export type StudioMode = 'quote' | 'phrase' | 'chat' | 'points' | 'branch' | 'image' | 'video' | 'stats' | 'lowerthird' | 'quiz' | 'history';
+
+export type SplitScreenSide = 'right' | 'left' | 'top' | 'bottom';
 
 export type QuoteStyleId =
   | 'midnight-blue'
@@ -21,10 +23,13 @@ export type ChatStyleId =
   | 'chat_terminal';
 
 export type PointsStyleId =
-  | 'pts_clean'
   | 'pts_timeline'
   | 'pts_ranking'
-  | 'pts_flyer';
+  | 'pts_flyer'
+  | 'pts_cinematic'
+  | 'pts_crystal'
+  | 'pts_orbit'
+  | 'pts_steps';
 
 export type ImageStyleId =
   | 'img_polaroid'
@@ -93,7 +98,15 @@ export interface GalleryRuntimeMediaEntry {
 
 export type FloatingThemeVariant = 'gems' | 'glass' | 'gold';
 
-export type FlyerCreatureId = 'orb' | 'butterfly' | 'bat' | 'firefly';
+export type FlyerCreatureId =
+  | 'orb'
+  | 'butterfly'
+  | 'bat'
+  | 'firefly'
+  | 'hummingbird'
+  | 'dragonfly'
+  | 'owl'
+  | 'phoenix';
 
 export type FlyerCricketPresetId = 'distant_soft' | 'damp_forest' | 'midnight_calm';
 
@@ -236,6 +249,45 @@ export interface QuizTimingConfig {
   questionTransition: number; // fixed 0.6s
 }
 
+export type HistoryStyleId =
+  | 'hist_scroll'
+  | 'hist_neon'
+  | 'hist_path'
+  | 'hist_film'
+  | 'hist_years';
+
+export type HistoryEventImportance = 'normal' | 'major';
+export type HistorySpacingMode = 'equal' | 'proportional';
+export type HistoryDirectionMode = 'horizontal-rtl' | 'vertical';
+export type HistoryCameraMode = 'follow' | 'auto' | 'off';
+export type HistoryImageShape = 'circle' | 'rounded';
+
+export interface HistoryEventItem {
+  id: string;
+  dateText: string; // free text e.g. "٦٣٢ م", "٥٧٠ ق.م", "١٤٤٥ هـ"
+  sortKey?: number | null; // auto-parsed numeric year (negative for ق.م)
+  title: string; // up to ~8 words (supports *word*)
+  description?: string; // optional up to ~20 words (supports *word*)
+  importance: HistoryEventImportance;
+  imageShape?: HistoryImageShape;
+  imageCrop?: CropState;
+}
+
+export interface HistoryEraItem {
+  id: string;
+  name: string;
+  start: number;
+  end: number;
+  color: string;
+}
+
+export interface HistoryTimingConfig {
+  eventInterval: number; // 1.5 - 5.0s (default 2.6)
+  endHold: number; // 1.0 - 6.0s (default 2.5)
+  introDuration?: number; // fixed 0.8s
+  exitDuration?: number; // fixed 0.6s
+}
+
 export type StyleId =
   | QuoteStyleId
   | PhraseStyleId
@@ -247,7 +299,8 @@ export type StyleId =
   | GalleryStyleId
   | StatsStyleId
   | LowerThirdStyleId
-  | QuizStyleId;
+  | QuizStyleId
+  | HistoryStyleId;
 
 export type VideoEndBehavior = 'freeze' | 'loop';
 export type VideoPipShape = 'circle' | 'rounded-rect';
@@ -347,35 +400,132 @@ export type AnnotationType =
 
 export type PixelDensity = 1 | 2 | 3 | 4;
 
-export type SfxType =
-  | 'whoosh'
-  | 'impact'
-  | 'whoosh-impact'
-  | 'pop'
-  | 'shutter'
-  | 'slap'
-  | 'key-clicks'
-  | 'message-pop'
-  | 'play-click'
-  | 'glitch'
-  | 'tick-count'
-  | 'swipe'
-  | 'quiz';
+export type SoundEventType =
+  | 'enter'
+  | 'exit'
+  | 'line'
+  | 'word'
+  | 'keystroke'
+  | 'lineEnd'
+  | 'keyword'
+  | 'item'
+  | 'node'
+  | 'count'
+  | 'countEnd'
+  | 'reveal'
+  | 'hop'
+  | 'camera'
+  | 'draw'
+  | 'stamp'
+  | 'power'
+  | 'correct'
+  | 'wrong'
+  | 'tick';
 
-export interface SfxSettings {
-  enabled: boolean;
-  type: SfxType;
-  volume: number; // 0.0 to 1.0 (default 0.6)
-  offset: number; // -0.3 to +0.3s
-  keywordHit: boolean;
-  itemHit?: boolean; // "نقرة عند كل نقطة" in Points mode
-  nodeHit?: boolean; // "نقرة عند كل عقدة" in Branching Points mode
-  statHit?: boolean; // "صوت عند كل رقم" in Stats mode
-  tagHit?: boolean; // "تكة خفيفة عند الشارة" in Lower Thirds mode
-  quizTickHit?: boolean; // "تكة العدّاد" in Quiz mode
-  quizOptionWhoosh?: boolean; // "ظهور الخيارات" in Quiz mode
-  quizSuspenseSwell?: boolean; // "تشويق قبل الكشف" in Quiz mode
-  quizRevealChime?: boolean; // "نغمة الكشف" in Quiz mode
+export type SoundCategoryId =
+  | 'text'
+  | 'numbers'
+  | 'transitions'
+  | 'keywords'
+  | 'motion'
+  | 'outcomes';
+
+export interface SoundEvent {
+  t: number; // seconds from start of scene
+  type: SoundEventType;
+  index: number;
+  level: number; // hierarchy depth or normalized 0..1 progress hint
+  x: number; // normalized horizontal position 0..1 for subtle stereo panning
+  intensity: number; // 0..1
+  duration?: number; // optional span for continuous/modulated sounds (draw, hum, riser)
+  speed?: number; // optional normalized stroke/motion speed for modulated primitives
+  variantHint?: string; // creature id, 'on'/'off', tree theme, etc.
+  label?: string; // Arabic display label for preview timeline marker tooltip
+}
+
+export type SoundPrimitiveId =
+  | 'tick'
+  | 'click'
+  | 'keyThunk'
+  | 'swish'
+  | 'whoosh'
+  | 'pop'
+  | 'bubble'
+  | 'glassTap'
+  | 'chime'
+  | 'bell'
+  | 'pluck'
+  | 'sparkle'
+  | 'riser'
+  | 'impact'
+  | 'boom'
+  | 'stamp'
+  | 'paperRustle'
+  | 'paperSlap'
+  | 'penScribble'
+  | 'brushSwish'
+  | 'inkDrop'
+  | 'zap'
+  | 'flicker'
+  | 'hum'
+  | 'crtOn'
+  | 'crtOff'
+  | 'beep'
+  | 'digitalBlip'
+  | 'shutter'
+  | 'filmTick'
+  | 'flutter'
+  | 'heartbeat'
+  | 'odometerClick'
+  | 'success'
+  | 'wrong'
+  | 'swell'
+  | 'shimmer';
+
+export interface SoundPrimitiveLayer {
+  primitive: SoundPrimitiveId;
+  delay?: number; // relative seconds offset inside event
+  pitch?: number; // pitch multiplier (default 1.0)
+  gain?: number; // gain multiplier (default 1.0)
+  decay?: number; // decay multiplier (default 1.0)
+  reverb?: number; // wet reverb send 0..1
+  pentatonicStep?: boolean; // map event.index onto soft pentatonic ratios
+  pitchRamp?: number; // pitch multiplier + pitchRamp * event.level
+  duration?: number; // override duration in seconds
+}
+
+export type StyleSfxEventSpec = SoundPrimitiveLayer | SoundPrimitiveLayer[];
+
+export interface StyleSfxProfile {
+  id: string;
+  mode: StudioMode;
+  events: Partial<Record<SoundEventType, StyleSfxEventSpec>>;
+  creatureHops?: Partial<Record<FlyerCreatureId, StyleSfxEventSpec>>;
+  powerOff?: StyleSfxEventSpec;
+  steadyHumGain?: number;
+}
+
+export type SoundIntensity = 'light' | 'medium' | 'full';
+export type SoundVariant = 'soft' | 'default' | 'mechanical';
+
+export interface SoundCategoryFlags {
+  text: boolean;
+  numbers: boolean;
+  transitions: boolean;
+  keywords: boolean;
+  motion: boolean;
+  outcomes: boolean;
+}
+
+export interface SoundSettings {
+  enabled: boolean; // default false
+  volume: number; // 0.05 to 1.0 (default 0.6)
+  intensity: SoundIntensity; // 'light' | 'medium' | 'full' (default 'medium')
+  offset: number; // -0.3 to +0.3s (default 0)
+  categories: SoundCategoryFlags; // all default true
+  variant: SoundVariant; // 'soft' | 'default' | 'mechanical' (default 'default')
+  duckMusic: boolean; // default true (-4 dB music ducking under SFX)
+  showTimelineMarkers: boolean; // preview-only color-coded timeline dots
 }
 
 export interface SceneEventTimes {
@@ -395,11 +545,11 @@ export interface SceneEventTimes {
   countdownFinal3Flags?: boolean[][];
   suspenseTimes?: number[];
   revealTimes?: number[];
+  eventTimes?: number[];
+  cameraMoveTimes?: number[];
   rootTime?: number;
   branchTimes?: number[];
   subTimes?: number[][];
-  nodeSfxStyle?: 'pop' | 'chime';
-  itemSfxStyle?: 'pop' | 'whoosh' | 'chime';
   sendTimes?: number[];
   receiveTimes?: number[];
   keystrokeTimes?: number[];
@@ -436,7 +586,13 @@ export type GeometricShape = 'circle' | 'rounded-square' | 'arch';
 export type MinimalTheme = 'dark' | 'light';
 export type CalligraphyTheme = 'night' | 'paper';
 export type CalmStyleTheme = 'dark' | 'light';
-export type TimelineStyleTheme = 'dark' | 'light' | 'purple';
+export type TimelineStyleTheme =
+  | 'dark'
+  | 'purple'
+  | 'light'
+  | 'emerald'
+  | 'amber'
+  | 'ocean';
 
 export type ArabicFontFamily =
   | 'Amiri'
@@ -537,6 +693,10 @@ export interface QuoteContent {
   ltAvatarCrop?: CropState;
   quizQuestions?: QuizQuestionItem[];
   quizMedia?: Record<string, { source: HTMLImageElement | HTMLCanvasElement | null; id?: string; crop?: CropState }>;
+  historyTitle?: string;
+  historyEvents?: HistoryEventItem[];
+  historyEras?: HistoryEraItem[];
+  historyMedia?: Record<string, { source: HTMLImageElement | HTMLCanvasElement | null; id?: string; crop?: CropState }>;
 }
 
 export interface TimelineConfig {
@@ -598,6 +758,16 @@ export interface StyleCustomization {
   quizShowProgress?: boolean;
   quizCorrectColor?: string;
   quizWrongColor?: string;
+  historyStyleId?: HistoryStyleId;
+  historyTitle?: string;
+  historyEvents?: HistoryEventItem[];
+  historyEras?: HistoryEraItem[];
+  historyTiming?: HistoryTimingConfig;
+  historySpacing?: HistorySpacingMode;
+  historyDirection?: HistoryDirectionMode;
+  historyCamera?: HistoryCameraMode;
+  historyCameraZoom?: number; // 1.1 - 1.8 (default 1.4)
+  historyDigits?: StatsDigitMode;
   galleryEnabled?: boolean;
   galleryStyleId?: GalleryStyleId;
   galleryAppearance?: GalleryAppearanceMode;
@@ -606,7 +776,6 @@ export interface StyleCustomization {
   galleryFloatIntensity?: number; // 0.0 - 1.5 (default 1.0)
   galleryEndHold?: number; // 1.0 - 8.0s (default 3.0)
   galleryItems?: GalleryItemConfig[];
-  galleryItemSfxType?: 'pop' | 'whoosh' | 'chime';
   galleryCircleMotionMode?: GalleryCircleMotionMode; // 'continuous' (default) | 'step'
   galleryCircleDirection?: GalleryCircleDirection; // 'cw' (default) | 'ccw'
   galleryCircleSpeed?: number; // 4 - 40 deg/s (default 14)
@@ -628,7 +797,7 @@ export interface StyleCustomization {
   minimalShape: GeometricShape; // used by Style 3 Modern Minimal
   minimalTheme?: MinimalTheme; // 'dark' | 'light' used by Style 3 Modern Minimal
   calligraphyTheme?: CalligraphyTheme; // 'night' | 'paper' used by Phrase Style 1 Calligraphy Ink
-  timelineTheme?: TimelineStyleTheme; // 'dark' | 'light' | 'purple' (Cinematic Dark Purple) for pts_timeline
+  timelineTheme?: TimelineStyleTheme; // 'dark' | 'purple' | 'light' | 'emerald' | 'amber' | 'ocean' for pts_timeline
   flyerTheme?: CalmStyleTheme; // 'dark' | 'light' (Calm White Gradient) for phrase_flyer & pts_flyer
   styleTheme?: CalmStyleTheme; // 'dark' | 'light' shared alias for timeline & flyer themes
   backgroundBlur?: number; // 0 to 16px background blur
@@ -644,6 +813,7 @@ export interface StyleCustomization {
   chatTiming?: ChatTimingConfig;
   pointsMarkerType?: PointsMarkerType; // 'western' | 'arabic-indic' | 'bullets' | 'checks' | 'none'
   pointsHighlightCurrent?: boolean; // default true
+  pointsStaticReveal?: boolean; // default false: in pts_timeline & pts_flyer, keep path/title static, hide creature/pulses, and fade in points calmly
   pointsRankingTheme?: PointsRankingTheme; // 'obsidian' (default dark editorial) | 'ivory' (warm paper editorial)
   pointsCamera?: PointsCameraMode; // 'off' (default) | 'follow' | 'auto'
   pointsCameraZoom?: number; // 1.1 to 1.6 (default 1.3)
@@ -705,6 +875,9 @@ export interface StyleCustomization {
   flyerCricketVolume?: number; // 0.05 to 1.0 (default 0.35)
   ptsFlyerLayout?: PointsFlyerLayout; // 'vertical' (default) | 'horizontal-cards' for pts_flyer
   greenScreen: boolean; // replaces background with solid #00FF00 (synced with backgroundMode === 'green')
+  splitScreenEnabled?: boolean; // splits canvas into style panel + flat #00FF00 chroma green area (except lowerthird)
+  splitScreenSide?: SplitScreenSide; // 'right' | 'left' | 'top' | 'bottom' (defaults: 'right' in 16:9, 'bottom' in 9:16)
+  splitScreenSizePct?: number; // 25..60 (default 40), stored as percentage
   seed: number; // deterministic seed for particles/grain
 }
 
@@ -747,7 +920,9 @@ export interface StyleMetadata {
   defaultMarkerType?: PointsMarkerType;
   supportedBranchLayouts?: BranchLayoutMode[];
   hideBranchLayoutSelector?: boolean;
+  hideHistoryDirectionSelector?: boolean;
   defaultImageFit?: ImageFitMode;
+  sfxProfile?: StyleSfxProfile;
 }
 
 export interface StudioPreset {
@@ -765,6 +940,7 @@ export interface StudioPreset {
   pointsTiming?: PointsTimingConfig;
   pointsMarkerType?: PointsMarkerType;
   pointsHighlightCurrent?: boolean;
+  pointsStaticReveal?: boolean;
   pointsRankingTheme?: PointsRankingTheme;
   pointsCamera?: PointsCameraMode;
   pointsCameraZoom?: number;
@@ -834,7 +1010,6 @@ export interface StudioPreset {
   galleryFloatIntensity?: number;
   galleryEndHold?: number;
   galleryItems?: GalleryItemConfig[];
-  galleryItemSfxType?: 'pop' | 'whoosh' | 'chime';
   galleryCircleMotionMode?: GalleryCircleMotionMode;
   galleryCircleDirection?: GalleryCircleDirection;
   galleryCircleSpeed?: number;
@@ -877,11 +1052,24 @@ export interface StudioPreset {
   quizShowProgress?: boolean;
   quizCorrectColor?: string;
   quizWrongColor?: string;
+  historyStyleId?: HistoryStyleId;
+  historyTitle?: string;
+  historyEvents?: HistoryEventItem[];
+  historyEras?: HistoryEraItem[];
+  historyTiming?: HistoryTimingConfig;
+  historySpacing?: HistorySpacingMode;
+  historyDirection?: HistoryDirectionMode;
+  historyCamera?: HistoryCameraMode;
+  historyCameraZoom?: number;
+  historyDigits?: StatsDigitMode;
+  splitScreenEnabled?: boolean;
+  splitScreenSide?: SplitScreenSide;
+  splitScreenSizePct?: number;
   timeline: TimelineConfig;
   customization: StyleCustomization;
   exportSettings: Omit<ExportSettings, 'audioFile'>;
   quotationMarks: QuotationMarkStyle;
-  sfxSettings?: SfxSettings;
+  soundSettings?: SoundSettings;
 }
 
 export type PureStyleRenderer = (

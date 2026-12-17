@@ -4,6 +4,7 @@ import {
   BranchStyleId,
   ChatStyleId,
   GalleryStyleId,
+  HistoryStyleId,
   ImageStyleId,
   LowerThirdStyleId,
   PhraseStyleId,
@@ -80,6 +81,8 @@ export const StyleThumbnailCard: React.FC<StyleThumbnailCardProps> = ({
             : undefined
           : custom.ltSecondaryColor,
       quizStyleId: cardMode === 'quiz' ? (styleMeta.id as QuizStyleId) : custom.quizStyleId,
+      historyStyleId: cardMode === 'history' ? (styleMeta.id as HistoryStyleId) : custom.historyStyleId,
+      historyCamera: cardMode === 'history' ? 'off' : custom.historyCamera,
       videoBox: isGalleryCard
         ? { x: 6, y: 6, w: 88, h: 88 }
         : cardMode === 'video'
@@ -95,7 +98,8 @@ export const StyleThumbnailCard: React.FC<StyleThumbnailCardProps> = ({
         cardMode === 'video' ||
         cardMode === 'branch' ||
         cardMode === 'stats' ||
-        cardMode === 'quiz'
+        cardMode === 'quiz' ||
+        cardMode === 'history'
           ? 'fullscreen'
           : custom.position,
       backgroundMode: 'style',
@@ -132,7 +136,8 @@ export const StyleThumbnailCard: React.FC<StyleThumbnailCardProps> = ({
             cardMode === 'chat' ||
             cardMode === 'points' ||
             cardMode === 'branch' ||
-            cardMode === 'stats'
+            cardMode === 'stats' ||
+            cardMode === 'history'
           ? Math.max(effective.enter + 0.25, effective.exitStart - 0.5)
           : cardMode === 'image' || cardMode === 'video'
             ? effective.enter + effective.hold * 0.45

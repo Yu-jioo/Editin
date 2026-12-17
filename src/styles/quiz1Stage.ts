@@ -13,7 +13,6 @@ import {
   hexToRgba,
   lerp,
   mixHexColor,
-  progress,
 } from '../utils/math';
 import { applyStudioCanvasTextProps, drawBidiWord } from '../utils/textLayout';
 import {
@@ -21,6 +20,7 @@ import {
   drawQuizArabicTextLayout,
   drawQuizBackdrop,
   drawQuizConfettiBurst,
+  drawQuizGlassPanel,
   drawQuizHeaderBadges,
   drawQuizQuestionImage,
   drawQuizResultMark,
@@ -61,7 +61,7 @@ export const QUIZ_STAGE_CONFIG: StyleMetadata = {
   mode: 'quiz',
   nameAr: 'مسرح المسابقات',
   nameEn: 'Game Stage',
-  descriptionAr: 'ألواح سداسية بشارات ذهبية وإضاءة كاشفة نحو الإجابة الصحيحة',
+  descriptionAr: 'ألواح زجاجية سداسية بإطار ذهبي ومؤقت ثقافي هادئ نحو الإجابة الصحيحة',
   defaultAccent: QUIZ_STAGE_THEME.defaultAccent,
   defaultKeywordColor: QUIZ_STAGE_THEME.defaultKeywordColor,
   defaultQuoteFont: QUIZ_STAGE_THEME.defaultFont,
@@ -81,7 +81,7 @@ function traceHexPlatePath(
   w: number,
   h: number
 ): void {
-  const bevel = Math.min(h * 0.44, 24);
+  const bevel = Math.min(h * 0.42, 22);
   const midY = y + h * 0.5;
   ctx.beginPath();
   ctx.moveTo(x + bevel, y);
@@ -133,34 +133,43 @@ export const renderQuizStage: PureStyleRenderer = (
   ctx.globalAlpha = state.sceneExitAlpha * state.questionFadeIn;
   ctx.translate(0, state.questionSlideOffset);
 
-  // Subtle stage container in compact non-fullscreen green mode for clarity
+  // Refined stage amphitheater frame in compact layout
   if (bgMode !== 'black' && layout.isCompact) {
-    ctx.save();
-    ctx.fillStyle = bgMode === 'green' ? '#140F33' : 'rgba(13, 10, 34, 0.72)';
-    ctx.strokeStyle = bgMode === 'green' ? colors.accent : hexToRgba(colors.accent, 0.42);
-    ctx.lineWidth = bgMode === 'green' ? 3 : 2;
-    ctx.beginPath();
-    ctx.roundRect(layout.boxX, layout.boxY, layout.boxWidth, layout.boxHeight, 22);
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
+    drawQuizGlassPanel(
+      ctx,
+      () => {
+        ctx.beginPath();
+        ctx.roundRect(layout.boxX, layout.boxY, layout.boxWidth, layout.boxHeight, 22);
+      },
+      {
+        x: layout.boxX,
+        y: layout.boxY,
+        w: layout.boxWidth,
+        h: layout.boxHeight,
+        bgMode,
+        accent: colors.accent,
+        baseDarkHex: '#131538',
+        borderWidth: bgMode === 'green' ? 2.8 : 1.6,
+        sheenAlpha: 0.06,
+      }
+    );
   }
 
-  // Spotlight cone snapping onto correct plate on reveal (style mode only)
+  // Calm warm ambient halo behind revealed correct plate (style mode only)
   const correctSlot = layout.optionSlots[q.correctIndex];
   if (bgMode === 'style' && state.isRevealed && correctSlot) {
     ctx.save();
-    ctx.globalAlpha *= state.revealProgress * 0.75;
+    ctx.globalAlpha *= state.revealProgress * 0.55;
     const spotGrad = ctx.createRadialGradient(
       correctSlot.centerX,
       correctSlot.centerY,
-      10,
+      8,
       correctSlot.centerX,
       correctSlot.centerY,
-      Math.max(correctSlot.w, correctSlot.h) * 0.95
+      Math.max(correctSlot.w, correctSlot.h) * 0.85
     );
-    spotGrad.addColorStop(0, hexToRgba(colors.correct, 0.36));
-    spotGrad.addColorStop(0.55, hexToRgba(colors.accent, 0.14));
+    spotGrad.addColorStop(0, hexToRgba(colors.correct, 0.24));
+    spotGrad.addColorStop(0.6, hexToRgba(colors.accent, 0.08));
     spotGrad.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = spotGrad;
     ctx.fillRect(layout.boxX, layout.boxY, layout.boxWidth, layout.boxHeight);
@@ -173,46 +182,76 @@ export const renderQuizStage: PureStyleRenderer = (
       bgMode === 'black'
         ? 'transparent'
         : bgMode === 'green'
-          ? '#1E1646'
-          : 'rgba(255,255,255,0.09)',
-    pillBorder: bgMode === 'black' ? colors.accent : hexToRgba(colors.accent, 0.55),
+          ? '#1A1C46'
+          : 'rgba(22, 26, 58, 0.72)',
+    pillBorder: bgMode === 'black' ? colors.accent : hexToRgba(colors.accent, 0.52),
     pillText: '#F8FAFC',
     catBg:
       bgMode === 'black'
         ? 'transparent'
         : bgMode === 'green'
-          ? mixHexColor('#1E1646', colors.accent, 0.25)
-          : hexToRgba(colors.accent, 0.2),
+          ? mixHexColor('#1A1C46', colors.accent, 0.24)
+          : hexToRgba(colors.accent, 0.18),
     catText: bgMode === 'green' ? '#FFFFFF' : colors.keyword,
     alpha: state.questionFadeIn,
     bgMode,
   });
 
-  // Circular stage timer at top center
+  // Optical cultural circular dial timer at top center
   {
     const { cx, cy, radius } = layout.timerPos;
     const timerColor = state.isFinal3Sec ? colors.wrong : colors.accent;
+    const activeDialColor = state.isRevealed ? colors.correct : timerColor;
     ctx.save();
     ctx.translate(cx + state.shakeX, cy + state.shakeY);
     ctx.scale(state.pulseScale, state.pulseScale);
 
-    // Outer backing circle
-    ctx.fillStyle =
-      bgMode === 'black'
-        ? 'transparent'
-        : bgMode === 'green'
-          ? '#120D2D'
-          : 'rgba(11, 14, 34, 0.88)';
+    // Outer architectural halo ring
+    if (bgMode !== 'green') {
+      ctx.beginPath();
+      ctx.arc(0, 0, radius + 5, 0, Math.PI * 2);
+      ctx.strokeStyle = hexToRgba(activeDialColor, 0.24);
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+    }
+
+    // Dial face
     ctx.beginPath();
     ctx.arc(0, 0, radius, 0, Math.PI * 2);
+    if (bgMode === 'black') {
+      ctx.fillStyle = 'rgba(10, 14, 24, 0.25)';
+    } else if (bgMode === 'green') {
+      ctx.fillStyle = '#121536';
+    } else {
+      const dg = ctx.createRadialGradient(0, -radius * 0.28, 2, 0, 0, radius);
+      dg.addColorStop(0, '#222659');
+      dg.addColorStop(1, '#0C0F29');
+      ctx.fillStyle = dg;
+    }
     ctx.fill();
 
+    // Base dial track
     ctx.strokeStyle =
-      bgMode === 'green' ? '#312E81' : 'rgba(255,255,255,0.16)';
-    ctx.lineWidth = Math.max(4, radius * 0.14);
+      bgMode === 'green' ? '#313674' : 'rgba(255, 255, 255, 0.14)';
+    ctx.lineWidth = Math.max(3.5, radius * 0.12);
     ctx.stroke();
 
-    // Active countdown arc
+    // Subtle radial dial tick marks
+    const tickCount = 12;
+    ctx.strokeStyle =
+      bgMode === 'green' ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.28)';
+    ctx.lineWidth = 1.2;
+    for (let ti = 0; ti < tickCount; ti++) {
+      const ang = (ti / tickCount) * Math.PI * 2 - Math.PI * 0.5;
+      const rIn = radius * 0.74;
+      const rOut = radius * 0.84;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(ang) * rIn, Math.sin(ang) * rIn);
+      ctx.lineTo(Math.cos(ang) * rOut, Math.sin(ang) * rOut);
+      ctx.stroke();
+    }
+
+    // Smooth dual-track active countdown arc
     if (state.countdownFraction > 0.005) {
       ctx.beginPath();
       ctx.arc(
@@ -222,19 +261,19 @@ export const renderQuizStage: PureStyleRenderer = (
         -Math.PI * 0.5,
         -Math.PI * 0.5 + Math.PI * 2 * state.countdownFraction
       );
-      ctx.strokeStyle = state.isRevealed ? colors.correct : timerColor;
-      ctx.lineWidth = Math.max(5, radius * 0.16);
+      ctx.strokeStyle = activeDialColor;
+      ctx.lineWidth = Math.max(4.2, radius * 0.145);
       ctx.lineCap = 'round';
       ctx.stroke();
     }
 
-    // Countdown numeral (digits only!)
+    // Countdown numeral (digits only)
     const numStr = String(state.countdownRemainingSec);
     applyStudioCanvasTextProps(
       ctx,
       'Cairo',
       800,
-      Math.round(radius * 0.92),
+      Math.round(radius * 0.88),
       'ltr'
     );
     ctx.fillStyle = state.isRevealed
@@ -259,17 +298,45 @@ export const renderQuizStage: PureStyleRenderer = (
     state.questionFadeIn
   );
 
-  // Question text panel + line-by-line fade + rise
+  // Hexagonal glass question plate
   if (bgMode !== 'black') {
-    ctx.save();
     const qb = layout.questionBoxRect;
-    traceHexPlatePath(ctx, qb.x - 10, qb.y - 6, qb.w + 20, qb.h + 12);
-    ctx.fillStyle = bgMode === 'green' ? '#19133F' : 'rgba(20, 18, 52, 0.84)';
-    ctx.fill();
-    ctx.strokeStyle = bgMode === 'green' ? colors.accent : hexToRgba(colors.accent, 0.65);
-    ctx.lineWidth = 2.5;
-    ctx.stroke();
-    ctx.restore();
+    const qx = qb.x - 10;
+    const qy = qb.y - 6;
+    const qw = qb.w + 20;
+    const qh = qb.h + 12;
+    drawQuizGlassPanel(
+      ctx,
+      () => traceHexPlatePath(ctx, qx, qy, qw, qh),
+      {
+        x: qx,
+        y: qy,
+        w: qw,
+        h: qh,
+        bgMode,
+        accent: colors.accent,
+        baseDarkHex: '#17153E',
+        borderWidth: bgMode === 'green' ? 2.4 : 1.7,
+        sheenAlpha: 0.12,
+      }
+    );
+
+    // Subtle upper cultural crown line on question glass plate (style mode)
+    if (bgMode === 'style') {
+      const bevel = Math.min(qh * 0.42, 22);
+      ctx.save();
+      const crownGrad = ctx.createLinearGradient(qx + bevel, qy, qx + qw - bevel, qy);
+      crownGrad.addColorStop(0, 'rgba(255,255,255,0)');
+      crownGrad.addColorStop(0.5, hexToRgba(colors.accent, 0.72));
+      crownGrad.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.strokeStyle = crownGrad;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(qx + bevel + 12, qy + 1);
+      ctx.lineTo(qx + qw - bevel - 12, qy + 1);
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   drawQuizArabicTextLayout(ctx, layout.questionLayout, {
@@ -281,15 +348,15 @@ export const renderQuizStage: PureStyleRenderer = (
     lineDurSec: 0.34,
   });
 
-  // Suspense dim overlay over unselected canvas before reveal
+  // Gentle suspense veil before reveal
   if (state.isSuspense && bgMode !== 'green') {
     ctx.save();
-    ctx.fillStyle = `rgba(4, 6, 16, ${state.suspenseDimAlpha.toFixed(3)})`;
+    ctx.fillStyle = `rgba(6, 9, 24, ${(state.suspenseDimAlpha * 0.75).toFixed(3)})`;
     ctx.fillRect(layout.boxX, layout.boxY, layout.boxWidth, layout.boxHeight);
     ctx.restore();
   }
 
-  // Glossy hexagonal option plates with gold letter badges
+  // Luminous hexagonal glass option plates
   const isLtr = layout.direction === 'ltr';
   for (let oi = 0; oi < layout.optionSlots.length; oi++) {
     const slot = layout.optionSlots[oi];
@@ -297,16 +364,16 @@ export const renderQuizStage: PureStyleRenderer = (
     if (pop <= 0.01) continue;
 
     const isCorrect = oi === q.correctIndex;
-    let optScale = clamp(pop, 0, 1.15);
+    let optScale = lerp(0.96, 1, pop);
     let optAlpha = clamp(pop, 0, 1);
 
     if (state.isSuspense) {
-      optAlpha *= 0.78;
+      optAlpha *= 0.84;
     } else if (state.isRevealed) {
       if (isCorrect) {
-        optScale *= lerp(1, 1.045, state.revealProgress);
+        optScale *= lerp(1, 1.032, state.revealProgress);
       } else {
-        optScale *= lerp(1, 0.955, state.revealProgress);
+        optScale *= lerp(1, 0.965, state.revealProgress);
         optAlpha *= lerp(1, 0.42, state.revealProgress);
       }
     }
@@ -317,71 +384,67 @@ export const renderQuizStage: PureStyleRenderer = (
     ctx.scale(optScale, optScale);
     ctx.translate(-slot.centerX, -slot.centerY);
 
-    // Hard offset shadow in green mode, crisp dark base in style mode
+    // Crisp hard offset backing in green mode only
     if (bgMode === 'green') {
       ctx.save();
-      ctx.translate(4, 5);
+      ctx.translate(3, 4);
       traceHexPlatePath(ctx, slot.x, slot.y, slot.w, slot.h);
-      ctx.fillStyle = '#0B081C';
+      ctx.fillStyle = '#0A0D22';
       ctx.fill();
       ctx.restore();
     }
 
-    traceHexPlatePath(ctx, slot.x, slot.y, slot.w, slot.h);
-    if (bgMode === 'black') {
-      ctx.fillStyle =
-        state.isRevealed && isCorrect
-          ? hexToRgba(colors.correct, 0.22)
-          : 'rgba(0,0,0,0)';
-    } else if (state.isRevealed && isCorrect) {
-      ctx.fillStyle =
-        bgMode === 'green'
-          ? colors.correct
-          : mixHexColor(colors.correct, '#0E172A', 0.25);
-    } else if (bgMode === 'green') {
-      ctx.fillStyle = '#1E1A47';
-    } else {
-      const plateGrad = ctx.createLinearGradient(slot.x, slot.y, slot.x, slot.y + slot.h);
-      plateGrad.addColorStop(0, '#2B2462');
-      plateGrad.addColorStop(0.48, '#1B1845');
-      plateGrad.addColorStop(1, '#121030');
-      ctx.fillStyle = plateGrad;
-    }
-    ctx.fill();
+    drawQuizGlassPanel(
+      ctx,
+      () => traceHexPlatePath(ctx, slot.x, slot.y, slot.w, slot.h),
+      {
+        x: slot.x,
+        y: slot.y,
+        w: slot.w,
+        h: slot.h,
+        bgMode,
+        accent: colors.accent,
+        baseDarkHex: '#1A184A',
+        isHighlighted: state.isRevealed && isCorrect,
+        highlightColor: colors.correct,
+        isWrongDimmed: state.isRevealed && !isCorrect,
+        wrongColor: colors.wrong,
+        borderWidth: state.isRevealed && isCorrect ? 3.2 : 1.8,
+        sheenAlpha: 0.11,
+      }
+    );
 
-    // Glossy top sheen highlight strip (style mode only)
-    if (bgMode === 'style') {
-      ctx.save();
-      traceHexPlatePath(ctx, slot.x + 2, slot.y + 2, slot.w - 4, slot.h * 0.48);
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
-      ctx.fill();
-      ctx.restore();
-    }
-
-    // Border ring
-    traceHexPlatePath(ctx, slot.x, slot.y, slot.w, slot.h);
-    ctx.strokeStyle =
-      state.isRevealed && isCorrect
-        ? colors.correct
-        : state.isRevealed && !isCorrect
-          ? colors.wrong
-          : colors.accent;
-    ctx.lineWidth = state.isRevealed && isCorrect ? 3.5 : 2.2;
-    ctx.stroke();
-
-    // Gold letter badge inside hex plate (on RIGHT for RTL, LEFT for LTR)
+    // Refined jewel badge inside hex plate
     const br = layout.badgeRadius;
     const badgeCx = isLtr ? slot.x + br + 20 : slot.x + slot.w - br - 20;
     const badgeCy = slot.centerY;
 
+    // Outer concentric halo ring on badge
+    ctx.beginPath();
+    ctx.arc(badgeCx, badgeCy, br + 3, 0, Math.PI * 2);
+    ctx.strokeStyle =
+      state.isRevealed && isCorrect
+        ? 'rgba(255,255,255,0.48)'
+        : state.isRevealed && !isCorrect
+          ? hexToRgba(colors.wrong, 0.35)
+          : hexToRgba(colors.accent, 0.36);
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
     ctx.beginPath();
     ctx.arc(badgeCx, badgeCy, br, 0, Math.PI * 2);
-    ctx.fillStyle =
-      state.isRevealed && isCorrect
-        ? '#FFFFFF'
-        : state.isRevealed && !isCorrect
-          ? colors.wrong
-          : colors.accent;
+    if (state.isRevealed && isCorrect) {
+      ctx.fillStyle = '#FFFFFF';
+    } else if (state.isRevealed && !isCorrect) {
+      ctx.fillStyle = colors.wrong;
+    } else if (bgMode === 'green') {
+      ctx.fillStyle = colors.accent;
+    } else {
+      const bgGrad = ctx.createLinearGradient(badgeCx, badgeCy - br, badgeCx, badgeCy + br);
+      bgGrad.addColorStop(0, mixHexColor(colors.accent, '#FFF3C4', 0.26));
+      bgGrad.addColorStop(1, mixHexColor(colors.accent, '#78350F', 0.18));
+      ctx.fillStyle = bgGrad;
+    }
     ctx.fill();
 
     if (state.isRevealed) {
@@ -399,7 +462,7 @@ export const renderQuizStage: PureStyleRenderer = (
         ctx,
         layout.fontFamily,
         800,
-        Math.round(br * 1.05),
+        Math.round(br * 1.04),
         'ltr'
       );
       ctx.fillStyle = '#0F172A';
@@ -426,7 +489,7 @@ export const renderQuizStage: PureStyleRenderer = (
     ctx.restore();
   }
 
-  // Confetti burst on correct answer (style & black ONLY)
+  // Calm confetti burst on correct answer (style & black ONLY)
   if (state.isRevealed && correctSlot) {
     drawQuizConfettiBurst(ctx, {
       originX: correctSlot.centerX,
@@ -440,19 +503,31 @@ export const renderQuizStage: PureStyleRenderer = (
     });
   }
 
-  // Optional explanation line after reveal
+  // Optional explanation glass card after reveal
   if (layout.explanationLayout && layout.explanationRect && state.explanationAlpha > 0.01) {
     const er = layout.explanationRect;
     ctx.save();
     ctx.globalAlpha *= state.explanationAlpha;
     if (bgMode !== 'black') {
-      ctx.fillStyle = bgMode === 'green' ? '#17113A' : 'rgba(15, 23, 42, 0.85)';
-      ctx.strokeStyle = bgMode === 'green' ? colors.correct : hexToRgba(colors.correct, 0.6);
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.roundRect(er.x, er.y, er.w, er.h, 12);
-      ctx.fill();
-      ctx.stroke();
+      drawQuizGlassPanel(
+        ctx,
+        () => {
+          ctx.beginPath();
+          ctx.roundRect(er.x, er.y, er.w, er.h, 14);
+        },
+        {
+          x: er.x,
+          y: er.y,
+          w: er.w,
+          h: er.h,
+          bgMode,
+          accent: colors.correct,
+          baseDarkHex: '#121833',
+          borderColor: bgMode === 'green' ? colors.correct : hexToRgba(colors.correct, 0.72),
+          borderWidth: 1.8,
+          sheenAlpha: 0.09,
+        }
+      );
     }
     drawQuizArabicTextLayout(ctx, layout.explanationLayout, {
       baseColor: '#F8FAFC',
