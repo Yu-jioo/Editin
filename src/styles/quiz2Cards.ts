@@ -15,6 +15,7 @@ import {
   mixHexColor,
 } from '../utils/math';
 import { applyStudioCanvasTextProps, drawBidiWord } from '../utils/textLayout';
+import { deriveHarmonizedCardPalette } from '../utils/themeHarmony';
 import {
   computeQuizQuestionLayout,
   drawQuizArabicTextLayout,
@@ -96,6 +97,7 @@ export const renderQuizCards: PureStyleRenderer = (
     t,
     seed: custom.seed || 1042,
     accentColor: colors.accent,
+    harmonizeBackground: custom.harmonizeBackground === true,
   });
 
   const layout = computeQuizQuestionLayout(
@@ -129,6 +131,13 @@ export const renderQuizCards: PureStyleRenderer = (
     ctx.restore();
   }
 
+  const harmonizeBg = custom.harmonizeBackground === true;
+  const lightCard = deriveHarmonizedCardPalette(colors.accent, {
+    isLight: true,
+    enabled: harmonizeBg,
+    alpha: 0.94,
+  });
+
   // Header progress & category chips
   drawQuizHeaderBadges(ctx, layout, {
     pillBg:
@@ -136,8 +145,15 @@ export const renderQuizCards: PureStyleRenderer = (
         ? 'transparent'
         : bgMode === 'green'
           ? '#FFFFFF'
-          : 'rgba(255, 255, 255, 0.88)',
-    pillBorder: bgMode === 'black' ? colors.accent : '#CBD5E1',
+          : harmonizeBg
+            ? lightCard.fillStart
+            : 'rgba(255, 255, 255, 0.88)',
+    pillBorder:
+      bgMode === 'black'
+        ? colors.accent
+        : bgMode === 'style' && harmonizeBg
+          ? lightCard.borderMid
+          : '#CBD5E1',
     pillText: isLightUi ? '#0F172A' : '#FFFFFF',
     catBg:
       bgMode === 'black'
@@ -253,7 +269,7 @@ export const renderQuizCards: PureStyleRenderer = (
 
     if (bgMode === 'style') {
       ctx.save();
-      ctx.shadowColor = 'rgba(15, 23, 42, 0.08)';
+      ctx.shadowColor = harmonizeBg ? lightCard.shadowTint : 'rgba(15, 23, 42, 0.08)';
       ctx.shadowBlur = 18;
       ctx.shadowOffsetY = 6;
       ctx.fillStyle = '#FFFFFF';
@@ -284,6 +300,7 @@ export const renderQuizCards: PureStyleRenderer = (
         bgMode,
         accent: colors.accent,
         isLightTheme: true,
+        harmonizeBackground: harmonizeBg,
         borderColor: bgMode === 'green' ? '#CBD5E1' : undefined,
         borderWidth: 1.6,
       }
@@ -348,7 +365,9 @@ export const renderQuizCards: PureStyleRenderer = (
       ctx.shadowColor =
         isCorrect && state.isRevealed
           ? hexToRgba(colors.correct, 0.22)
-          : 'rgba(15, 23, 42, 0.06)';
+          : harmonizeBg
+            ? lightCard.shadowTint
+            : 'rgba(15, 23, 42, 0.06)';
       ctx.shadowBlur = 16;
       ctx.shadowOffsetY = 5;
       ctx.fillStyle = '#FFFFFF';
@@ -379,6 +398,7 @@ export const renderQuizCards: PureStyleRenderer = (
         bgMode,
         accent: colors.accent,
         isLightTheme: true,
+        harmonizeBackground: harmonizeBg,
         isHighlighted: state.isRevealed && isCorrect,
         highlightColor: colors.correct,
         isWrongDimmed: state.isRevealed && !isCorrect,

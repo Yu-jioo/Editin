@@ -209,7 +209,8 @@ export const renderImgBrowser: PureStyleRenderer = (
     const bg = getCachedBrowserBackdrop(
       W,
       H,
-      custom.accentColor || IMG_BROWSER_CONFIG.defaultAccent
+      custom.accentColor || IMG_BROWSER_CONFIG.defaultAccent,
+      custom.harmonizeBackground === true
     );
     ctx.drawImage(bg, 0, 0, W, H);
   }

@@ -19,6 +19,7 @@ import {
   progress,
 } from '../utils/math';
 import { combineSeed, mulberry32 } from '../utils/random';
+import { harmonizeBackdropHex, paintHarmonizedCanvasGlow } from '../utils/themeHarmony';
 import {
   computeCardRowGrid,
   drawOdometerValue,
@@ -60,7 +61,8 @@ function drawCounterStageBackground(
   bgMode: 'style' | 'green' | 'black',
   accent: string,
   t: number,
-  seed: number
+  seed: number,
+  harmonizeBg: boolean = false
 ) {
   if (bgMode === 'green') {
     ctx.fillStyle = '#00FF00';
@@ -80,20 +82,28 @@ function drawCounterStageBackground(
     return;
   }
 
-  // Deep gradient #0B1030 -> #1E1B4B with soft bloom + faint particles
+  // Deep gradient harmonized with accent + soft bloom + faint particles
   const grad = ctx.createLinearGradient(0, 0, W * 0.85, H);
-  grad.addColorStop(0, '#0B1030');
-  grad.addColorStop(0.55, '#13163D');
-  grad.addColorStop(1, '#1E1B4B');
+  grad.addColorStop(0, harmonizeBackdropHex('#0B1030', accent, 0.3, harmonizeBg));
+  grad.addColorStop(0.55, harmonizeBackdropHex('#13163D', accent, 0.34, harmonizeBg));
+  grad.addColorStop(1, harmonizeBackdropHex('#1E1B4B', accent, 0.38, harmonizeBg));
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, W, H);
 
-  const bloom = ctx.createRadialGradient(W * 0.5, H * 0.46, 0, W * 0.5, H * 0.46, Math.max(W, H) * 0.5);
-  bloom.addColorStop(0, hexToRgba(accent, 0.2));
-  bloom.addColorStop(0.5, hexToRgba('#6366F1', 0.1));
-  bloom.addColorStop(1, 'rgba(11, 16, 48, 0)');
-  ctx.fillStyle = bloom;
-  ctx.fillRect(0, 0, W, H);
+  if (harmonizeBg) {
+    paintHarmonizedCanvasGlow(ctx, W, H, accent, {
+      intensity: 0.85,
+      centerA: [0.5, 0.44],
+      centerB: [0.22, 0.78],
+    });
+  } else {
+    const bloom = ctx.createRadialGradient(W * 0.5, H * 0.46, 0, W * 0.5, H * 0.46, Math.max(W, H) * 0.5);
+    bloom.addColorStop(0, hexToRgba(accent, 0.2));
+    bloom.addColorStop(0.5, hexToRgba('#6366F1', 0.1));
+    bloom.addColorStop(1, 'rgba(11, 16, 48, 0)');
+    ctx.fillStyle = bloom;
+    ctx.fillRect(0, 0, W, H);
+  }
 
   // Subtle seeded bokeh particles
   const rng = mulberry32(combineSeed(seed, 5101));
@@ -130,7 +140,7 @@ export const renderNumCounter: PureStyleRenderer = (
   );
   const { W, H, chartArea, bgMode, accent, rows, format, schedule, fontFamily, fontScale } = frame;
 
-  drawCounterStageBackground(ctx, W, H, bgMode, accent, t, custom.seed);
+  drawCounterStageBackground(ctx, W, H, bgMode, accent, t, custom.seed, custom.harmonizeBackground === true);
   drawStatsTitleAndSource(ctx, t, content, custom, frame, NUM_COUNTER_CONFIG.lightPalette!);
 
   const layoutMode = custom.statsCounterLayout === 'grid' && rows.length > 1 ? 'grid' : 'sequence';
@@ -330,7 +340,9 @@ export const renderNumCounter: PureStyleRenderer = (
       ctx.translate(-cx, -cy);
 
       const radius = Math.min(20, Math.min(grid.cellW, grid.cellH) * 0.1);
-      drawStatsSolidCard(ctx, cardX, cardY, grid.cellW, grid.cellH, radius, bgMode, rowColor);
+      drawStatsSolidCard(ctx, cardX, cardY, grid.cellW, grid.cellH, radius, bgMode, rowColor, {
+        harmonizeBackground: custom.harmonizeBackground === true,
+      });
 
       const pad = Math.min(grid.cellW, grid.cellH) * 0.09;
       const lblSize = clamp(Math.round(Math.min(grid.cellH * 0.16, 28) * fontScale), 13, 32);

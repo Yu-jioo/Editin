@@ -38,6 +38,7 @@ import {
   getFontCalibration,
   layoutArabicQuote,
 } from '../utils/textLayout';
+import { deriveHarmonizedCardPalette } from '../utils/themeHarmony';
 import {
   buildAutoFitPointsLayout,
   drawPointTextWithWipeAndKeywords,
@@ -94,7 +95,8 @@ export function renderPointsPackBackdrop(
   W: number,
   H: number,
   bgMode: BackgroundMode,
-  accentColor: string
+  accentColor: string,
+  harmonizeBg: boolean = false
 ): void {
   if (bgMode === 'green') {
     ctx.fillStyle = '#00FF00';
@@ -103,7 +105,7 @@ export function renderPointsPackBackdrop(
     ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, W, H);
   } else {
-    const bgCanvas = getCachedPointsPackBackdrop(styleId, W, H, accentColor);
+    const bgCanvas = getCachedPointsPackBackdrop(styleId, W, H, accentColor, harmonizeBg);
     ctx.drawImage(bgCanvas, 0, 0, W, H);
   }
 }
@@ -345,7 +347,15 @@ export const renderPtsCinematic: PureStyleRenderer = (
   const { schedule, layout } = buildCinematicLayout(ctx, content, custom, size);
 
   ctx.save();
-  renderPointsPackBackdrop(ctx, 'pts_cinematic', W, H, bgMode, accentColor);
+  renderPointsPackBackdrop(
+    ctx,
+    'pts_cinematic',
+    W,
+    H,
+    bgMode,
+    accentColor,
+    custom.harmonizeBackground === true
+  );
 
   const masterAlpha = computePointsMasterAlpha(t, schedule);
   if (masterAlpha <= 0.005) {
@@ -481,6 +491,12 @@ export const renderPtsCinematic: PureStyleRenderer = (
       } else if (isBlack) {
         lctx.fillStyle = isActive ? '#111728' : '#090C14';
       } else {
+        const harmonizeBg = custom.harmonizeBackground === true;
+        const cardPalette = deriveHarmonizedCardPalette(accentColor, {
+          enabled: harmonizeBg,
+          baseDarkHex: '#0D1322',
+          alpha: isActive ? 0.92 : 0.78,
+        });
         const stripGrad = lctx.createLinearGradient(
           slot.slotX,
           slot.slotY,
@@ -488,13 +504,13 @@ export const renderPtsCinematic: PureStyleRenderer = (
           slot.slotY
         );
         if (isLtr) {
-          stripGrad.addColorStop(0, hexToRgba(accentColor, isActive ? 0.28 : 0.09));
-          stripGrad.addColorStop(0.32, isActive ? 'rgba(20, 27, 46, 0.94)' : 'rgba(11, 15, 25, 0.8)');
-          stripGrad.addColorStop(1, isActive ? 'rgba(13, 18, 32, 0.88)' : 'rgba(9, 13, 22, 0.74)');
+          stripGrad.addColorStop(0, hexToRgba(accentColor, isActive ? 0.3 : 0.12));
+          stripGrad.addColorStop(0.32, cardPalette.fillStart);
+          stripGrad.addColorStop(1, cardPalette.fillEnd);
         } else {
-          stripGrad.addColorStop(0, isActive ? 'rgba(13, 18, 32, 0.88)' : 'rgba(9, 13, 22, 0.74)');
-          stripGrad.addColorStop(0.68, isActive ? 'rgba(20, 27, 46, 0.94)' : 'rgba(11, 15, 25, 0.8)');
-          stripGrad.addColorStop(1, hexToRgba(accentColor, isActive ? 0.28 : 0.09));
+          stripGrad.addColorStop(0, cardPalette.fillEnd);
+          stripGrad.addColorStop(0.68, cardPalette.fillStart);
+          stripGrad.addColorStop(1, hexToRgba(accentColor, isActive ? 0.3 : 0.12));
         }
         lctx.fillStyle = stripGrad;
       }
@@ -743,7 +759,15 @@ export const renderPtsCrystal: PureStyleRenderer = (
   const { schedule, layout } = buildCrystalLayout(ctx, content, custom, size);
 
   ctx.save();
-  renderPointsPackBackdrop(ctx, 'pts_crystal', W, H, bgMode, accentColor);
+  renderPointsPackBackdrop(
+    ctx,
+    'pts_crystal',
+    W,
+    H,
+    bgMode,
+    accentColor,
+    custom.harmonizeBackground === true
+  );
 
   const masterAlpha = computePointsMasterAlpha(t, schedule);
   if (masterAlpha <= 0.005) {
@@ -886,15 +910,21 @@ export const renderPtsCrystal: PureStyleRenderer = (
       } else if (isBlack) {
         lctx.fillStyle = isActive ? 'rgba(26, 22, 62, 0.94)' : 'rgba(14, 13, 34, 0.84)';
       } else {
+        const harmonizeBg = custom.harmonizeBackground === true;
+        const prismPalette = deriveHarmonizedCardPalette(accentColor, {
+          enabled: harmonizeBg,
+          baseDarkHex: isActive ? '#1A1E46' : '#10122A',
+          alpha: isActive ? 0.92 : 0.78,
+        });
         const facetGrad = lctx.createLinearGradient(
           slot.slotX,
           slot.slotY,
           slot.slotX + slot.slotW,
           slot.slotY + slot.slotH
         );
-        facetGrad.addColorStop(0, isActive ? 'rgba(42, 34, 92, 0.92)' : 'rgba(22, 20, 50, 0.76)');
-        facetGrad.addColorStop(0.5, isActive ? 'rgba(24, 28, 70, 0.88)' : 'rgba(14, 16, 40, 0.74)');
-        facetGrad.addColorStop(1, isActive ? 'rgba(16, 36, 68, 0.94)' : 'rgba(12, 16, 36, 0.78)');
+        facetGrad.addColorStop(0, prismPalette.fillStart);
+        facetGrad.addColorStop(0.5, prismPalette.fillMid);
+        facetGrad.addColorStop(1, prismPalette.fillEnd);
         lctx.fillStyle = facetGrad;
       }
 

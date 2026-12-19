@@ -10,6 +10,11 @@ import {
 import { clamp, easeOutCubic, hexToRgba, lerp, progress } from '../utils/math';
 import { combineSeed, mulberry32 } from '../utils/random';
 import {
+  deriveHarmonizedCardPalette,
+  harmonizeBackdropHex,
+  paintHarmonizedCanvasGlow,
+} from '../utils/themeHarmony';
+import {
   computeHistoryLayoutPlan,
   drawHistoryEraBands,
   drawHistoryEventMedia,
@@ -94,12 +99,21 @@ export const renderHistoryNeon: PureStyleRenderer = (
     ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, W, H);
   } else {
+    const harmonizeBg = custom.harmonizeBackground === true;
     const bgGrad = ctx.createRadialGradient(W * 0.5, H * 0.42, 40, W * 0.5, H * 0.5, Math.max(W, H) * 0.72);
-    bgGrad.addColorStop(0, '#101B36');
-    bgGrad.addColorStop(0.55, '#070B14');
-    bgGrad.addColorStop(1, '#04060C');
+    bgGrad.addColorStop(0, harmonizeBackdropHex('#101B36', accent, 0.34, harmonizeBg));
+    bgGrad.addColorStop(0.55, harmonizeBackdropHex('#070B14', accent, 0.28, harmonizeBg));
+    bgGrad.addColorStop(1, harmonizeBackdropHex('#04060C', accent, 0.22, harmonizeBg));
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, W, H);
+
+    if (harmonizeBg) {
+      paintHarmonizedCanvasGlow(ctx, W, H, accent, {
+        intensity: 0.76,
+        centerA: [0.5, 0.42],
+        centerB: [0.8, 0.75],
+      });
+    }
 
     // Subtle seeded starfield particles (style mode only)
     const rng = mulberry32(combineSeed(custom.seed || 1042, 701));
@@ -275,21 +289,31 @@ export const renderHistoryNeon: PureStyleRenderer = (
           lctx.fill();
           lctx.fillStyle = '#0F172A';
         } else {
-          lctx.fillStyle =
-            evState.isCurrentFocus
-              ? 'rgba(15, 23, 42, 0.88)'
-              : 'rgba(15, 23, 42, 0.72)';
+          const harmonizeBg = custom.harmonizeBackground === true;
+          const neonCard = deriveHarmonizedCardPalette(accent, {
+            enabled: harmonizeBg,
+            baseDarkHex: '#0F172A',
+            alpha: evState.isCurrentFocus ? 0.9 : 0.78,
+          });
+          const cg = lctx.createLinearGradient(card.x, card.y, card.x + card.w, card.y + card.h);
+          cg.addColorStop(0, neonCard.fillStart);
+          cg.addColorStop(0.55, neonCard.fillMid);
+          cg.addColorStop(1, neonCard.fillEnd);
+          lctx.fillStyle = cg;
         }
         lctx.beginPath();
         lctx.roundRect(card.x, card.y, card.w, card.h, 14);
         lctx.fill();
 
+        const harmonizeBgBorder = bgMode !== 'green' && custom.harmonizeBackground === true;
         lctx.strokeStyle =
           node.event.importance === 'major'
             ? keyword
             : evState.isCurrentFocus
             ? accent
-            : 'rgba(148, 163, 184, 0.35)';
+            : harmonizeBgBorder
+              ? hexToRgba(accent, 0.4)
+              : 'rgba(148, 163, 184, 0.35)';
         lctx.lineWidth = evState.isCurrentFocus ? 2.4 : 1.5;
         lctx.stroke();
 

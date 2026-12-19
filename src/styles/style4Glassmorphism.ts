@@ -24,6 +24,11 @@ import {
   resolveTextDirection,
 } from '../utils/math';
 import { applyStudioCanvasTextProps, layoutArabicQuote } from '../utils/textLayout';
+import {
+  deriveHarmonizedCardPalette,
+  harmonizeBackdropHex,
+  paintHarmonizedCanvasGlow,
+} from '../utils/themeHarmony';
 
 export const GLASSMORPHISM_LIGHT_PALETTE: StyleLightPalette = {
   textPrimary: '#FFFFFF',
@@ -166,6 +171,7 @@ export const renderGlassmorphism: PureStyleRenderer = (
     ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, W, H);
   } else {
+    const harmonizeBg = custom.harmonizeBackground === true;
     const blurredBg = getCachedBlurredBackdrop(
       content.photoSource,
       content.photoId,
@@ -173,7 +179,7 @@ export const renderGlassmorphism: PureStyleRenderer = (
       W,
       H
     );
-    ctx.fillStyle = '#070b14';
+    ctx.fillStyle = harmonizeBackdropHex('#070b14', accent, 0.28, harmonizeBg);
     ctx.fillRect(0, 0, W, H);
 
     ctx.save();
@@ -184,8 +190,12 @@ export const renderGlassmorphism: PureStyleRenderer = (
     const offsetY = (H - scaledH) / 2;
     ctx.drawImage(blurredBg, offsetX, offsetY, scaledW, scaledH);
 
+    if (harmonizeBg) {
+      paintHarmonizedCanvasGlow(ctx, W, H, accent, { intensity: 1.08 });
+    }
+
     const ambient = ctx.createRadialGradient(W * 0.8, H * 0.2, 20, W * 0.8, H * 0.2, W * 0.55);
-    ambient.addColorStop(0, hexToRgba(accent, 0.22));
+    ambient.addColorStop(0, hexToRgba(accent, harmonizeBg ? 0.28 : 0.24));
     ambient.addColorStop(1, hexToRgba(accent, 0));
     ctx.fillStyle = ambient;
     ctx.fillRect(0, 0, W, H);
@@ -217,6 +227,12 @@ export const renderGlassmorphism: PureStyleRenderer = (
   const panelSlideY = (1 - panelProg) * 42;
 
   if (panelProg > 0.005) {
+    const harmonizeBg = custom.harmonizeBackground === true;
+    const cardPalette = deriveHarmonizedCardPalette(accent, {
+      enabled: harmonizeBg,
+      baseDarkHex: '#0F172A',
+      alpha: 0.44,
+    });
     ctx.save();
     ctx.globalAlpha = isGreen ? (panelProg * masterAlpha > 0.25 ? 1 : 0) : panelProg * masterAlpha;
     ctx.translate(0, panelSlideY);
@@ -229,7 +245,7 @@ export const renderGlassmorphism: PureStyleRenderer = (
         W,
         H
       );
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+      ctx.fillStyle = harmonizeBg ? cardPalette.shadowTint : 'rgba(0, 0, 0, 0.35)';
       ctx.beginPath();
       ctx.roundRect(panelX + 4, panelY + 18, panelW, panelH, panelRadius);
       ctx.fill();
@@ -245,11 +261,25 @@ export const renderGlassmorphism: PureStyleRenderer = (
       ctx.drawImage(blurredBg, (W - rW) / 2, (H - rH) / 2 - panelSlideY, rW, rH);
 
       const sheen = ctx.createLinearGradient(panelX, panelY, panelX + panelW, panelY + panelH);
-      sheen.addColorStop(0, 'rgba(255, 255, 255, 0.17)');
-      sheen.addColorStop(0.5, GLASSMORPHISM_CONFIG.colors.glassOverlay);
-      sheen.addColorStop(1, hexToRgba(accent, 0.1));
+      if (harmonizeBg) {
+        sheen.addColorStop(0, cardPalette.fillStart);
+        sheen.addColorStop(0.5, cardPalette.fillMid);
+        sheen.addColorStop(1, cardPalette.fillEnd);
+      } else {
+        sheen.addColorStop(0, 'rgba(255, 255, 255, 0.17)');
+        sheen.addColorStop(0.5, GLASSMORPHISM_CONFIG.colors.glassOverlay);
+        sheen.addColorStop(1, hexToRgba(accent, 0.1));
+      }
       ctx.fillStyle = sheen;
       ctx.fillRect(panelX, panelY, panelW, panelH);
+
+      if (harmonizeBg) {
+        const innerSheen = ctx.createLinearGradient(panelX, panelY, panelX + panelW * 0.6, panelY + panelH * 0.55);
+        innerSheen.addColorStop(0, cardPalette.topSheen);
+        innerSheen.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        ctx.fillStyle = innerSheen;
+        ctx.fillRect(panelX, panelY, panelW, panelH * 0.6);
+      }
       ctx.restore();
     } else if (isGreen) {
       // On green screen: hard-edged opaque dark card so text and card key cleanly with zero green spill
@@ -274,9 +304,15 @@ export const renderGlassmorphism: PureStyleRenderer = (
       ctx.strokeStyle = accent;
     } else {
       const borderGrad = ctx.createLinearGradient(panelX, panelY, panelX + panelW, panelY + panelH);
-      borderGrad.addColorStop(0, 'rgba(255, 255, 255, 0.55)');
-      borderGrad.addColorStop(0.5, GLASSMORPHISM_CONFIG.colors.glassBorder);
-      borderGrad.addColorStop(1, hexToRgba(accent, 0.45));
+      if (bgMode === 'style' && harmonizeBg) {
+        borderGrad.addColorStop(0, cardPalette.borderStart);
+        borderGrad.addColorStop(0.5, cardPalette.borderMid);
+        borderGrad.addColorStop(1, cardPalette.borderEnd);
+      } else {
+        borderGrad.addColorStop(0, 'rgba(255, 255, 255, 0.55)');
+        borderGrad.addColorStop(0.5, GLASSMORPHISM_CONFIG.colors.glassBorder);
+        borderGrad.addColorStop(1, hexToRgba(accent, 0.45));
+      }
       ctx.strokeStyle = borderGrad;
     }
     ctx.lineWidth = 2.5;

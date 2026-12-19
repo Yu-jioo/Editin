@@ -61,7 +61,7 @@ export const renderLtNews: PureStyleRenderer = (ctx, t, content, timeline, custo
   });
   const { W, H, bgMode, isGreen, isBlack, ltType, anchorSide, geo, prog, colors } = scene;
 
-  drawLowerThirdBackdrop(ctx, W, H, bgMode, colors.accent, 'broadcast');
+  drawLowerThirdBackdrop(ctx, W, H, bgMode, colors.accent, 'broadcast', custom.harmonizeBackground === true);
 
   if (prog.shape <= 0.01) return;
 
@@ -119,9 +119,10 @@ export const renderLtNews: PureStyleRenderer = (ctx, t, content, timeline, custo
       accent: colors.accent,
       panelBg: upperFillFallback,
       anchorSide,
-      borderColor: isBlack ? colors.border : isGreen ? colors.accent : 'rgba(255,255,255,0.24)',
+      harmonizeBackground: custom.harmonizeBackground === true,
+      borderColor: isBlack ? colors.border : isGreen ? colors.accent : undefined,
       borderWidth: isGreen || isBlack ? 2 : 1.4,
-      tintAlpha: 0.16,
+      tintAlpha: 0.18,
       sheenStrength: 0.14,
     }
   );

@@ -787,7 +787,13 @@ export const renderImgPolaroid: PureStyleRenderer = (
     ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, W, H);
   } else {
-    const wall = getCachedPolaroidWallBackdrop(W, H, custom.seed);
+    const wall = getCachedPolaroidWallBackdrop(
+      W,
+      H,
+      custom.seed,
+      custom.accentColor || IMG_POLAROID_CONFIG.defaultAccent,
+      custom.harmonizeBackground === true
+    );
     ctx.drawImage(wall, 0, 0, W, H);
   }
 

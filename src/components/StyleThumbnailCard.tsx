@@ -108,6 +108,7 @@ export const StyleThumbnailCard: React.FC<StyleThumbnailCardProps> = ({
       keywordColor: isSelected
         ? custom.keywordColor || styleMeta.defaultKeywordColor || styleMeta.defaultAccent
         : styleMeta.defaultKeywordColor || styleMeta.defaultAccent,
+      harmonizeBackground: isSelected ? Boolean(custom.harmonizeBackground) : false,
       quoteFontOverride: isSelected ? custom.quoteFontOverride : '',
       authorFontOverride: isSelected ? custom.authorFontOverride : '',
       greenScreen: false,
@@ -184,7 +185,7 @@ export const StyleThumbnailCard: React.FC<StyleThumbnailCardProps> = ({
       onClick={onSelect}
       className={`group relative flex flex-col text-right rounded-xl overflow-hidden border transition-all duration-150 focus-visible:outline-2 focus-visible:outline-sky-400 ${
         isSelected
-          ? 'border-sky-400 bg-slate-900 ring-1 ring-sky-400/50'
+          ? 'border-sky-400 bg-slate-900 ring-1 ring-sky-400/50 shadow-lg shadow-sky-950/30'
           : 'border-slate-800/90 bg-slate-900/50 hover:border-slate-700 hover:bg-slate-900'
       }`}
     >

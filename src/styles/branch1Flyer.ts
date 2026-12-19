@@ -19,6 +19,7 @@ import {
   progress,
   resolveBackgroundMode,
 } from '../utils/math';
+import { deriveHarmonizedCardPalette } from '../utils/themeHarmony';
 import {
   buildBranchSceneEventTimes,
   buildBranchTreeLayout,
@@ -278,7 +279,9 @@ export const renderBrFlyer: PureStyleRenderer = (
     custom.seed,
     t,
     theme,
-    calmSpeed
+    calmSpeed,
+    false,
+    custom.harmonizeBackground === true
   );
 
   // 2. Final-size deterministic tree layout + calm flight plan
@@ -412,21 +415,24 @@ export const renderBrFlyer: PureStyleRenderer = (
         ctx.stroke();
         ctx.restore();
       } else {
+        const harmonizeBg = custom.harmonizeBackground === true;
+        const cardPalette = deriveHarmonizedCardPalette(accentColor, {
+          isLight,
+          enabled: harmonizeBg,
+          baseDarkHex: '#141F38',
+          alpha: isLight ? 0.93 : 0.84,
+        });
         ctx.save();
         ctx.shadowColor = isLight
-          ? 'rgba(15, 23, 42, 0.12)'
-          : hexToRgba(accentColor, node.level === 'root' ? 0.34 : 0.2);
+          ? cardPalette.shadowTint
+          : hexToRgba(accentColor, node.level === 'root' ? 0.36 : 0.22);
         ctx.shadowBlur = node.level === 'root' ? 22 : 14;
         ctx.shadowOffsetY = 6;
 
         const grad = ctx.createLinearGradient(nx, ny, nx + node.w, ny + node.h);
-        if (isLight) {
-          grad.addColorStop(0, 'rgba(255, 255, 255, 0.92)');
-          grad.addColorStop(1, hexToRgba(accentColor, node.level === 'root' ? 0.14 : 0.08));
-        } else {
-          grad.addColorStop(0, 'rgba(20, 31, 56, 0.78)');
-          grad.addColorStop(1, hexToRgba(accentColor, node.level === 'root' ? 0.18 : 0.1));
-        }
+        grad.addColorStop(0, cardPalette.fillStart);
+        grad.addColorStop(0.55, cardPalette.fillMid);
+        grad.addColorStop(1, cardPalette.fillEnd);
         ctx.fillStyle = grad;
         ctx.beginPath();
         ctx.roundRect(nx, ny, node.w, node.h, radius);
@@ -435,8 +441,10 @@ export const renderBrFlyer: PureStyleRenderer = (
 
         ctx.strokeStyle = isLight
           ? hexToRgba(accentColor, node.level === 'root' ? 0.56 : 0.34)
-          : hexToRgba(accentColor, node.level === 'root' ? 0.72 : 0.36);
-        ctx.lineWidth = node.level === 'root' ? 2 : 1.3;
+          : harmonizeBg
+            ? cardPalette.borderMid
+            : hexToRgba(accentColor, node.level === 'root' ? 0.72 : 0.36);
+        ctx.lineWidth = node.level === 'root' ? 2 : 1.35;
         ctx.beginPath();
         ctx.roundRect(nx, ny, node.w, node.h, radius);
         ctx.stroke();

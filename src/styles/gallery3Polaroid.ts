@@ -24,6 +24,10 @@ import {
   resolveGalleryItemDrawable,
   sampleGalleryItemMotion,
 } from './galleryCore';
+import {
+  harmonizeBackdropHex,
+  paintHarmonizedCanvasGlow,
+} from '../utils/themeHarmony';
 
 export const GAL_POLAROID_CONFIG: StyleMetadata = {
   id: 'gal_polaroid',
@@ -44,16 +48,22 @@ export const GAL_POLAROID_CONFIG: StyleMetadata = {
 function getCachedWarmWallBackground(
   W: number,
   H: number,
-  seed: number
+  seed: number,
+  accentColor: string,
+  harmonizeBg: boolean = false
 ): HTMLCanvasElement {
-  const key = `gal-polaroid-wall|${W}x${H}|${seed}`;
+  const key = `gal-polaroid-wall-v2|${W}x${H}|${seed}|${accentColor}|${harmonizeBg ? 1 : 0}`;
   return getOrGenerateCachedCanvas(key, W, H, (ctx) => {
-    ctx.fillStyle = '#2A1F18';
+    ctx.fillStyle = harmonizeBackdropHex('#2A1F18', accentColor, 0.24, harmonizeBg);
     ctx.fillRect(0, 0, W, H);
 
-    // Subtle warm spotlight from top center
+    if (harmonizeBg) {
+      paintHarmonizedCanvasGlow(ctx, W, H, accentColor, { intensity: 0.48 });
+    }
+
+    // Subtle warm / harmonized spotlight from top center
     const lamp = ctx.createRadialGradient(W * 0.5, H * 0.25, 0, W * 0.5, H * 0.45, Math.max(W, H) * 0.72);
-    lamp.addColorStop(0, 'rgba(217, 155, 92, 0.14)');
+    lamp.addColorStop(0, harmonizeBg ? `${accentColor}22` : 'rgba(217, 155, 92, 0.14)');
     lamp.addColorStop(0.55, 'rgba(66, 46, 33, 0.08)');
     lamp.addColorStop(1, 'rgba(12, 8, 6, 0.52)');
     ctx.fillStyle = lamp;
@@ -93,7 +103,13 @@ export function renderGalPolaroid(
     ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, W, H);
   } else {
-    const wall = getCachedWarmWallBackground(W, H, custom.seed);
+    const wall = getCachedWarmWallBackground(
+      W,
+      H,
+      custom.seed,
+      accentColor,
+      custom.harmonizeBackground === true
+    );
     ctx.drawImage(wall, 0, 0, W, H);
   }
 

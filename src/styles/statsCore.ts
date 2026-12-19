@@ -39,6 +39,7 @@ import {
   drawBidiWord,
   layoutArabicQuote,
 } from '../utils/textLayout';
+import { deriveHarmonizedCardPalette } from '../utils/themeHarmony';
 
 function safeColorForGreen(hex: string, fallbackHex: string = '#38BDF8'): string {
   const clean = (hex || '').trim();
@@ -1116,7 +1117,12 @@ export function drawStatsSolidCard(
   radius: number,
   bgMode: 'style' | 'green' | 'black',
   accent: string,
-  opts?: { highlighted?: boolean; fillStyle?: string; borderStyle?: string }
+  opts?: {
+    highlighted?: boolean;
+    fillStyle?: string;
+    borderStyle?: string;
+    harmonizeBackground?: boolean;
+  }
 ): void {
   const isGreen = bgMode === 'green';
   ctx.save();
@@ -1144,12 +1150,50 @@ export function drawStatsSolidCard(
     ctx.lineWidth = opts?.highlighted ? 2.2 : 1.2;
     ctx.stroke();
   } else {
-    ctx.fillStyle = opts?.fillStyle || 'rgba(15, 23, 42, 0.72)';
+    const harmonizeBg = opts?.harmonizeBackground === true;
+    const cardPalette = deriveHarmonizedCardPalette(accent, {
+      enabled: harmonizeBg,
+      baseDarkHex: '#0F172A',
+      alpha: 0.82,
+    });
+    if (opts?.fillStyle) {
+      ctx.fillStyle = opts.fillStyle;
+    } else {
+      const grad = ctx.createLinearGradient(x, y, x + w, y + h);
+      grad.addColorStop(0, cardPalette.fillStart);
+      grad.addColorStop(0.55, cardPalette.fillMid);
+      grad.addColorStop(1, cardPalette.fillEnd);
+      ctx.fillStyle = grad;
+    }
     ctx.beginPath();
     ctx.roundRect(x, y, w, h, radius);
     ctx.fill();
-    ctx.strokeStyle = opts?.borderStyle || hexToRgba(accent, opts?.highlighted ? 0.78 : 0.25);
-    ctx.lineWidth = opts?.highlighted ? 2 : 1.2;
+
+    if (harmonizeBg && !opts?.fillStyle) {
+      ctx.save();
+      ctx.clip();
+      const sheen = ctx.createLinearGradient(x, y, x + w * 0.6, y + h * 0.55);
+      sheen.addColorStop(0, cardPalette.topSheen);
+      sheen.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      ctx.fillStyle = sheen;
+      ctx.fillRect(x, y, w, h * 0.6);
+      ctx.restore();
+    }
+
+    if (opts?.borderStyle) {
+      ctx.strokeStyle = opts.borderStyle;
+    } else if (opts?.highlighted) {
+      ctx.strokeStyle = hexToRgba(accent, 0.85);
+    } else {
+      const rim = ctx.createLinearGradient(x, y, x, y + h);
+      rim.addColorStop(0, cardPalette.borderStart);
+      rim.addColorStop(0.5, cardPalette.borderMid);
+      rim.addColorStop(1, cardPalette.borderEnd);
+      ctx.strokeStyle = rim;
+    }
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, radius);
+    ctx.lineWidth = opts?.highlighted ? 2.1 : 1.35;
     ctx.stroke();
   }
   ctx.restore();

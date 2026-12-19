@@ -32,6 +32,11 @@ import {
   withBranchCameraLayer,
 } from './branchCore';
 import { FLYER_ENGLISH_FONTS, NON_MONO_ARABIC_FONTS } from './flyer_core';
+import {
+  deriveHarmonizedCardPalette,
+  harmonizeBackdropHex,
+  paintHarmonizedCanvasGlow,
+} from '../utils/themeHarmony';
 
 export const BR_NEURAL_CONFIG = {
   id: 'br_neural' as const,
@@ -120,9 +125,11 @@ function createOffscreenSurface(W: number, H: number): HTMLCanvasElement | Offsc
 function getNeuralStarfieldLayers(
   W: number,
   H: number,
-  seed: number
+  seed: number,
+  accentColor: string = BR_NEURAL_CONFIG.defaultAccent,
+  harmonizeBg: boolean = false
 ): CachedStarfieldLayers | null {
-  const key = `neural_stars_v2_${W}x${H}_${seed}`;
+  const key = `neural_stars_v3_${W}x${H}_${seed}_${accentColor}_${harmonizeBg ? 1 : 0}`;
   if (neuralStarfieldCache && neuralStarfieldCache.key === key) {
     return neuralStarfieldCache;
   }
@@ -147,11 +154,14 @@ function getNeuralStarfieldLayers(
     H * 0.5,
     Math.max(W, H) * 0.78
   );
-  bg.addColorStop(0, '#0C1634');
-  bg.addColorStop(0.55, '#070E24');
-  bg.addColorStop(1, '#030612');
+  bg.addColorStop(0, harmonizeBackdropHex('#0C1634', accentColor, 0.34, harmonizeBg));
+  bg.addColorStop(0.55, harmonizeBackdropHex('#070E24', accentColor, 0.3, harmonizeBg));
+  bg.addColorStop(1, harmonizeBackdropHex('#030612', accentColor, 0.24, harmonizeBg));
   bctx.fillStyle = bg;
   bctx.fillRect(0, 0, W, H);
+  if (harmonizeBg) {
+    paintHarmonizedCanvasGlow(bctx, W, H, accentColor, { intensity: 0.65 });
+  }
 
   const rng = mulberry32(combineSeed(seed, 4242));
 
@@ -261,9 +271,11 @@ function drawNeuralBackdrop(
   W: number,
   H: number,
   t: number,
-  seed: number
+  seed: number,
+  accentColor: string = BR_NEURAL_CONFIG.defaultAccent,
+  harmonizeBg: boolean = false
 ): void {
-  const cached = getNeuralStarfieldLayers(W, H, seed);
+  const cached = getNeuralStarfieldLayers(W, H, seed, accentColor, harmonizeBg);
   if (cached) {
     ctx.drawImage(cached.base as CanvasImageSource, 0, 0, W, H);
     // 3 parallax layers drifting slowly in deterministic motion
@@ -272,8 +284,8 @@ function drawNeuralBackdrop(
     drawTiledParallaxLayer(ctx, cached.nearLayer, W, H, t * 15.5, t * 5.8);
   } else {
     const bg = ctx.createRadialGradient(W * 0.5, H * 0.48, 30, W * 0.5, H * 0.5, Math.max(W, H) * 0.72);
-    bg.addColorStop(0, '#0C1634');
-    bg.addColorStop(1, '#030612');
+    bg.addColorStop(0, harmonizeBackdropHex('#0C1634', accentColor, 0.34, harmonizeBg));
+    bg.addColorStop(1, harmonizeBackdropHex('#030612', accentColor, 0.24, harmonizeBg));
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, W, H);
   }
@@ -436,6 +448,7 @@ export const renderBrNeural: PureStyleRenderer = (
   const isGreen = bgMode === 'green';
   const isBlack = bgMode === 'black';
 
+  const rootHue = custom.accentColor || BR_NEURAL_CONFIG.defaultAccent;
   if (isGreen) {
     ctx.fillStyle = '#00FF00';
     ctx.fillRect(0, 0, W, H);
@@ -443,7 +456,15 @@ export const renderBrNeural: PureStyleRenderer = (
     ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, W, H);
   } else {
-    drawNeuralBackdrop(ctx, W, H, t, custom.seed);
+    drawNeuralBackdrop(
+      ctx,
+      W,
+      H,
+      t,
+      custom.seed,
+      rootHue,
+      custom.harmonizeBackground === true
+    );
   }
 
   const plan = buildBranchTreeLayout({
@@ -458,7 +479,6 @@ export const renderBrNeural: PureStyleRenderer = (
   const masterAlpha = 1 - easeInCubic(exitP);
   if (masterAlpha <= 0.005) return;
 
-  const rootHue = custom.accentColor || BR_NEURAL_CONFIG.defaultAccent;
   const keywordColor = custom.keywordColor || BR_NEURAL_CONFIG.defaultKeywordColor;
   const cam = sampleBranchCamera(plan, t);
   const highlightCurrent = custom.branchHighlightCurrent !== false;
@@ -720,16 +740,22 @@ export const renderBrNeural: PureStyleRenderer = (
           ctx.stroke();
           ctx.restore();
         } else {
-          // Small translucent glass chip
+          // Small translucent glass chip harmonized with node hue
+          const chipPalette = deriveHarmonizedCardPalette(hue, {
+            enabled: custom.harmonizeBackground === true,
+            baseDarkHex: '#0D1730',
+            alpha: 0.78,
+          });
           const chipGrad = ctx.createLinearGradient(nx, ny, nx + node.w, ny + node.h);
-          chipGrad.addColorStop(0, 'rgba(13, 23, 48, 0.72)');
-          chipGrad.addColorStop(1, hexToRgba(hue, node.level === 'root' ? 0.18 : 0.1));
+          chipGrad.addColorStop(0, chipPalette.fillStart);
+          chipGrad.addColorStop(0.55, chipPalette.fillMid);
+          chipGrad.addColorStop(1, chipPalette.fillEnd);
           ctx.fillStyle = chipGrad;
           ctx.beginPath();
           ctx.roundRect(nx, ny, node.w, node.h, r);
           ctx.fill();
 
-          ctx.strokeStyle = hexToRgba(hue, node.level === 'root' ? 0.72 : 0.42);
+          ctx.strokeStyle = hexToRgba(hue, node.level === 'root' ? 0.74 : 0.45);
           ctx.lineWidth = node.level === 'root' ? 1.8 : 1.15;
           ctx.beginPath();
           ctx.roundRect(nx, ny, node.w, node.h, r);

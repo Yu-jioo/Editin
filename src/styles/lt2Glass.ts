@@ -59,7 +59,7 @@ export const renderLtGlass: PureStyleRenderer = (ctx, t, content, timeline, cust
   });
   const { W, H, bgMode, isGreen, isBlack, anchorSide, geo, prog, colors } = scene;
 
-  drawLowerThirdBackdrop(ctx, W, H, bgMode, colors.accent, 'glass');
+  drawLowerThirdBackdrop(ctx, W, H, bgMode, colors.accent, 'glass', custom.harmonizeBackground === true);
 
   if (prog.shape <= 0.01 && prog.avatar <= 0.01) return;
 
@@ -116,6 +116,7 @@ export const renderLtGlass: PureStyleRenderer = (ctx, t, content, timeline, cust
       accent: colors.accent,
       panelBg: colors.panelBg,
       anchorSide,
+      harmonizeBackground: custom.harmonizeBackground === true,
       borderColor: isGreen ? colors.accent : isBlack ? hexToRgba(colors.accent, 0.85) : undefined,
       borderWidth: isGreen || isBlack ? 2 : 1.6,
       tintAlpha: 0.26,

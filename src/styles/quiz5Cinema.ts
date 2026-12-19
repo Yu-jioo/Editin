@@ -10,6 +10,7 @@ import {
 import { getCachedFilmGrainTile } from '../utils/assetCache';
 import { clamp, easeOutCubic, hexToRgba, isSplitScreenActive, lerp } from '../utils/math';
 import { applyStudioCanvasTextProps, drawBidiWord } from '../utils/textLayout';
+import { deriveHarmonizedCardPalette, harmonizeBackdropHex } from '../utils/themeHarmony';
 import {
   computeQuizQuestionLayout,
   drawQuizArabicTextLayout,
@@ -91,6 +92,7 @@ export const renderQuizCinema: PureStyleRenderer = (
     t,
     seed: custom.seed || 1042,
     accentColor: colors.accent,
+    harmonizeBackground: custom.harmonizeBackground === true,
   });
 
   const layout = computeQuizQuestionLayout(
@@ -161,13 +163,22 @@ export const renderQuizCinema: PureStyleRenderer = (
     ctx.restore();
   }
 
+  const harmonizeBg = custom.harmonizeBackground === true;
+  const cinemaHeaderCard = deriveHarmonizedCardPalette(colors.accent, {
+    enabled: harmonizeBg,
+    baseDarkHex: '#0D1322',
+    alpha: 0.84,
+  });
+
   drawQuizHeaderBadges(ctx, layout, {
     pillBg:
       bgMode === 'black'
         ? 'transparent'
         : bgMode === 'green'
           ? '#11182C'
-          : 'rgba(13, 19, 34, 0.82)',
+          : harmonizeBg
+            ? cinemaHeaderCard.fillMid
+            : 'rgba(13, 19, 34, 0.82)',
     pillBorder: hexToRgba(colors.accent, 0.62),
     pillText: '#F8FAFC',
     catBg:
@@ -198,7 +209,9 @@ export const renderQuizCinema: PureStyleRenderer = (
       ctx.beginPath();
       ctx.arc(0, 0, radius, 0, Math.PI * 2);
       ctx.fillStyle =
-        bgMode === 'green' ? '#0C1220' : 'rgba(10, 14, 26, 0.72)';
+        bgMode === 'green'
+          ? '#0C1220'
+          : hexToRgba(harmonizeBackdropHex('#0A0E1A', colors.accent, 0.55, harmonizeBg), 0.78);
       ctx.fill();
     }
 
@@ -293,6 +306,7 @@ export const renderQuizCinema: PureStyleRenderer = (
           bgMode,
           accent: colors.accent,
           baseDarkHex: '#0C1220',
+          harmonizeBackground: harmonizeBg,
           borderWidth: bgMode === 'green' ? 2 : 1.2,
           sheenAlpha: 0.08,
         }
@@ -383,6 +397,7 @@ export const renderQuizCinema: PureStyleRenderer = (
         bgMode,
         accent: colors.accent,
         baseDarkHex: '#0D1322',
+        harmonizeBackground: harmonizeBg,
         isHighlighted: state.isRevealed && isCorrect,
         highlightColor: colors.correct,
         isWrongDimmed: state.isRevealed && !isCorrect,

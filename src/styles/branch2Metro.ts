@@ -36,6 +36,11 @@ import {
   withBranchCameraLayer,
 } from './branchCore';
 import { FLYER_ENGLISH_FONTS, NON_MONO_ARABIC_FONTS } from './flyer_core';
+import {
+  deriveHarmonizedCardPalette,
+  harmonizeBackdropHex,
+  paintHarmonizedCanvasGlow,
+} from '../utils/themeHarmony';
 
 export const BR_METRO_CONFIG = {
   id: 'br_metro' as const,
@@ -202,14 +207,19 @@ function drawMetroBackdropContent(
   ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
   W: number,
   H: number,
-  accentColor: string
+  accentColor: string,
+  harmonizeBg: boolean
 ): void {
   const grad = ctx.createLinearGradient(0, 0, W * 0.65, H);
-  grad.addColorStop(0, '#050812');
-  grad.addColorStop(0.52, '#091022');
-  grad.addColorStop(1, '#0C142B');
+  grad.addColorStop(0, harmonizeBackdropHex('#050812', accentColor, 0.28, harmonizeBg));
+  grad.addColorStop(0.52, harmonizeBackdropHex('#091022', accentColor, 0.34, harmonizeBg));
+  grad.addColorStop(1, harmonizeBackdropHex('#0C142B', accentColor, 0.34, harmonizeBg));
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, W, H);
+
+  if (harmonizeBg) {
+    paintHarmonizedCanvasGlow(ctx, W, H, accentColor, { intensity: 0.72 });
+  }
 
   // Ambient center glow behind the central transit hub
   const hubGlow = ctx.createRadialGradient(
@@ -220,7 +230,7 @@ function drawMetroBackdropContent(
     H * 0.48,
     Math.max(W, H) * 0.46
   );
-  hubGlow.addColorStop(0, hexToRgba(accentColor, 0.11));
+  hubGlow.addColorStop(0, hexToRgba(accentColor, harmonizeBg ? 0.16 : 0.11));
   hubGlow.addColorStop(0.55, 'rgba(30, 41, 82, 0.08)');
   hubGlow.addColorStop(1, 'rgba(5, 8, 18, 0)');
   ctx.fillStyle = hubGlow;
@@ -229,7 +239,7 @@ function drawMetroBackdropContent(
   // Subtle metro coordinate grid lines
   const majorStep = 120;
   const minorStep = 40;
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.038)';
+  ctx.strokeStyle = harmonizeBg ? hexToRgba(accentColor, 0.045) : 'rgba(148, 163, 184, 0.038)';
   ctx.lineWidth = 1;
   ctx.beginPath();
   for (let x = minorStep; x < W; x += minorStep) {
@@ -243,7 +253,7 @@ function drawMetroBackdropContent(
   ctx.stroke();
 
   // Crisp major grid hairlines + small crosshair ticks at intersections
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.085)';
+  ctx.strokeStyle = harmonizeBg ? hexToRgba(accentColor, 0.095) : 'rgba(148, 163, 184, 0.085)';
   ctx.lineWidth = 1;
   ctx.beginPath();
   for (let x = majorStep; x < W; x += majorStep) {
@@ -256,7 +266,7 @@ function drawMetroBackdropContent(
   }
   ctx.stroke();
 
-  ctx.strokeStyle = 'rgba(203, 213, 225, 0.16)';
+  ctx.strokeStyle = harmonizeBg ? hexToRgba(accentColor, 0.2) : 'rgba(203, 213, 225, 0.16)';
   ctx.lineWidth = 1.1;
   ctx.beginPath();
   for (let y = majorStep; y < H; y += majorStep) {
@@ -288,9 +298,10 @@ function drawMetroBackground(
   ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
   W: number,
   H: number,
-  accentColor: string
+  accentColor: string,
+  harmonizeBg: boolean = false
 ): void {
-  const key = `metro_v3_${W}x${H}_${accentColor}`;
+  const key = `metro_v4_${W}x${H}_${accentColor}_${harmonizeBg ? 1 : 0}`;
   if (metroBackdropCache && metroBackdropCacheKey === key) {
     ctx.drawImage(metroBackdropCache as CanvasImageSource, 0, 0, W, H);
     return;
@@ -311,7 +322,7 @@ function drawMetroBackground(
         | OffscreenCanvasRenderingContext2D
         | null;
       if (cctx) {
-        drawMetroBackdropContent(cctx, W, H, accentColor);
+        drawMetroBackdropContent(cctx, W, H, accentColor, harmonizeBg);
         metroBackdropCache = canvas;
         metroBackdropCacheKey = key;
         ctx.drawImage(canvas as CanvasImageSource, 0, 0, W, H);
@@ -321,7 +332,7 @@ function drawMetroBackground(
   } catch {
     // Headless mock fallback
   }
-  drawMetroBackdropContent(ctx, W, H, accentColor);
+  drawMetroBackdropContent(ctx, W, H, accentColor, harmonizeBg);
 }
 
 /**
@@ -560,7 +571,13 @@ export const renderBrMetro: PureStyleRenderer = (
     ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, W, H);
   } else {
-    drawMetroBackground(ctx, W, H, lineColors[0]);
+    drawMetroBackground(
+      ctx,
+      W,
+      H,
+      custom.accentColor || lineColors[0],
+      custom.harmonizeBackground === true
+    );
   }
 
   // Subtle futuristic command-center tactical frame brackets on screen perimeter (non-green)
@@ -964,15 +981,21 @@ export const renderBrMetro: PureStyleRenderer = (
           }
         } else {
           // Style Mode: Deep luminous glass transit plate + ambient glow + crisp inner rim
+          const metroCard = deriveHarmonizedCardPalette(lineColor, {
+            enabled: custom.harmonizeBackground === true,
+            baseDarkHex: '#0A1124',
+            alpha: node.level === 'root' ? 0.92 : 0.84,
+          });
           ctx.save();
           if (focusAlpha > 0.72) {
             ctx.shadowColor = hexToRgba(lineColor, node.level === 'root' ? 0.36 : 0.22);
             ctx.shadowBlur = node.level === 'root' ? 20 : 12;
           }
-          ctx.fillStyle =
-            node.level === 'root'
-              ? 'rgba(10, 17, 36, 0.92)'
-              : 'rgba(11, 18, 36, 0.84)';
+          const plateGrad = ctx.createLinearGradient(nx, ny, nx + node.w, ny + node.h);
+          plateGrad.addColorStop(0, metroCard.fillStart);
+          plateGrad.addColorStop(0.55, metroCard.fillMid);
+          plateGrad.addColorStop(1, metroCard.fillEnd);
+          ctx.fillStyle = plateGrad;
           ctx.beginPath();
           ctx.roundRect(nx, ny, node.w, node.h, r);
           ctx.fill();

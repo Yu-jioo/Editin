@@ -23,6 +23,10 @@ import {
   fitVideoShellInBox,
   resolveVideoScene,
 } from './videoShared';
+import {
+  harmonizeBackdropHex,
+  paintHarmonizedCanvasGlow,
+} from '../utils/themeHarmony';
 
 export const VID_PHONE_CONFIG = {
   id: 'vid_phone' as const,
@@ -93,11 +97,21 @@ export const renderVidPhone: PureStyleRenderer = (
     ctx.fillStyle = '#00FF00';
     ctx.fillRect(0, 0, W, H);
   } else {
+    const harmonizeBg = custom.harmonizeBackground === true;
     const grad = ctx.createLinearGradient(0, 0, W, H);
-    grad.addColorStop(0, VID_PHONE_CONFIG.colors.bgStart);
-    grad.addColorStop(1, VID_PHONE_CONFIG.colors.bgEnd);
+    grad.addColorStop(
+      0,
+      harmonizeBackdropHex(VID_PHONE_CONFIG.colors.bgStart, accentColor, 0.34, harmonizeBg)
+    );
+    grad.addColorStop(
+      1,
+      harmonizeBackdropHex(VID_PHONE_CONFIG.colors.bgEnd, accentColor, 0.34, harmonizeBg)
+    );
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, W, H);
+    if (harmonizeBg) {
+      paintHarmonizedCanvasGlow(ctx, W, H, accentColor, { intensity: 0.78 });
+    }
   }
 
   // Phone adapts automatically between portrait & landscape when adaptive is ON

@@ -28,6 +28,7 @@ import {
 } from '../utils/math';
 import { combineSeed, mulberry32 } from '../utils/random';
 import { applyStudioCanvasTextProps, KeywordLineRect, layoutArabicQuote } from '../utils/textLayout';
+import { harmonizeBackdropHex } from '../utils/themeHarmony';
 
 export const ANNOTATE_LIGHT_PALETTE: StyleLightPalette = {
   textPrimary: '#F5F7FA',
@@ -424,6 +425,8 @@ export const renderAnnotate: PureStyleRenderer = (
   ctx.save();
 
   // 1. Background: Dark slate #0F1115 with faint notebook grid, Chroma Green, or Screen Black
+  const harmonizeBg = custom.harmonizeBackground === true;
+  const themeAccent = custom.accentColor || annotColor;
   if (isGreen) {
     ctx.fillStyle = '#00FF00';
     ctx.fillRect(0, 0, W, H);
@@ -431,9 +434,14 @@ export const renderAnnotate: PureStyleRenderer = (
     ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, W, H);
   } else {
-    ctx.fillStyle = ANNOTATE_CONFIG.colors.slateBg;
+    ctx.fillStyle = harmonizeBackdropHex(
+      ANNOTATE_CONFIG.colors.slateBg,
+      themeAccent,
+      0.28,
+      harmonizeBg
+    );
     ctx.fillRect(0, 0, W, H);
-    const gridBg = getCachedAnnotateBackdropCanvas(W, H);
+    const gridBg = getCachedAnnotateBackdropCanvas(W, H, themeAccent, harmonizeBg);
     ctx.save();
     ctx.globalAlpha = masterAlpha;
     ctx.drawImage(gridBg, 0, 0, W, H);

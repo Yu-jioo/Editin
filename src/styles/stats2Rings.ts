@@ -17,6 +17,7 @@ import {
   mixHexColor,
   progress,
 } from '../utils/math';
+import { harmonizeBackdropHex, paintHarmonizedCanvasGlow } from '../utils/themeHarmony';
 import {
   computeCardRowGrid,
   drawOdometerValue,
@@ -55,7 +56,8 @@ function drawRingsStageBackground(
   W: number,
   H: number,
   bgMode: 'style' | 'green' | 'black',
-  accent: string
+  accent: string,
+  harmonizeBg: boolean = false
 ) {
   if (bgMode === 'green') {
     ctx.fillStyle = '#00FF00';
@@ -69,19 +71,27 @@ function drawRingsStageBackground(
     return;
   }
 
-  // Dark slate background with subtle radial glow
+  // Dark slate background harmonized with accent and radial glow
   const bgGrad = ctx.createLinearGradient(0, 0, 0, H);
-  bgGrad.addColorStop(0, '#0B1120');
-  bgGrad.addColorStop(1, '#111827');
+  bgGrad.addColorStop(0, harmonizeBackdropHex('#0B1120', accent, 0.3, harmonizeBg));
+  bgGrad.addColorStop(1, harmonizeBackdropHex('#111827', accent, 0.36, harmonizeBg));
   ctx.fillStyle = bgGrad;
   ctx.fillRect(0, 0, W, H);
 
-  const glow = ctx.createRadialGradient(W * 0.5, H * 0.5, 0, W * 0.5, H * 0.5, Math.max(W, H) * 0.48);
-  glow.addColorStop(0, hexToRgba(accent, 0.16));
-  glow.addColorStop(0.55, hexToRgba('#1E293B', 0.2));
-  glow.addColorStop(1, 'rgba(11, 17, 32, 0)');
-  ctx.fillStyle = glow;
-  ctx.fillRect(0, 0, W, H);
+  if (harmonizeBg) {
+    paintHarmonizedCanvasGlow(ctx, W, H, accent, {
+      intensity: 0.78,
+      centerA: [0.5, 0.5],
+      centerB: [0.8, 0.24],
+    });
+  } else {
+    const glow = ctx.createRadialGradient(W * 0.5, H * 0.5, 0, W * 0.5, H * 0.5, Math.max(W, H) * 0.48);
+    glow.addColorStop(0, hexToRgba(accent, 0.16));
+    glow.addColorStop(0.55, hexToRgba('#1E293B', 0.2));
+    glow.addColorStop(1, 'rgba(11, 17, 32, 0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, W, H);
+  }
 }
 
 export const renderNumRings: PureStyleRenderer = (
@@ -104,7 +114,7 @@ export const renderNumRings: PureStyleRenderer = (
   );
   const { W, H, chartArea, bgMode, accent, rows, format, schedule, fontFamily, fontScale } = frame;
 
-  drawRingsStageBackground(ctx, W, H, bgMode, accent);
+  drawRingsStageBackground(ctx, W, H, bgMode, accent, custom.harmonizeBackground === true);
   drawStatsTitleAndSource(ctx, t, content, custom, frame, NUM_RINGS_CONFIG.lightPalette!);
 
   const visibleRows = rows.slice(0, 4);

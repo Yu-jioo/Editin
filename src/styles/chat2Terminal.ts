@@ -46,6 +46,7 @@ import {
   LayoutTypingSchedule,
   PositionedLine,
 } from '../utils/textLayout';
+import { deriveHarmonizedCardPalette } from '../utils/themeHarmony';
 import { evaluateDeterministicChatScroll } from './chat1Modern';
 
 export const CHAT_TERMINAL_LIGHT_PALETTE: StyleLightPalette = {
@@ -443,7 +444,12 @@ export const renderChatTerminal: PureStyleRenderer = (
       1.06,
       clamp(t / Math.max(0.1, schedule.totalDuration), 0, 1)
     );
-    const backdrop = getCachedPixelTerminalBackdrop(W, H, userPromptColor);
+    const backdrop = getCachedPixelTerminalBackdrop(
+      W,
+      H,
+      userPromptColor,
+      custom.harmonizeBackground === true
+    );
 
     ctx.save();
     ctx.translate(W * 0.5, H * 0.5);
@@ -486,12 +492,34 @@ export const renderChatTerminal: PureStyleRenderer = (
 
     if (drawPass === 'crisp') {
       if (!isBlackMode) {
-        targetCtx.fillStyle = CHAT_TERMINAL_CONFIG.colors.panelFill;
+        const harmonizeBg = custom.harmonizeBackground === true;
+        const termPalette = harmonizeBg
+          ? deriveHarmonizedCardPalette(userPromptColor, {
+              enabled: true,
+              baseDarkHex: '#070D18',
+              alpha: 0.9,
+            })
+          : null;
+        if (termPalette) {
+          const panelGrad = targetCtx.createLinearGradient(
+            scene.winX,
+            scene.winY,
+            scene.winX + scene.winW,
+            scene.winY + scene.winH
+          );
+          panelGrad.addColorStop(0, termPalette.fillMid);
+          panelGrad.addColorStop(1, termPalette.fillEnd);
+          targetCtx.fillStyle = panelGrad;
+        } else {
+          targetCtx.fillStyle = CHAT_TERMINAL_CONFIG.colors.panelFill;
+        }
         targetCtx.beginPath();
         targetCtx.roundRect(scene.winX, scene.winY, scene.winW, scene.winH, 10);
         targetCtx.fill();
 
-        targetCtx.fillStyle = CHAT_TERMINAL_CONFIG.colors.titleBarFill;
+        targetCtx.fillStyle = termPalette
+          ? termPalette.fillStart
+          : CHAT_TERMINAL_CONFIG.colors.titleBarFill;
         targetCtx.beginPath();
         targetCtx.roundRect(scene.winX, scene.winY, scene.winW, scene.titleBarH, [
           10,

@@ -16,6 +16,7 @@ import {
   mixHexColor,
   progress,
 } from '../utils/math';
+import { harmonizeBackdropHex, paintHarmonizedCanvasGlow } from '../utils/themeHarmony';
 import {
   drawOdometerValue,
   drawStatsDeltaChip,
@@ -53,7 +54,8 @@ function drawBarsStageBackground(
   W: number,
   H: number,
   bgMode: 'style' | 'green' | 'black',
-  accent: string
+  accent: string,
+  harmonizeBg: boolean = false
 ) {
   if (bgMode === 'green') {
     ctx.fillStyle = '#00FF00';
@@ -67,12 +69,20 @@ function drawBarsStageBackground(
     return;
   }
 
-  // Clean light-navy background with faint grid
+  // Clean light-navy background harmonized with accent + subtle glow + faint grid
   const bg = ctx.createLinearGradient(0, 0, W, H);
-  bg.addColorStop(0, '#0E172A');
-  bg.addColorStop(1, '#15223E');
+  bg.addColorStop(0, harmonizeBackdropHex('#0E172A', accent, 0.3, harmonizeBg));
+  bg.addColorStop(1, harmonizeBackdropHex('#15223E', accent, 0.36, harmonizeBg));
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, W, H);
+
+  if (harmonizeBg) {
+    paintHarmonizedCanvasGlow(ctx, W, H, accent, {
+      intensity: 0.68,
+      centerA: [0.5, 0.45],
+      centerB: [0.2, 0.78],
+    });
+  }
 
   ctx.save();
   ctx.strokeStyle = hexToRgba(accent, 0.06);
@@ -113,7 +123,7 @@ export const renderNumBars: PureStyleRenderer = (
   );
   const { W, H, chartArea, bgMode, accent, rows, format, schedule, fontFamily, fontScale } = frame;
 
-  drawBarsStageBackground(ctx, W, H, bgMode, accent);
+  drawBarsStageBackground(ctx, W, H, bgMode, accent, custom.harmonizeBackground === true);
   drawStatsTitleAndSource(ctx, t, content, custom, frame, NUM_BARS_CONFIG.lightPalette!);
 
   const visibleRowsRaw = rows.slice(0, 8).map((r, idx) => ({ row: r, origIdx: idx }));

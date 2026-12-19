@@ -24,6 +24,10 @@ import {
   resolveGalleryItemDrawable,
   sampleGalleryItemMotion,
 } from './galleryCore';
+import {
+  harmonizeBackdropHex,
+  paintHarmonizedCanvasGlow,
+} from '../utils/themeHarmony';
 
 export const GAL_BUBBLES_CONFIG: StyleMetadata = {
   id: 'gal_bubbles',
@@ -44,26 +48,32 @@ export const GAL_BUBBLES_CONFIG: StyleMetadata = {
 function getCachedAquaVioletBackground(
   W: number,
   H: number,
-  seed: number
+  seed: number,
+  accentColor: string,
+  harmonizeBg: boolean = false
 ): HTMLCanvasElement {
-  const key = `gal-bubbles-bg|${W}x${H}|${seed}`;
+  const key = `gal-bubbles-bg-v2|${W}x${H}|${seed}|${accentColor}|${harmonizeBg ? 1 : 0}`;
   return getOrGenerateCachedCanvas(key, W, H, (ctx) => {
     const grad = ctx.createLinearGradient(0, 0, W, H);
-    grad.addColorStop(0, '#0B3B5B');
-    grad.addColorStop(0.52, '#2B2B6E');
-    grad.addColorStop(1, '#4C1D6E');
+    grad.addColorStop(0, harmonizeBackdropHex('#0B3B5B', accentColor, 0.34, harmonizeBg));
+    grad.addColorStop(0.52, harmonizeBackdropHex('#2B2B6E', accentColor, 0.34, harmonizeBg));
+    grad.addColorStop(1, harmonizeBackdropHex('#4C1D6E', accentColor, 0.32, harmonizeBg));
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, W, H);
 
-    // Subtle aqua-violet soft glow pools
+    if (harmonizeBg) {
+      paintHarmonizedCanvasGlow(ctx, W, H, accentColor, { intensity: 0.72 });
+    }
+
+    // Subtle aqua-violet / harmonized soft glow pools
     const g1 = ctx.createRadialGradient(W * 0.25, H * 0.25, 0, W * 0.25, H * 0.25, Math.max(W, H) * 0.45);
-    g1.addColorStop(0, 'rgba(56, 189, 248, 0.22)');
+    g1.addColorStop(0, harmonizeBg ? hexToRgba(accentColor, 0.22) : 'rgba(56, 189, 248, 0.22)');
     g1.addColorStop(1, 'rgba(11, 59, 91, 0)');
     ctx.fillStyle = g1;
     ctx.fillRect(0, 0, W, H);
 
     const g2 = ctx.createRadialGradient(W * 0.78, H * 0.76, 0, W * 0.78, H * 0.76, Math.max(W, H) * 0.45);
-    g2.addColorStop(0, 'rgba(192, 132, 252, 0.2)');
+    g2.addColorStop(0, harmonizeBg ? hexToRgba(accentColor, 0.16) : 'rgba(192, 132, 252, 0.2)');
     g2.addColorStop(1, 'rgba(76, 29, 110, 0)');
     ctx.fillStyle = g2;
     ctx.fillRect(0, 0, W, H);
@@ -133,7 +143,13 @@ export function renderGalBubbles(
     ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, W, H);
   } else {
-    const bgCanvas = getCachedAquaVioletBackground(W, H, custom.seed);
+    const bgCanvas = getCachedAquaVioletBackground(
+      W,
+      H,
+      custom.seed,
+      accentColor,
+      custom.harmonizeBackground === true
+    );
     ctx.drawImage(bgCanvas, 0, 0, W, H);
     drawAmbientMiniBubbles(ctx, W, H, t, custom.seed, floatIntensity);
   }

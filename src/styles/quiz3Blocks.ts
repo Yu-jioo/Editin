@@ -15,6 +15,7 @@ import {
   mixHexColor,
 } from '../utils/math';
 import { applyStudioCanvasTextProps, drawBidiWord } from '../utils/textLayout';
+import { deriveHarmonizedCardPalette } from '../utils/themeHarmony';
 import {
   computeQuizQuestionLayout,
   drawQuizArabicTextLayout,
@@ -135,6 +136,7 @@ export const renderQuizBlocks: PureStyleRenderer = (
     t,
     seed: custom.seed || 1042,
     accentColor: colors.accent,
+    harmonizeBackground: custom.harmonizeBackground === true,
   });
 
   const layout = computeQuizQuestionLayout(
@@ -247,13 +249,22 @@ export const renderQuizBlocks: PureStyleRenderer = (
     ctx.restore();
   }
 
+  const harmonizeBg = custom.harmonizeBackground === true;
+  const blocksHeaderCard = deriveHarmonizedCardPalette(colors.accent, {
+    enabled: harmonizeBg,
+    baseDarkHex: '#181C40',
+    alpha: 0.8,
+  });
+
   drawQuizHeaderBadges(ctx, layout, {
     pillBg:
       bgMode === 'black'
         ? 'transparent'
         : bgMode === 'green'
           ? '#202452'
-          : 'rgba(24, 28, 64, 0.78)',
+          : harmonizeBg
+            ? blocksHeaderCard.fillMid
+            : 'rgba(24, 28, 64, 0.78)',
     pillBorder: hexToRgba(colors.accent, 0.65),
     pillText: '#FFFFFF',
     catBg: bgMode === 'black' ? 'transparent' : colors.accent,
@@ -294,6 +305,7 @@ export const renderQuizBlocks: PureStyleRenderer = (
         bgMode,
         accent: colors.accent,
         isLightTheme: true,
+        harmonizeBackground: harmonizeBg,
         borderColor:
           bgMode === 'green' ? '#0F172A' : hexToRgba(colors.accent, 0.38),
         borderWidth: bgMode === 'green' ? 2.5 : 1.8,
@@ -308,7 +320,7 @@ export const renderQuizBlocks: PureStyleRenderer = (
     const ribGrad = ctx.createLinearGradient(qx, qy, qx + qw, qy);
     ribGrad.addColorStop(0, colors.accent);
     ribGrad.addColorStop(0.5, mixHexColor(colors.accent, '#FDE047', 0.35));
-    ribGrad.addColorStop(1, '#7C3AED');
+    ribGrad.addColorStop(1, harmonizeBg ? mixHexColor(colors.accent, '#7C3AED', 0.45) : '#7C3AED');
     ctx.fillStyle = ribGrad;
     ctx.fillRect(qx, qy, qw, 4.5);
     ctx.restore();

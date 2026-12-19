@@ -18,6 +18,7 @@ import {
   progress,
 } from '../utils/math';
 import { combineSeed, mulberry32 } from '../utils/random';
+import { harmonizeBackdropHex, paintHarmonizedCanvasGlow } from '../utils/themeHarmony';
 import {
   computeCardRowGrid,
   drawOdometerValue,
@@ -57,7 +58,8 @@ function drawKpiStageBackground(
   W: number,
   H: number,
   bgMode: 'style' | 'green' | 'black',
-  accent: string
+  accent: string,
+  harmonizeBg: boolean = false
 ) {
   if (bgMode === 'green') {
     ctx.fillStyle = '#00FF00';
@@ -72,16 +74,24 @@ function drawKpiStageBackground(
   }
 
   const bg = ctx.createLinearGradient(0, 0, W, H);
-  bg.addColorStop(0, '#0A1022');
-  bg.addColorStop(1, '#141C34');
+  bg.addColorStop(0, harmonizeBackdropHex('#0A1022', accent, 0.3, harmonizeBg));
+  bg.addColorStop(1, harmonizeBackdropHex('#141C34', accent, 0.36, harmonizeBg));
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, W, H);
 
-  const glow = ctx.createRadialGradient(W * 0.5, H * 0.45, 0, W * 0.5, H * 0.45, Math.max(W, H) * 0.5);
-  glow.addColorStop(0, hexToRgba(accent, 0.14));
-  glow.addColorStop(1, 'rgba(10, 16, 34, 0)');
-  ctx.fillStyle = glow;
-  ctx.fillRect(0, 0, W, H);
+  if (harmonizeBg) {
+    paintHarmonizedCanvasGlow(ctx, W, H, accent, {
+      intensity: 0.72,
+      centerA: [0.5, 0.45],
+      centerB: [0.8, 0.24],
+    });
+  } else {
+    const glow = ctx.createRadialGradient(W * 0.5, H * 0.45, 0, W * 0.5, H * 0.45, Math.max(W, H) * 0.5);
+    glow.addColorStop(0, hexToRgba(accent, 0.14));
+    glow.addColorStop(1, 'rgba(10, 16, 34, 0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, W, H);
+  }
 }
 
 function buildSparklinePoints(
@@ -121,7 +131,7 @@ export const renderNumKpi: PureStyleRenderer = (
   );
   const { W, H, chartArea, bgMode, rows, format, schedule, fontFamily, fontScale } = frame;
 
-  drawKpiStageBackground(ctx, W, H, bgMode, frame.accent);
+  drawKpiStageBackground(ctx, W, H, bgMode, frame.accent, custom.harmonizeBackground === true);
   drawStatsTitleAndSource(ctx, t, content, custom, frame, NUM_KPI_CONFIG.lightPalette!);
 
   const visibleRows = rows.slice(0, 4);
@@ -152,7 +162,9 @@ export const renderNumKpi: PureStyleRenderer = (
     ctx.globalAlpha *= clamp(riseP, 0, 1);
 
     const radius = Math.min(20, Math.min(grid.cellW, grid.cellH) * 0.1);
-    drawStatsSolidCard(ctx, cardX, cy, grid.cellW, grid.cellH, radius, bgMode, rowColor);
+    drawStatsSolidCard(ctx, cardX, cy, grid.cellW, grid.cellH, radius, bgMode, rowColor, {
+      harmonizeBackground: custom.harmonizeBackground === true,
+    });
 
     const padX = Math.max(14, grid.cellW * 0.08);
     const padY = Math.max(12, grid.cellH * 0.08);

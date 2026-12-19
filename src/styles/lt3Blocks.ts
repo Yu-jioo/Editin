@@ -76,7 +76,7 @@ export const renderLtBlocks: PureStyleRenderer = (ctx, t, content, timeline, cus
   });
   const { W, H, bgMode, isGreen, isBlack, anchorSide, geo, prog, colors } = scene;
 
-  drawLowerThirdBackdrop(ctx, W, H, bgMode, colors.accent, 'dark');
+  drawLowerThirdBackdrop(ctx, W, H, bgMode, colors.accent, 'dark', custom.harmonizeBackground === true);
 
   if (prog.shape <= 0.01) return;
 
@@ -136,6 +136,7 @@ export const renderLtBlocks: PureStyleRenderer = (ctx, t, content, timeline, cus
         accent: colors.accent,
         panelBg: colors.panelBg,
         anchorSide,
+        harmonizeBackground: custom.harmonizeBackground === true,
         borderColor: isBlack ? colors.border : isGreen ? hexToRgba(colors.accent, 0.9) : undefined,
         borderWidth: isBlack || isGreen ? 2 : 1.5,
         tintAlpha: 0.22,

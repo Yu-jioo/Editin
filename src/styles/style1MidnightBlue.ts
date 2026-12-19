@@ -25,6 +25,7 @@ import {
 } from '../utils/math';
 import { combineSeed, mulberry32 } from '../utils/random';
 import { applyStudioCanvasTextProps, layoutArabicQuote } from '../utils/textLayout';
+import { harmonizeBackdropHex } from '../utils/themeHarmony';
 
 export const MIDNIGHT_BLUE_LIGHT_PALETTE: StyleLightPalette = {
   textPrimary: '#F2F7FF',
@@ -237,7 +238,8 @@ export const renderMidnightBlue: PureStyleRenderer = (
     ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, W, H);
   } else {
-    ctx.fillStyle = MIDNIGHT_BLUE_CONFIG.colors.bgEdge;
+    const harmonizeBg = custom.harmonizeBackground === true;
+    ctx.fillStyle = harmonizeBackdropHex(MIDNIGHT_BLUE_CONFIG.colors.bgEdge, accent, 0.24, harmonizeBg);
     ctx.fillRect(0, 0, W, H);
 
     ctx.save();
@@ -247,7 +249,7 @@ export const renderMidnightBlue: PureStyleRenderer = (
     const skyScale = lerp(1.0, 1.04, clamp(t / Math.max(0.1, total), 0, 1));
     const skyW = W * skyScale;
     const skyH = H * skyScale;
-    const skyBackdrop = getCachedMidnightBackdrop(W, H);
+    const skyBackdrop = getCachedMidnightBackdrop(W, H, accent, harmonizeBg);
     ctx.drawImage(skyBackdrop, (W - skyW) / 2, (H - skyH) / 2, skyW, skyH);
 
     // Ambient atmospheric pool behind the text & portrait composition
@@ -260,7 +262,10 @@ export const renderMidnightBlue: PureStyleRenderer = (
       Math.max(W, H) * 0.58
     );
     poolGrad.addColorStop(0, hexToRgba(accent, 0.16 * ambientPulse));
-    poolGrad.addColorStop(0.5, hexToRgba(MIDNIGHT_BLUE_CONFIG.colors.bgCenter, 0.1));
+    poolGrad.addColorStop(
+      0.5,
+      hexToRgba(harmonizeBackdropHex(MIDNIGHT_BLUE_CONFIG.colors.bgCenter, accent, 0.4, harmonizeBg), 0.12)
+    );
     poolGrad.addColorStop(1, 'rgba(2, 6, 16, 0)');
     ctx.fillStyle = poolGrad;
     ctx.fillRect(0, 0, W, H);

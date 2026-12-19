@@ -35,6 +35,7 @@ import {
   ArabicQuoteLayout,
   layoutArabicQuote,
 } from '../utils/textLayout';
+import { deriveHarmonizedCardPalette } from '../utils/themeHarmony';
 import {
   drawPointTextWithWipeAndKeywords,
   getPointHighlightAlpha,
@@ -633,7 +634,15 @@ export const renderPtsOrbit: PureStyleRenderer = (
   const plan = buildOrbitPlan(ctx, content, custom, size);
 
   ctx.save();
-  renderPointsPackBackdrop(ctx, 'pts_orbit', W, H, bgMode, accentColor);
+  renderPointsPackBackdrop(
+    ctx,
+    'pts_orbit',
+    W,
+    H,
+    bgMode,
+    accentColor,
+    custom.harmonizeBackground === true
+  );
 
   const masterAlpha = computePointsMasterAlpha(t, plan.schedule);
   if (masterAlpha <= 0.005) {
@@ -963,14 +972,21 @@ export const renderPtsOrbit: PureStyleRenderer = (
       } else if (isBlack) {
         lctx.fillStyle = isActive ? 'rgba(20, 30, 64, 0.95)' : 'rgba(11, 16, 36, 0.84)';
       } else {
+        const harmonizeBg = custom.harmonizeBackground === true;
+        const orbCardPalette = deriveHarmonizedCardPalette(accentColor, {
+          enabled: harmonizeBg,
+          baseDarkHex: isActive ? '#152048' : '#0E1530',
+          alpha: isActive ? 0.94 : 0.83,
+        });
         const g = lctx.createLinearGradient(
           slot.cardX,
           slot.cardY,
           slot.cardX + slot.cardW,
           slot.cardY + slot.cardH
         );
-        g.addColorStop(0, isActive ? 'rgba(28, 40, 88, 0.94)' : 'rgba(15, 22, 48, 0.82)');
-        g.addColorStop(1, isActive ? 'rgba(13, 22, 54, 0.96)' : 'rgba(9, 14, 34, 0.86)');
+        g.addColorStop(0, orbCardPalette.fillStart);
+        g.addColorStop(0.55, orbCardPalette.fillMid);
+        g.addColorStop(1, orbCardPalette.fillEnd);
         lctx.fillStyle = g;
       }
       lctx.beginPath();
@@ -1466,7 +1482,15 @@ export const renderPtsSteps: PureStyleRenderer = (
   const plan = buildStepsPlan(ctx, content, custom, size);
 
   ctx.save();
-  renderPointsPackBackdrop(ctx, 'pts_steps', W, H, bgMode, accentColor);
+  renderPointsPackBackdrop(
+    ctx,
+    'pts_steps',
+    W,
+    H,
+    bgMode,
+    accentColor,
+    custom.harmonizeBackground === true
+  );
 
   const masterAlpha = computePointsMasterAlpha(t, plan.schedule);
   if (masterAlpha <= 0.005) {
@@ -1702,10 +1726,16 @@ export const renderPtsSteps: PureStyleRenderer = (
       } else if (isBlack) {
         lctx.fillStyle = isActive ? 'rgba(18, 36, 54, 0.96)' : 'rgba(10, 20, 32, 0.86)';
       } else {
+        const harmonizeBg = custom.harmonizeBackground === true;
+        const tierPalette = deriveHarmonizedCardPalette(accentColor, {
+          enabled: harmonizeBg,
+          baseDarkHex: isActive ? '#11253B' : '#0B1728',
+          alpha: isActive ? 0.94 : 0.82,
+        });
         const tg = lctx.createLinearGradient(slot.tierX, slot.tierY, slot.tierX + slot.tierW, slot.tierY + slot.tierH);
-        tg.addColorStop(0, isActive ? 'rgba(20, 44, 68, 0.94)' : 'rgba(12, 24, 40, 0.8)');
-        tg.addColorStop(0.55, isActive ? 'rgba(14, 34, 54, 0.94)' : 'rgba(10, 20, 34, 0.8)');
-        tg.addColorStop(1, isActive ? 'rgba(11, 28, 48, 0.96)' : 'rgba(9, 17, 30, 0.82)');
+        tg.addColorStop(0, tierPalette.fillStart);
+        tg.addColorStop(0.55, tierPalette.fillMid);
+        tg.addColorStop(1, tierPalette.fillEnd);
         lctx.fillStyle = tg;
       }
       lctx.beginPath();

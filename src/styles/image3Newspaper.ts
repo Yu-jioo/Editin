@@ -22,6 +22,7 @@ import {
   getEffectiveTimeline,
   getImagePositionBox,
   getTypingConfigForCustomization,
+  hexToRgba,
   lerp,
   progress,
   resolveBackgroundMode,
@@ -31,6 +32,10 @@ import {
   applyStudioCanvasTextProps,
   drawBidiWord,
 } from '../utils/textLayout';
+import {
+  harmonizeBackdropHex,
+  paintHarmonizedCanvasGlow,
+} from '../utils/themeHarmony';
 import {
   computeImageBottomCaptionLayout,
   computeImageCaptionKeywordTimes,
@@ -246,14 +251,30 @@ export const renderImgNewspaper: PureStyleRenderer = (
     ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, W, H);
   } else {
-    ctx.fillStyle = IMG_NEWSPAPER_CONFIG.colors.deskBg;
+    const harmonizeBg = custom.harmonizeBackground === true;
+    const themeAccent = custom.accentColor || IMG_NEWSPAPER_CONFIG.defaultAccent;
+    ctx.fillStyle = harmonizeBackdropHex(
+      IMG_NEWSPAPER_CONFIG.colors.deskBg,
+      themeAccent,
+      0.24,
+      harmonizeBg
+    );
     ctx.fillRect(0, 0, W, H);
-    // Warm editorial desk radial glow
+    // Warm / harmonized editorial desk radial glow
     const grad = ctx.createRadialGradient(W * 0.5, H * 0.5, 40, W * 0.5, H * 0.5, Math.max(W, H) * 0.65);
-    grad.addColorStop(0, 'rgba(72, 56, 40, 0.55)');
-    grad.addColorStop(1, 'rgba(14, 11, 8, 0.92)');
+    grad.addColorStop(
+      0,
+      hexToRgba(harmonizeBackdropHex('#483828', themeAccent, 0.28, harmonizeBg), 0.45)
+    );
+    grad.addColorStop(
+      1,
+      hexToRgba(harmonizeBackdropHex('#0E0B08', themeAccent, 0.26, harmonizeBg), 0.88)
+    );
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, W, H);
+    if (harmonizeBg) {
+      paintHarmonizedCanvasGlow(ctx, W, H, themeAccent, { intensity: 0.65 });
+    }
   }
 
   // 2. Stamp-in entrance (scale 1.15 -> 1.0 with tiny seeded shake) & exit fade

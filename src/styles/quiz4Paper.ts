@@ -8,7 +8,7 @@ import {
   TimelineConfig,
 } from '../types';
 import { getCachedQuizPaperSheet } from '../utils/assetCache';
-import { clamp, easeOutCubic, hexToRgba, isGreenishColor, lerp } from '../utils/math';
+import { clamp, easeOutCubic, hexToRgba, isGreenishColor, lerp, mixHexColor } from '../utils/math';
 import { combineSeed, mulberry32 } from '../utils/random';
 import { applyStudioCanvasTextProps, drawBidiWord } from '../utils/textLayout';
 import {
@@ -141,6 +141,7 @@ export const renderQuizPaper: PureStyleRenderer = (
     t,
     seed: custom.seed || 1042,
     accentColor: colors.accent,
+    harmonizeBackground: custom.harmonizeBackground === true,
   });
 
   const layout = computeQuizQuestionLayout(
@@ -198,9 +199,15 @@ export const renderQuizPaper: PureStyleRenderer = (
   );
   ctx.drawImage(sheetCanvas, layout.boxX, layout.boxY, layout.boxWidth, layout.boxHeight);
 
-  // Subtle brass archival corner seal border on paper sheet
+  const harmonizeBg = custom.harmonizeBackground === true;
+  // Subtle brass archival corner seal border on paper sheet (gently harmonized with accent in style mode)
   ctx.save();
-  ctx.strokeStyle = bgMode === 'green' ? '#D4C3A1' : 'rgba(180, 145, 95, 0.42)';
+  ctx.strokeStyle =
+    bgMode === 'green'
+      ? '#D4C3A1'
+      : harmonizeBg
+        ? hexToRgba(mixHexColor('#B4915F', colors.accent, 0.28), 0.44)
+        : 'rgba(180, 145, 95, 0.42)';
   ctx.lineWidth = 1.5;
   ctx.strokeRect(
     layout.boxX + 8,
@@ -212,8 +219,11 @@ export const renderQuizPaper: PureStyleRenderer = (
 
   // Header badges styled like refined archival ink stamps
   drawQuizHeaderBadges(ctx, layout, {
-    pillBg: bgMode === 'green' ? '#EEF2FF' : 'rgba(29, 78, 216, 0.08)',
-    pillBorder: '#1D4ED8',
+    pillBg:
+      bgMode === 'green'
+        ? '#EEF2FF'
+        : hexToRgba(harmonizeBg ? colors.accent : '#1D4ED8', 0.08),
+    pillBorder: harmonizeBg && bgMode === 'style' ? colors.accent : '#1D4ED8',
     pillText: '#1E293B',
     catBg: bgMode === 'green' ? '#FEF2F2' : 'rgba(185, 28, 28, 0.09)',
     catText: '#991B1B',

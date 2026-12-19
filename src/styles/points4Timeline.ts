@@ -47,6 +47,7 @@ import {
   getFontCalibration,
   layoutArabicQuote,
 } from '../utils/textLayout';
+import { deriveHarmonizedCardPalette } from '../utils/themeHarmony';
 import {
   buildAutoFitPointsLayout,
   drawPointTextWithWipeAndKeywords,
@@ -2422,7 +2423,13 @@ export const renderPtsTimeline: PureStyleRenderer = (
     ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, W, H);
   } else {
-    const bgCanvas = getCachedPtsTimelineBackdrop(W, H, accentStart, theme);
+    const bgCanvas = getCachedPtsTimelineBackdrop(
+      W,
+      H,
+      accentStart,
+      theme,
+      custom.harmonizeBackground === true
+    );
     ctx.drawImage(bgCanvas, 0, 0, W, H);
   }
 
@@ -2938,24 +2945,41 @@ export const renderPtsTimeline: PureStyleRenderer = (
         ctx.lineWidth = 2.0;
         ctx.stroke();
       } else {
+        const harmonizeBg = custom.harmonizeBackground === true;
+        const tlCardPalette = deriveHarmonizedCardPalette(nodeColor, {
+          isLight,
+          enabled: harmonizeBg,
+          baseDarkHex: '#0F172A',
+          alpha: isLight ? 0.94 : 0.86,
+        });
         if (isLight) {
           ctx.shadowColor = isCurrentActive
-            ? hexToRgba(nodeColor, 0.14)
-            : 'rgba(15, 23, 42, 0.06)';
+            ? hexToRgba(nodeColor, 0.16)
+            : harmonizeBg
+              ? tlCardPalette.shadowTint
+              : 'rgba(15, 23, 42, 0.06)';
           ctx.shadowBlur = isCurrentActive ? 16 : 9;
           ctx.shadowOffsetY = 4;
         } else if (isCurrentActive) {
-          ctx.shadowColor = hexToRgba(nodeColor, 0.22);
+          ctx.shadowColor = hexToRgba(nodeColor, 0.24);
           ctx.shadowBlur = 16;
           ctx.shadowOffsetY = 4;
         } else {
-          ctx.shadowColor = 'rgba(0, 0, 0, 0.28)';
+          ctx.shadowColor = harmonizeBg ? tlCardPalette.shadowTint : 'rgba(0, 0, 0, 0.28)';
           ctx.shadowBlur = 8;
           ctx.shadowOffsetY = 3;
         }
 
         // Unified calm editorial card base fill
-        ctx.fillStyle = palette.cardBaseFill;
+        if (hasCustomAccent && harmonizeBg && !isLight) {
+          const baseGrad = ctx.createLinearGradient(boxX, boxY, boxX + boxW, boxY + boxH);
+          baseGrad.addColorStop(0, tlCardPalette.fillStart);
+          baseGrad.addColorStop(0.55, tlCardPalette.fillMid);
+          baseGrad.addColorStop(1, tlCardPalette.fillEnd);
+          ctx.fillStyle = baseGrad;
+        } else {
+          ctx.fillStyle = palette.cardBaseFill;
+        }
         ctx.beginPath();
         ctx.roundRect(boxX, boxY, boxW, boxH, cardRadius);
         ctx.fill();
@@ -2968,9 +2992,15 @@ export const renderPtsTimeline: PureStyleRenderer = (
         ctx.clip();
 
         const glassWash = ctx.createLinearGradient(boxX, boxY, boxX + boxW, boxY + boxH);
-        glassWash.addColorStop(0, palette.cardGradTop);
+        glassWash.addColorStop(
+          0,
+          hasCustomAccent && isLight && harmonizeBg ? tlCardPalette.fillStart : palette.cardGradTop
+        );
         glassWash.addColorStop(0.55, 'rgba(255, 255, 255, 0)');
-        glassWash.addColorStop(1, palette.cardGradBottom);
+        glassWash.addColorStop(
+          1,
+          hasCustomAccent && isLight && harmonizeBg ? tlCardPalette.fillEnd : palette.cardGradBottom
+        );
         ctx.fillStyle = glassWash;
         ctx.fillRect(boxX, boxY, boxW, boxH);
 

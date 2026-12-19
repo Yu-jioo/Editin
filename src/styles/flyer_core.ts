@@ -19,6 +19,10 @@ import {
 } from '../types';
 import { getOrGenerateCachedCanvas } from '../utils/assetCache';
 import {
+  deriveHarmonizedCardPalette,
+  paintHarmonizedCanvasGlow,
+} from '../utils/themeHarmony';
+import {
   clamp,
   computePointsSchedule,
   DEFAULT_POINTS_ITEMS,
@@ -2391,7 +2395,8 @@ export function drawStyleBackdropAndBokeh(
   t: number,
   theme: CalmStyleTheme = 'dark',
   flightSpeed: number = DEFAULT_FLYER_FLIGHT_SPEED,
-  staticReveal: boolean = false
+  staticReveal: boolean = false,
+  harmonizeBg: boolean = false
 ): void {
   if (bgMode === 'green') {
     ctx.fillStyle = '#00FF00';
@@ -2406,6 +2411,12 @@ export function drawStyleBackdropAndBokeh(
 
   const cached = getCachedFlyerStyleBackdrop(width, height, creature, accentColor, seed, theme);
   ctx.drawImage(cached, 0, 0, width, height);
+  if (harmonizeBg) {
+    paintHarmonizedCanvasGlow(ctx, width, height, accentColor, {
+      isLight: theme === 'light',
+      intensity: theme === 'light' ? 0.42 : 0.62,
+    });
+  }
   if (staticReveal) {
     return;
   }
@@ -6208,7 +6219,9 @@ export const renderPhraseFlyer: PureStyleRenderer = (
     custom.seed,
     t,
     theme,
-    flightSpeed
+    flightSpeed,
+    false,
+    custom.harmonizeBackground === true
   );
 
   // 2. Compute identical deterministic layout & flight plan
@@ -7240,7 +7253,8 @@ function renderPtsFlyerHorizontalCards(
     t,
     theme,
     calmSpeed,
-    staticReveal
+    staticReveal,
+    custom.harmonizeBackground === true
   );
 
   // 2. Deterministic final-size layout & calm decoupled creature flight plan
@@ -7416,15 +7430,26 @@ function renderPtsFlyerHorizontalCards(
         ctx.stroke();
         ctx.restore();
       } else {
-        // STYLE: rounded glass card (thin light border, soft shadow, faint accent gradient)
+        // STYLE: rounded glass card harmonized with accentColor
+        const harmonizeBg = custom.harmonizeBackground === true;
+        const flyerCard = deriveHarmonizedCardPalette(accentColor, {
+          isLight,
+          enabled: harmonizeBg,
+          baseDarkHex: '#162138',
+          alpha: isLight ? 0.92 : 0.82,
+        });
         ctx.save();
         ctx.shadowColor = isLight
           ? activeFocusP > 0.15
             ? hexToRgba(accentColor, 0.24 * activeFocusP)
-            : 'rgba(15, 23, 42, 0.10)'
+            : harmonizeBg
+              ? flyerCard.shadowTint
+              : 'rgba(15, 23, 42, 0.10)'
           : activeFocusP > 0.15
             ? hexToRgba(accentColor, 0.34 * activeFocusP)
-            : 'rgba(0, 0, 0, 0.36)';
+            : harmonizeBg
+              ? flyerCard.shadowTint
+              : 'rgba(0, 0, 0, 0.36)';
         ctx.shadowBlur = activeFocusP > 0.15 ? 24 : 18;
         ctx.shadowOffsetX = 0;
         ctx.shadowOffsetY = activeFocusP > 0.15 ? 10 : 7;
@@ -7435,7 +7460,11 @@ function renderPtsFlyerHorizontalCards(
           card.cardX + card.cardW,
           card.cardY + card.cardH
         );
-        if (isLight) {
+        if (harmonizeBg) {
+          glassGrad.addColorStop(0, flyerCard.fillStart);
+          glassGrad.addColorStop(0.55, flyerCard.fillMid);
+          glassGrad.addColorStop(1, flyerCard.fillEnd);
+        } else if (isLight) {
           glassGrad.addColorStop(0, 'rgba(255, 255, 255, 0.90)');
           glassGrad.addColorStop(0.55, hexToRgba(accentColor, 0.08));
           glassGrad.addColorStop(1, 'rgba(248, 250, 252, 0.78)');
@@ -7472,7 +7501,9 @@ function renderPtsFlyerHorizontalCards(
           ? hexToRgba(accentColor, lerp(0.24, 0.56, activeFocusP))
           : activeFocusP > 0.15
             ? hexToRgba(accentColor, lerp(0.26, 0.64, activeFocusP))
-            : 'rgba(255, 255, 255, 0.18)';
+            : harmonizeBg
+              ? flyerCard.borderMid
+              : 'rgba(255, 255, 255, 0.18)';
         ctx.lineWidth = lerp(1.15, 1.75, activeFocusP);
         ctx.beginPath();
         ctx.roundRect(card.cardX, card.cardY, card.cardW, card.cardH, cardRadius);
@@ -7752,7 +7783,8 @@ export const renderPtsFlyer: PureStyleRenderer = (
     t,
     theme,
     flightSpeed,
-    staticReveal
+    staticReveal,
+    custom.harmonizeBackground === true
   );
 
   // 2. Layout & Flight Plan

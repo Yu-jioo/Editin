@@ -46,6 +46,7 @@ import {
   drawBidiWord,
   layoutArabicQuote,
 } from '../utils/textLayout';
+import { deriveHarmonizedCardPalette } from '../utils/themeHarmony';
 
 export const QUIZ_COMMON_ALLOWED_FONTS: ArabicFontFamily[] = [
   'Cairo',
@@ -962,6 +963,7 @@ export function drawQuizBackdrop(
     accentColor: string;
     isFinal3Sec?: boolean;
     revealFlash?: number;
+    harmonizeBackground?: boolean;
   }
 ): void {
   ctx.save();
@@ -981,7 +983,13 @@ export function drawQuizBackdrop(
     return;
   }
 
-  const cached = getCachedQuizBackdrop(W, H, styleId, opts.accentColor);
+  const cached = getCachedQuizBackdrop(
+    W,
+    H,
+    styleId,
+    opts.accentColor,
+    opts.harmonizeBackground === true
+  );
   ctx.drawImage(cached, 0, 0, W, H);
   ctx.restore();
 }
@@ -1003,6 +1011,7 @@ export function drawQuizGlassPanel(
     accent: string;
     baseDarkHex?: string;
     isLightTheme?: boolean;
+    harmonizeBackground?: boolean;
     isHighlighted?: boolean;
     highlightColor?: string;
     isWrongDimmed?: boolean;
@@ -1014,9 +1023,16 @@ export function drawQuizGlassPanel(
 ): void {
   const isGreen = opts.bgMode === 'green';
   const isBlack = opts.bgMode === 'black';
+  const harmonizeBg = opts.harmonizeBackground === true;
   const { x, y, w, h, accent } = opts;
   const darkBase = opts.baseDarkHex || '#121836';
   const hiCol = opts.highlightColor || accent;
+  const cardPalette = deriveHarmonizedCardPalette(accent, {
+    isLight: Boolean(opts.isLightTheme),
+    enabled: harmonizeBg,
+    baseDarkHex: darkBase,
+    alpha: opts.isLightTheme ? 0.94 : 0.85,
+  });
 
   ctx.save();
   ctx.shadowBlur = 0;
@@ -1059,14 +1075,14 @@ export function drawQuizGlassPanel(
       ctx.fillStyle = hg;
     } else {
       const fg = ctx.createLinearGradient(x, y, x + w, y + h);
-      fg.addColorStop(0, 'rgba(255, 255, 255, 0.94)');
-      fg.addColorStop(0.6, 'rgba(248, 250, 254, 0.88)');
-      fg.addColorStop(1, 'rgba(235, 242, 252, 0.92)');
+      fg.addColorStop(0, cardPalette.fillStart);
+      fg.addColorStop(0.58, cardPalette.fillMid);
+      fg.addColorStop(1, cardPalette.fillEnd);
       ctx.fillStyle = fg;
     }
     ctx.fillRect(x - 16, y - 4, w + 32, h + 8);
   } else {
-    // Rich dark educational gradient glass fill
+    // Rich dark educational gradient glass fill harmonized with accent color
     if (opts.isHighlighted) {
       const hg = ctx.createLinearGradient(x, y, x + w, y + h);
       hg.addColorStop(0, hexToRgba(mixHexColor(hiCol, '#FFFFFF', 0.18), 0.36));
@@ -1075,9 +1091,9 @@ export function drawQuizGlassPanel(
       ctx.fillStyle = hg;
     } else {
       const dg = ctx.createLinearGradient(x, y, x + w, y + h);
-      dg.addColorStop(0, hexToRgba(mixHexColor(darkBase, accent, 0.16), 0.82));
-      dg.addColorStop(0.55, hexToRgba(darkBase, 0.8));
-      dg.addColorStop(1, hexToRgba(mixHexColor(darkBase, '#040711', 0.45), 0.88));
+      dg.addColorStop(0, cardPalette.fillStart);
+      dg.addColorStop(0.55, cardPalette.fillMid);
+      dg.addColorStop(1, cardPalette.fillEnd);
       ctx.fillStyle = dg;
     }
     ctx.fillRect(x - 16, y - 4, w + 32, h + 8);
@@ -1105,16 +1121,11 @@ export function drawQuizGlassPanel(
     ctx.strokeStyle = opts.isLightTheme ? '#CBD5E1' : accent;
   } else if (isBlack) {
     ctx.strokeStyle = hexToRgba(accent, 0.75);
-  } else if (opts.isLightTheme) {
-    const rim = ctx.createLinearGradient(x, y, x, y + h);
-    rim.addColorStop(0, '#FFFFFF');
-    rim.addColorStop(1, 'rgba(203, 213, 225, 0.85)');
-    ctx.strokeStyle = rim;
   } else {
     const rim = ctx.createLinearGradient(x, y, x, y + h);
-    rim.addColorStop(0, 'rgba(255, 255, 255, 0.34)');
-    rim.addColorStop(0.5, hexToRgba(accent, 0.32));
-    rim.addColorStop(1, 'rgba(255, 255, 255, 0.12)');
+    rim.addColorStop(0, cardPalette.borderStart);
+    rim.addColorStop(0.52, cardPalette.borderMid);
+    rim.addColorStop(1, cardPalette.borderEnd);
     ctx.strokeStyle = rim;
   }
   ctx.lineWidth = opts.borderWidth ?? (opts.isHighlighted ? 2.8 : 1.6);

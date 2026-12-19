@@ -2,6 +2,7 @@ import { CropState, ImageFitMode, QuizStyleId, ResolvedTextDirection, TimelineSt
 import { clamp, hexToRgba, isRgbPixelGreenHue, lerp, mixHexColor } from './math';
 import { combineSeed, mulberry32 } from './random';
 import { applyStudioCanvasTextProps, drawBidiWord, parseKeywordMarkup } from './textLayout';
+import { harmonizeBackdropHex, paintHarmonizedCanvasGlow } from './themeHarmony';
 
 /**
  * Creates a standard HTMLCanvasElement for offscreen caching so it works seamlessly
@@ -581,26 +582,36 @@ export function getCachedHistoryContourCanvas(
   baseWidth: number,
   baseHeight: number,
   seed: number,
-  darkTheme: boolean = false
+  darkTheme: boolean = false,
+  accentHex: string = '',
+  harmonizeBg: boolean = false
 ): HTMLCanvasElement {
   const w = Math.max(240, Math.round(baseWidth * 0.5));
   const h = Math.max(180, Math.round(baseHeight * 0.5));
-  const key = `hist-contour-v1|${w}x${h}|${seed}|dark=${darkTheme ? 1 : 0}`;
+  const shouldHarmonize = harmonizeBg && Boolean(accentHex);
+  const key = `hist-contour-v2|${w}x${h}|${seed}|dark=${darkTheme ? 1 : 0}|a=${shouldHarmonize ? accentHex.trim().toUpperCase() : 'off'}`;
 
   return getOrGenerateCachedCanvas(key, w, h, (ctx) => {
     const grad = ctx.createLinearGradient(0, 0, w, h);
     if (darkTheme) {
-      grad.addColorStop(0, '#090D16');
-      grad.addColorStop(0.55, '#0F172A');
-      grad.addColorStop(1, '#1A1328');
+      grad.addColorStop(0, harmonizeBackdropHex('#090D16', accentHex, 0.28, shouldHarmonize));
+      grad.addColorStop(0.55, harmonizeBackdropHex('#0F172A', accentHex, 0.3, shouldHarmonize));
+      grad.addColorStop(1, harmonizeBackdropHex('#1A1328', accentHex, 0.32, shouldHarmonize));
     } else {
-      // Soft dusk warm cream -> misty lavender sky
-      grad.addColorStop(0, '#F5EFE6');
-      grad.addColorStop(0.52, '#EAE4EE');
-      grad.addColorStop(1, '#DFD8E8');
+      // Soft dusk warm cream -> misty lavender sky, subtly harmonized with accent
+      grad.addColorStop(0, harmonizeBackdropHex('#F5EFE6', accentHex, 0.2, shouldHarmonize));
+      grad.addColorStop(0.52, harmonizeBackdropHex('#EAE4EE', accentHex, 0.22, shouldHarmonize));
+      grad.addColorStop(1, harmonizeBackdropHex('#DFD8E8', accentHex, 0.24, shouldHarmonize));
     }
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
+
+    if (shouldHarmonize) {
+      paintHarmonizedCanvasGlow(ctx, w, h, accentHex, {
+        isLight: !darkTheme,
+        intensity: darkTheme ? 0.6 : 0.45,
+      });
+    }
 
     const rng = mulberry32(combineSeed(seed, 5317));
     const centers = [
@@ -669,28 +680,37 @@ export function getCachedFilmGrainTile(frameIndex: number, seed: number): HTMLCa
 /**
  * Pre-generates and caches the Midnight Blue radial sky gradient + volumetric light beam + cinematic vignette.
  */
-export function getCachedMidnightBackdrop(baseWidth: number, baseHeight: number): HTMLCanvasElement {
+export function getCachedMidnightBackdrop(
+  baseWidth: number,
+  baseHeight: number,
+  accentHex: string = '#5CA0FF',
+  harmonizeBg: boolean = false
+): HTMLCanvasElement {
   const w = Math.round(baseWidth * 0.5);
   const h = Math.round(baseHeight * 0.5);
-  const key = `midnight-bg-v2|${w}x${h}`;
+  const key = `midnight-bg-v3|${w}x${h}|${accentHex}|${harmonizeBg ? 1 : 0}`;
 
   return getOrGenerateCachedCanvas(key, w, h, (ctx) => {
     const isHorizontal = w >= h;
     const cx = isHorizontal ? w * 0.34 : w * 0.5;
     const cy = isHorizontal ? h * 0.46 : h * 0.32;
     const bgGrad = ctx.createRadialGradient(cx, cy, w * 0.04, w * 0.5, h * 0.5, Math.max(w, h) * 0.78);
-    bgGrad.addColorStop(0, '#163B73');
-    bgGrad.addColorStop(0.38, '#0D2347');
-    bgGrad.addColorStop(0.74, '#061126');
-    bgGrad.addColorStop(1, '#020610');
+    bgGrad.addColorStop(0, harmonizeBackdropHex('#163B73', accentHex, 0.38, harmonizeBg));
+    bgGrad.addColorStop(0.38, harmonizeBackdropHex('#0D2347', accentHex, 0.38, harmonizeBg));
+    bgGrad.addColorStop(0.74, harmonizeBackdropHex('#061126', accentHex, 0.34, harmonizeBg));
+    bgGrad.addColorStop(1, harmonizeBackdropHex('#020610', accentHex, 0.24, harmonizeBg));
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, w, h);
+
+    if (harmonizeBg) {
+      paintHarmonizedCanvasGlow(ctx, w, h, accentHex, { intensity: 0.75 });
+    }
 
     // Subtle diagonal volumetric moonlight shaft from top-left toward center
     ctx.save();
     const beamGrad = ctx.createLinearGradient(0, 0, w * 0.85, h * 0.85);
-    beamGrad.addColorStop(0, 'rgba(130, 190, 255, 0.12)');
-    beamGrad.addColorStop(0.45, 'rgba(85, 145, 230, 0.05)');
+    beamGrad.addColorStop(0, harmonizeBg ? hexToRgba(accentHex, 0.14) : 'rgba(130, 190, 255, 0.12)');
+    beamGrad.addColorStop(0.45, harmonizeBg ? hexToRgba(accentHex, 0.055) : 'rgba(85, 145, 230, 0.05)');
     beamGrad.addColorStop(1, 'rgba(10, 25, 50, 0)');
     ctx.fillStyle = beamGrad;
     ctx.beginPath();
@@ -1006,19 +1026,25 @@ export function getCachedPunchBackdropCanvas(
  */
 export function getCachedCinematicTitleBackdrop(
   baseWidth: number,
-  baseHeight: number
+  baseHeight: number,
+  accentHex: string = '#4F8CFF',
+  harmonizeBg: boolean = false
 ): HTMLCanvasElement {
   const w = Math.round(baseWidth * 0.5);
   const h = Math.round(baseHeight * 0.5);
-  const key = `cin-title-bg|${w}x${h}`;
+  const key = `cin-title-bg-v2|${w}x${h}|${accentHex}|${harmonizeBg ? 1 : 0}`;
 
   return getOrGenerateCachedCanvas(key, w, h, (ctx) => {
     const grad = ctx.createLinearGradient(0, 0, 0, h);
-    grad.addColorStop(0, '#050811');
-    grad.addColorStop(0.5, '#0B1324');
-    grad.addColorStop(1, '#04060C');
+    grad.addColorStop(0, harmonizeBackdropHex('#050811', accentHex, 0.3, harmonizeBg));
+    grad.addColorStop(0.5, harmonizeBackdropHex('#0B1324', accentHex, 0.35, harmonizeBg));
+    grad.addColorStop(1, harmonizeBackdropHex('#04060C', accentHex, 0.25, harmonizeBg));
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
+
+    if (harmonizeBg) {
+      paintHarmonizedCanvasGlow(ctx, w, h, accentHex, { intensity: 0.72 });
+    }
 
     const vig = ctx.createRadialGradient(
       w * 0.5,
@@ -1110,15 +1136,21 @@ export function getCachedNeonWallBackdrop(
  */
 export function getCachedAnnotateBackdropCanvas(
   baseWidth: number,
-  baseHeight: number
+  baseHeight: number,
+  accentHex: string = '#FFE066',
+  harmonizeBg: boolean = false
 ): HTMLCanvasElement {
   const w = Math.round(baseWidth * 0.5);
   const h = Math.round(baseHeight * 0.5);
-  const key = `annotate-bg|${w}x${h}`;
+  const key = `annotate-bg-v2|${w}x${h}|${accentHex}|${harmonizeBg ? 1 : 0}`;
 
   return getOrGenerateCachedCanvas(key, w, h, (ctx) => {
-    ctx.fillStyle = '#0F1115';
+    ctx.fillStyle = harmonizeBackdropHex('#0F1115', accentHex, 0.24, harmonizeBg);
     ctx.fillRect(0, 0, w, h);
+
+    if (harmonizeBg) {
+      paintHarmonizedCanvasGlow(ctx, w, h, accentHex, { intensity: 0.45 });
+    }
 
     const gridStep = 28;
     ctx.strokeStyle = 'rgba(245, 247, 250, 0.042)';
@@ -1155,14 +1187,15 @@ export function getCachedAnnotateBackdropCanvas(
 export function getCachedPixelTerminalBackdrop(
   baseWidth: number,
   baseHeight: number,
-  accentHex: string
+  accentHex: string,
+  harmonizeBg: boolean = false
 ): HTMLCanvasElement {
   const w = Math.round(baseWidth * 0.5);
   const h = Math.round(baseHeight * 0.5);
-  const key = `pixel-term-bg|${w}x${h}|${accentHex}`;
+  const key = `pixel-term-bg-v2|${w}x${h}|${accentHex}|${harmonizeBg ? 1 : 0}`;
 
   return getOrGenerateCachedCanvas(key, w, h, (ctx) => {
-    ctx.fillStyle = '#05070D';
+    ctx.fillStyle = harmonizeBackdropHex('#05070D', accentHex, 0.25, harmonizeBg);
     ctx.fillRect(0, 0, w, h);
 
     // Soft monitor light-spill in center
@@ -1174,8 +1207,8 @@ export function getCachedPixelTerminalBackdrop(
       h * 0.5,
       Math.max(w, h) * 0.58
     );
-    spill.addColorStop(0, hexToRgba(accentHex, 0.16));
-    spill.addColorStop(0.45, hexToRgba(accentHex, 0.06));
+    spill.addColorStop(0, hexToRgba(accentHex, harmonizeBg ? 0.2 : 0.16));
+    spill.addColorStop(0.45, hexToRgba(accentHex, 0.07));
     spill.addColorStop(1, 'rgba(5, 7, 13, 0)');
     ctx.fillStyle = spill;
     ctx.fillRect(0, 0, w, h);
@@ -1379,19 +1412,25 @@ export function getCachedTypewriterPaperSheet(
  */
 export function getCachedPtsCardsBackdrop(
   baseWidth: number,
-  baseHeight: number
+  baseHeight: number,
+  accentHex: string = '#38BDF8',
+  harmonizeBg: boolean = false
 ): HTMLCanvasElement {
   const w = Math.round(baseWidth * 0.5);
   const h = Math.round(baseHeight * 0.5);
-  const key = `pts-cards-bg|${w}x${h}`;
+  const key = `pts-cards-bg-v2|${w}x${h}|${accentHex}|${harmonizeBg ? 1 : 0}`;
 
   return getOrGenerateCachedCanvas(key, w, h, (ctx) => {
     const grad = ctx.createLinearGradient(0, 0, w, h);
-    grad.addColorStop(0, '#F5F7FB');
-    grad.addColorStop(0.55, '#EEF1F7');
-    grad.addColorStop(1, '#E2E7F2');
+    grad.addColorStop(0, harmonizeBackdropHex('#F5F7FB', accentHex, 0.16, harmonizeBg));
+    grad.addColorStop(0.55, harmonizeBackdropHex('#EEF1F7', accentHex, 0.2, harmonizeBg));
+    grad.addColorStop(1, harmonizeBackdropHex('#E2E7F2', accentHex, 0.24, harmonizeBg));
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
+
+    if (harmonizeBg) {
+      paintHarmonizedCanvasGlow(ctx, w, h, accentHex, { isLight: true, intensity: 0.75 });
+    }
   });
 }
 
@@ -1474,11 +1513,12 @@ export function getCachedPtsTimelineBackdrop(
   baseWidth: number,
   baseHeight: number,
   accentHex: string = '#4DD8FF',
-  theme: TimelineStyleTheme = 'dark'
+  theme: TimelineStyleTheme = 'dark',
+  harmonizeBg: boolean = false
 ): HTMLCanvasElement {
   const w = Math.round(baseWidth * 0.5);
   const h = Math.round(baseHeight * 0.5);
-  const key = `pts-timeline-bg-v6|${w}x${h}|${accentHex}|${theme}`;
+  const key = `pts-timeline-bg-v7|${w}x${h}|${accentHex}|${theme}|${harmonizeBg ? 1 : 0}`;
 
   return getOrGenerateCachedCanvas(key, w, h, (ctx) => {
     const isLight = theme === 'light';
@@ -1498,8 +1538,8 @@ export function getCachedPtsTimelineBackdrop(
     > = {
       dark: {
         stops: ['#080C15', '#0D1424', '#121C32'],
-        glow1Alpha: 0.14,
-        glow2Color: 'rgba(59, 130, 246, 0.11)',
+        glow1Alpha: 0.16,
+        glow2Color: harmonizeBg ? hexToRgba(accentHex, 0.12) : 'rgba(59, 130, 246, 0.11)',
         midColor: 'rgba(148, 163, 184, 0.035)',
         beamColor: 'rgba(226, 232, 240, 0.035)',
         gridStroke: 'rgba(226, 232, 240, 0.026)',
@@ -1519,11 +1559,11 @@ export function getCachedPtsTimelineBackdrop(
       light: {
         stops: ['#FFFFFF', '#F8FAFC', '#F1F5F9'],
         glow1Alpha: 0.08,
-        glow2Color: 'rgba(59, 130, 246, 0.055)',
+        glow2Color: harmonizeBg ? hexToRgba(accentHex, 0.07) : 'rgba(59, 130, 246, 0.055)',
         midColor: 'rgba(241, 245, 249, 0.35)',
         beamColor: 'rgba(255, 255, 255, 0.55)',
         gridStroke: 'rgba(15, 23, 42, 0.028)',
-        crossColor: 'rgba(30, 64, 175, 0.10)',
+        crossColor: harmonizeBg ? hexToRgba(accentHex, 0.12) : 'rgba(30, 64, 175, 0.10)',
         vignetteEdge: 'rgba(203, 213, 225, 0.24)',
       },
       emerald: {
@@ -1559,12 +1599,13 @@ export function getCachedPtsTimelineBackdrop(
     };
 
     const spec = themeSpecs[theme] || themeSpecs.light;
+    const tintStrength = theme === 'dark' ? 0.34 : isLight ? 0.14 : 0.16;
 
     // 1. Rich multi-stop diagonal canvas gradient
     const baseGrad = ctx.createLinearGradient(0, 0, w, h);
-    baseGrad.addColorStop(0, spec.stops[0]);
-    baseGrad.addColorStop(0.52, spec.stops[1]);
-    baseGrad.addColorStop(1, spec.stops[2]);
+    baseGrad.addColorStop(0, harmonizeBackdropHex(spec.stops[0], accentHex, tintStrength, harmonizeBg));
+    baseGrad.addColorStop(0.52, harmonizeBackdropHex(spec.stops[1], accentHex, tintStrength, harmonizeBg));
+    baseGrad.addColorStop(1, harmonizeBackdropHex(spec.stops[2], accentHex, tintStrength, harmonizeBg));
     ctx.fillStyle = baseGrad;
     ctx.fillRect(0, 0, w, h);
 
@@ -1680,11 +1721,12 @@ export function getCachedPointsPackBackdrop(
   styleId: PointsPackBackdropId,
   baseWidth: number,
   baseHeight: number,
-  accentHex: string = '#38BDF8'
+  accentHex: string = '#38BDF8',
+  harmonizeBg: boolean = false
 ): HTMLCanvasElement {
   const w = Math.max(64, Math.round(baseWidth * 0.5));
   const h = Math.max(64, Math.round(baseHeight * 0.5));
-  const key = `pts-pack-bg-v3|${styleId}|${w}x${h}|${accentHex}`;
+  const key = `pts-pack-bg-v4|${styleId}|${w}x${h}|${accentHex}|${harmonizeBg ? 1 : 0}`;
 
   return getOrGenerateCachedCanvas(key, w, h, (ctx) => {
     const paletteMap: Record<
@@ -1695,37 +1737,37 @@ export function getCachedPointsPackBackdrop(
         top: '#04060B',
         mid: '#090E1A',
         bot: '#111626',
-        bloom2: 'rgba(251, 146, 60, 0.16)',
-        centerBloom: 'rgba(244, 63, 94, 0.08)',
+        bloom2: harmonizeBg ? hexToRgba(accentHex, 0.15) : 'rgba(251, 146, 60, 0.16)',
+        centerBloom: harmonizeBg ? hexToRgba(accentHex, 0.08) : 'rgba(244, 63, 94, 0.08)',
       },
       pts_crystal: {
         top: '#07051A',
         mid: '#110E32',
         bot: '#1A1645',
-        bloom2: 'rgba(56, 189, 248, 0.24)',
-        centerBloom: 'rgba(167, 139, 250, 0.12)',
+        bloom2: harmonizeBg ? hexToRgba(accentHex, 0.18) : 'rgba(56, 189, 248, 0.24)',
+        centerBloom: harmonizeBg ? hexToRgba(accentHex, 0.1) : 'rgba(167, 139, 250, 0.12)',
       },
       pts_orbit: {
         top: '#040714',
         mid: '#08122E',
         bot: '#0D1E46',
-        bloom2: 'rgba(56, 189, 248, 0.22)',
-        centerBloom: 'rgba(129, 140, 248, 0.14)',
+        bloom2: harmonizeBg ? hexToRgba(accentHex, 0.18) : 'rgba(56, 189, 248, 0.22)',
+        centerBloom: harmonizeBg ? hexToRgba(accentHex, 0.11) : 'rgba(129, 140, 248, 0.14)',
       },
       pts_steps: {
         top: '#050B14',
         mid: '#0B172A',
         bot: '#11253E',
-        bloom2: 'rgba(56, 189, 248, 0.2)',
-        centerBloom: 'rgba(16, 185, 129, 0.1)',
+        bloom2: harmonizeBg ? hexToRgba(accentHex, 0.17) : 'rgba(56, 189, 248, 0.2)',
+        centerBloom: harmonizeBg ? hexToRgba(accentHex, 0.09) : 'rgba(16, 185, 129, 0.1)',
       },
     };
 
     const pal = paletteMap[styleId];
     const grad = ctx.createLinearGradient(0, 0, w, h);
-    grad.addColorStop(0, pal.top);
-    grad.addColorStop(0.52, pal.mid);
-    grad.addColorStop(1, pal.bot);
+    grad.addColorStop(0, harmonizeBackdropHex(pal.top, accentHex, 0.28, harmonizeBg));
+    grad.addColorStop(0.52, harmonizeBackdropHex(pal.mid, accentHex, 0.34, harmonizeBg));
+    grad.addColorStop(1, harmonizeBackdropHex(pal.bot, accentHex, 0.34, harmonizeBg));
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
 
@@ -2131,15 +2173,21 @@ export function getImageGreenPixelRatio(
 export function getCachedPolaroidWallBackdrop(
   baseWidth: number,
   baseHeight: number,
-  seed: number = 1042
+  seed: number = 1042,
+  accentHex: string = '#F59E0B',
+  harmonizeBg: boolean = false
 ): HTMLCanvasElement {
   const w = Math.round(baseWidth * 0.5);
   const h = Math.round(baseHeight * 0.5);
-  const key = `img-polaroid-wall|${w}x${h}|${seed}`;
+  const key = `img-polaroid-wall-v2|${w}x${h}|${seed}|${accentHex}|${harmonizeBg ? 1 : 0}`;
 
   return getOrGenerateCachedCanvas(key, w, h, (ctx) => {
-    ctx.fillStyle = '#2A1F18';
+    ctx.fillStyle = harmonizeBackdropHex('#2A1F18', accentHex, 0.24, harmonizeBg);
     ctx.fillRect(0, 0, w, h);
+
+    if (harmonizeBg) {
+      paintHarmonizedCanvasGlow(ctx, w, h, accentHex, { intensity: 0.45 });
+    }
 
     // Warm spotlight pool
     const pool = ctx.createRadialGradient(
@@ -2150,7 +2198,7 @@ export function getCachedPolaroidWallBackdrop(
       h * 0.5,
       Math.max(w, h) * 0.72
     );
-    pool.addColorStop(0, 'rgba(255, 214, 165, 0.14)');
+    pool.addColorStop(0, harmonizeBg ? hexToRgba(accentHex, 0.11) : 'rgba(255, 214, 165, 0.14)');
     pool.addColorStop(0.55, 'rgba(42, 31, 24, 0)');
     pool.addColorStop(1, 'rgba(8, 5, 3, 0.74)');
     ctx.fillStyle = pool;
@@ -2164,18 +2212,23 @@ export function getCachedPolaroidWallBackdrop(
 export function getCachedBrowserBackdrop(
   baseWidth: number,
   baseHeight: number,
-  accentHex: string = '#4C8DFF'
+  accentHex: string = '#4C8DFF',
+  harmonizeBg: boolean = false
 ): HTMLCanvasElement {
   const w = Math.round(baseWidth * 0.5);
   const h = Math.round(baseHeight * 0.5);
-  const key = `img-browser-bg|${w}x${h}|${accentHex}`;
+  const key = `img-browser-bg-v2|${w}x${h}|${accentHex}|${harmonizeBg ? 1 : 0}`;
 
   return getOrGenerateCachedCanvas(key, w, h, (ctx) => {
     const grad = ctx.createLinearGradient(0, 0, w, h);
-    grad.addColorStop(0, '#1B2340');
-    grad.addColorStop(1, '#3A2A6B');
+    grad.addColorStop(0, harmonizeBackdropHex('#1B2340', accentHex, 0.36, harmonizeBg));
+    grad.addColorStop(1, harmonizeBackdropHex('#3A2A6B', accentHex, 0.36, harmonizeBg));
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
+
+    if (harmonizeBg) {
+      paintHarmonizedCanvasGlow(ctx, w, h, accentHex, { intensity: 0.7 });
+    }
 
     const glow = ctx.createRadialGradient(
       w * 0.5,
@@ -2365,26 +2418,27 @@ export function getCachedFloatingPastelBackdrop(
   baseWidth: number,
   baseHeight: number,
   accentHex: string = '#6366F1',
-  seed: number = 1042
+  seed: number = 1042,
+  harmonizeBg: boolean = false
 ): HTMLCanvasElement {
   const w = Math.round(baseWidth * 0.5);
   const h = Math.round(baseHeight * 0.5);
-  const key = `img-floating-bg|${w}x${h}|${accentHex}|${seed}`;
+  const key = `img-floating-bg-v2|${w}x${h}|${accentHex}|${seed}|${harmonizeBg ? 1 : 0}`;
 
   return getOrGenerateCachedCanvas(key, w, h, (ctx) => {
     const grad = ctx.createLinearGradient(0, 0, w, h);
-    grad.addColorStop(0, '#F5F3FF');
-    grad.addColorStop(0.5, '#EEF2FF');
-    grad.addColorStop(1, '#FCE7F3');
+    grad.addColorStop(0, harmonizeBackdropHex('#F5F3FF', accentHex, 0.22, harmonizeBg));
+    grad.addColorStop(0.5, harmonizeBackdropHex('#EEF2FF', accentHex, 0.24, harmonizeBg));
+    grad.addColorStop(1, harmonizeBackdropHex('#FCE7F3', accentHex, 0.2, harmonizeBg));
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
 
     const rng = mulberry32(combineSeed(seed, 9401));
     const blobColors = [
-      hexToRgba(accentHex, 0.16),
-      'rgba(236, 72, 153, 0.13)',
-      'rgba(56, 189, 248, 0.14)',
-      'rgba(168, 85, 247, 0.12)',
+      hexToRgba(accentHex, 0.18),
+      harmonizeBg ? hexToRgba(accentHex, 0.12) : 'rgba(236, 72, 153, 0.13)',
+      'rgba(56, 189, 248, 0.12)',
+      'rgba(168, 85, 247, 0.1)',
     ];
     for (let i = 0; i < 5; i++) {
       const bx = (0.15 + rng() * 0.7) * w;
@@ -2842,18 +2896,19 @@ export function getCachedLowerThirdBackdrop(
   baseWidth: number,
   baseHeight: number,
   accentHex: string = '#38BDF8',
-  variant: 'dark' | 'broadcast' | 'glass' | 'ink' | 'minimal' = 'dark'
+  variant: 'dark' | 'broadcast' | 'glass' | 'ink' | 'minimal' = 'dark',
+  harmonizeBg: boolean = false
 ): HTMLCanvasElement {
   const w = Math.max(120, Math.round(baseWidth * 0.5));
   const h = Math.max(120, Math.round(baseHeight * 0.5));
-  const key = `lt-studio-bg-v2|${w}x${h}|${accentHex}|${variant}`;
+  const key = `lt-studio-bg-v3|${w}x${h}|${accentHex}|${variant}|${harmonizeBg ? 1 : 0}`;
 
   return getOrGenerateCachedCanvas(key, w, h, (ctx) => {
     if (variant === 'ink') {
       const base = ctx.createLinearGradient(0, 0, w, h);
-      base.addColorStop(0, '#EBE3D5');
-      base.addColorStop(0.55, '#DFD4BF');
-      base.addColorStop(1, '#CFC1A8');
+      base.addColorStop(0, harmonizeBackdropHex('#EBE3D5', accentHex, 0.14, harmonizeBg));
+      base.addColorStop(0.55, harmonizeBackdropHex('#DFD4BF', accentHex, 0.14, harmonizeBg));
+      base.addColorStop(1, harmonizeBackdropHex('#CFC1A8', accentHex, 0.14, harmonizeBg));
       ctx.fillStyle = base;
       ctx.fillRect(0, 0, w, h);
 
@@ -2869,27 +2924,34 @@ export function getCachedLowerThirdBackdrop(
     const baseStops: Record<Exclude<typeof variant, 'ink'>, [string, string, string]> = {
       dark: ['#060B16', '#0B1325', '#0E1930'],
       broadcast: ['#060F22', '#0B1B38', '#071124'],
-      glass: ['#081022', mixHexColor('#101D3B', accentHex, 0.14), '#060A15'],
+      glass: ['#081022', mixHexColor('#101D3B', accentHex, 0.18), '#060A15'],
       minimal: ['#070A12', '#0D1322', '#080C16'],
     };
     const stops = baseStops[variant];
     const grad = ctx.createLinearGradient(0, 0, w, h);
-    grad.addColorStop(0, stops[0]);
-    grad.addColorStop(0.52, stops[1]);
-    grad.addColorStop(1, stops[2]);
+    grad.addColorStop(0, harmonizeBackdropHex(stops[0], accentHex, 0.28, harmonizeBg));
+    grad.addColorStop(0.52, harmonizeBackdropHex(stops[1], accentHex, 0.32, harmonizeBg));
+    grad.addColorStop(1, harmonizeBackdropHex(stops[2], accentHex, 0.28, harmonizeBg));
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
 
     // Volumetric dual blooms
     const bloom1 = ctx.createRadialGradient(w * 0.74, h * 0.7, w * 0.01, w * 0.74, h * 0.7, Math.max(w, h) * 0.58);
-    bloom1.addColorStop(0, hexToRgba(accentHex, variant === 'minimal' ? 0.11 : 0.2));
-    bloom1.addColorStop(0.45, hexToRgba(accentHex, 0.06));
+    bloom1.addColorStop(0, hexToRgba(accentHex, variant === 'minimal' ? 0.13 : 0.22));
+    bloom1.addColorStop(0.45, hexToRgba(accentHex, 0.065));
     bloom1.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = bloom1;
     ctx.fillRect(0, 0, w, h);
 
     const bloom2 = ctx.createRadialGradient(w * 0.22, h * 0.26, w * 0.01, w * 0.22, h * 0.26, Math.max(w, h) * 0.55);
-    bloom2.addColorStop(0, variant === 'broadcast' ? 'rgba(59, 130, 246, 0.14)' : 'rgba(124, 92, 255, 0.12)');
+    bloom2.addColorStop(
+      0,
+      harmonizeBg
+        ? hexToRgba(accentHex, 0.12)
+        : variant === 'broadcast'
+          ? 'rgba(59, 130, 246, 0.14)'
+          : 'rgba(124, 92, 255, 0.12)'
+    );
     bloom2.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = bloom2;
     ctx.fillRect(0, 0, w, h);
@@ -2933,29 +2995,30 @@ export function getCachedQuizBackdrop(
   baseWidth: number,
   baseHeight: number,
   styleId: QuizStyleId,
-  accentHex: string = '#38BDF8'
+  accentHex: string = '#38BDF8',
+  harmonizeBg: boolean = false
 ): HTMLCanvasElement {
   const w = Math.max(120, Math.round(baseWidth * 0.5));
   const h = Math.max(120, Math.round(baseHeight * 0.5));
-  const key = `quiz-studio-bg-v2|${w}x${h}|${styleId}|${accentHex}`;
+  const key = `quiz-studio-bg-v3|${w}x${h}|${styleId}|${accentHex}|${harmonizeBg ? 1 : 0}`;
 
   return getOrGenerateCachedCanvas(key, w, h, (ctx) => {
     if (styleId === 'quiz_cards') {
       const grad = ctx.createLinearGradient(0, 0, w, h);
-      grad.addColorStop(0, '#F8FBFF');
-      grad.addColorStop(0.5, '#F1F5FC');
-      grad.addColorStop(1, '#E2EBF8');
+      grad.addColorStop(0, harmonizeBackdropHex('#F8FBFF', accentHex, 0.16, harmonizeBg));
+      grad.addColorStop(0.5, harmonizeBackdropHex('#F1F5FC', accentHex, 0.18, harmonizeBg));
+      grad.addColorStop(1, harmonizeBackdropHex('#E2EBF8', accentHex, 0.22, harmonizeBg));
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, w, h);
 
       const glowA = ctx.createRadialGradient(w * 0.2, h * 0.2, 8, w * 0.2, h * 0.2, Math.max(w, h) * 0.6);
-      glowA.addColorStop(0, hexToRgba(accentHex, 0.11));
+      glowA.addColorStop(0, hexToRgba(accentHex, 0.13));
       glowA.addColorStop(1, 'rgba(255,255,255,0)');
       ctx.fillStyle = glowA;
       ctx.fillRect(0, 0, w, h);
 
       const glowB = ctx.createRadialGradient(w * 0.82, h * 0.82, 8, w * 0.82, h * 0.82, Math.max(w, h) * 0.55);
-      glowB.addColorStop(0, 'rgba(139, 92, 246, 0.08)');
+      glowB.addColorStop(0, harmonizeBg ? hexToRgba(accentHex, 0.09) : 'rgba(139, 92, 246, 0.08)');
       glowB.addColorStop(1, 'rgba(255,255,255,0)');
       ctx.fillStyle = glowB;
       ctx.fillRect(0, 0, w, h);
@@ -2978,15 +3041,15 @@ export function getCachedQuizBackdrop(
 
     if (styleId === 'quiz_paper') {
       const desk = ctx.createRadialGradient(w * 0.5, h * 0.36, 20, w * 0.5, h * 0.5, Math.max(w, h) * 0.82);
-      desk.addColorStop(0, '#323C4D');
-      desk.addColorStop(0.55, '#1D232E');
-      desk.addColorStop(1, '#10141B');
+      desk.addColorStop(0, harmonizeBackdropHex('#323C4D', accentHex, 0.24, harmonizeBg));
+      desk.addColorStop(0.55, harmonizeBackdropHex('#1D232E', accentHex, 0.24, harmonizeBg));
+      desk.addColorStop(1, harmonizeBackdropHex('#10141B', accentHex, 0.2, harmonizeBg));
       ctx.fillStyle = desk;
       ctx.fillRect(0, 0, w, h);
 
       // Subtle warm study lamp wash
       const lamp = ctx.createRadialGradient(w * 0.5, h * 0.16, 10, w * 0.5, h * 0.2, Math.max(w, h) * 0.6);
-      lamp.addColorStop(0, 'rgba(253, 230, 138, 0.09)');
+      lamp.addColorStop(0, harmonizeBg ? hexToRgba(accentHex, 0.1) : 'rgba(253, 230, 138, 0.09)');
       lamp.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = lamp;
       ctx.fillRect(0, 0, w, h);
@@ -2995,14 +3058,14 @@ export function getCachedQuizBackdrop(
 
     if (styleId === 'quiz_cinema') {
       const cin = ctx.createLinearGradient(0, 0, w, h);
-      cin.addColorStop(0, '#04060A');
-      cin.addColorStop(0.5, '#0B101B');
-      cin.addColorStop(1, '#040508');
+      cin.addColorStop(0, harmonizeBackdropHex('#04060A', accentHex, 0.26, harmonizeBg));
+      cin.addColorStop(0.5, harmonizeBackdropHex('#0B101B', accentHex, 0.32, harmonizeBg));
+      cin.addColorStop(1, harmonizeBackdropHex('#040508', accentHex, 0.26, harmonizeBg));
       ctx.fillStyle = cin;
       ctx.fillRect(0, 0, w, h);
 
       const rim = ctx.createRadialGradient(w * 0.5, h * 0.45, 10, w * 0.5, h * 0.45, Math.max(w, h) * 0.64);
-      rim.addColorStop(0, hexToRgba(accentHex, 0.11));
+      rim.addColorStop(0, hexToRgba(accentHex, 0.14));
       rim.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = rim;
       ctx.fillRect(0, 0, w, h);
@@ -3011,14 +3074,14 @@ export function getCachedQuizBackdrop(
 
     if (styleId === 'quiz_blocks') {
       const blk = ctx.createLinearGradient(0, 0, w, h);
-      blk.addColorStop(0, '#0F1534');
-      blk.addColorStop(0.55, '#161C44');
-      blk.addColorStop(1, '#0B0E24');
+      blk.addColorStop(0, harmonizeBackdropHex('#0F1534', accentHex, 0.34, harmonizeBg));
+      blk.addColorStop(0.55, harmonizeBackdropHex('#161C44', accentHex, 0.34, harmonizeBg));
+      blk.addColorStop(1, harmonizeBackdropHex('#0B0E24', accentHex, 0.3, harmonizeBg));
       ctx.fillStyle = blk;
       ctx.fillRect(0, 0, w, h);
 
       const g1 = ctx.createRadialGradient(w * 0.22, h * 0.28, 10, w * 0.22, h * 0.28, Math.max(w, h) * 0.55);
-      g1.addColorStop(0, 'rgba(59, 130, 246, 0.18)');
+      g1.addColorStop(0, harmonizeBg ? hexToRgba(accentHex, 0.16) : 'rgba(59, 130, 246, 0.18)');
       g1.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = g1;
       ctx.fillRect(0, 0, w, h);
@@ -3033,14 +3096,14 @@ export function getCachedQuizBackdrop(
 
     // quiz_stage: Refined cultural amphitheater gradient with subtle architectural rings
     const stageGrad = ctx.createRadialGradient(w * 0.5, h * 0.18, 12, w * 0.5, h * 0.48, Math.max(w, h) * 0.86);
-    stageGrad.addColorStop(0, '#221C54');
-    stageGrad.addColorStop(0.48, '#111132');
-    stageGrad.addColorStop(1, '#060814');
+    stageGrad.addColorStop(0, harmonizeBackdropHex('#221C54', accentHex, 0.34, harmonizeBg));
+    stageGrad.addColorStop(0.48, harmonizeBackdropHex('#111132', accentHex, 0.34, harmonizeBg));
+    stageGrad.addColorStop(1, harmonizeBackdropHex('#060814', accentHex, 0.28, harmonizeBg));
     ctx.fillStyle = stageGrad;
     ctx.fillRect(0, 0, w, h);
 
     const accentGlow = ctx.createRadialGradient(w * 0.5, h * 0.25, 10, w * 0.5, h * 0.25, Math.max(w, h) * 0.54);
-    accentGlow.addColorStop(0, hexToRgba(accentHex, 0.16));
+    accentGlow.addColorStop(0, hexToRgba(accentHex, 0.18));
     accentGlow.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = accentGlow;
     ctx.fillRect(0, 0, w, h);

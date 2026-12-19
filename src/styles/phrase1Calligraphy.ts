@@ -32,6 +32,7 @@ import {
 } from '../utils/math';
 import { combineSeed, mulberry32 } from '../utils/random';
 import { applyStudioCanvasTextProps, layoutArabicQuote } from '../utils/textLayout';
+import { harmonizeBackdropHex, paintHarmonizedCanvasGlow } from '../utils/themeHarmony';
 
 export const CALLIGRAPHY_LIGHT_PALETTE: StyleLightPalette = {
   textPrimary: '#F8F3E6',
@@ -247,6 +248,8 @@ export const renderCalligraphyInk: PureStyleRenderer = (
   ctx.save();
 
   // 1. Background
+  const harmonizeBg = custom.harmonizeBackground === true;
+  const themeAccent = custom.accentColor || keywordColor;
   if (isGreen) {
     ctx.fillStyle = '#00FF00';
     ctx.fillRect(0, 0, W, H);
@@ -254,7 +257,7 @@ export const renderCalligraphyInk: PureStyleRenderer = (
     ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, W, H);
   } else if (theme === 'night') {
-    // Luxury Royal Night Background with Golden Spotlight & Floating Gold Dust
+    // Luxury Royal Night Background with Harmonized Spotlight & Floating Dust
     const bgGrad = ctx.createRadialGradient(
       boxCenterX,
       boxCenterY,
@@ -263,16 +266,20 @@ export const renderCalligraphyInk: PureStyleRenderer = (
       H * 0.5,
       Math.max(W, H) * 0.78
     );
-    bgGrad.addColorStop(0, '#162038');
-    bgGrad.addColorStop(0.45, '#0A0F1D');
-    bgGrad.addColorStop(1, '#030509');
+    bgGrad.addColorStop(0, harmonizeBackdropHex('#162038', themeAccent, 0.34, harmonizeBg));
+    bgGrad.addColorStop(0.45, harmonizeBackdropHex('#0A0F1D', themeAccent, 0.3, harmonizeBg));
+    bgGrad.addColorStop(1, harmonizeBackdropHex('#030509', themeAccent, 0.22, harmonizeBg));
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, W, H);
 
     ctx.save();
     ctx.globalAlpha = masterAlpha;
 
-    // Warm golden ambient glow behind the calligraphy region
+    if (harmonizeBg) {
+      paintHarmonizedCanvasGlow(ctx, W, H, themeAccent, { intensity: 0.65 });
+    }
+
+    // Warm golden / accent ambient glow behind the calligraphy region
     const goldPool = ctx.createRadialGradient(
       boxCenterX,
       boxCenterY,
@@ -281,13 +288,15 @@ export const renderCalligraphyInk: PureStyleRenderer = (
       boxCenterY,
       Math.max(posBox.boxWidth, posBox.boxHeight) * 0.75
     );
-    goldPool.addColorStop(0, hexToRgba(keywordColor, 0.19));
-    goldPool.addColorStop(0.55, hexToRgba(keywordColor, 0.05));
+    goldPool.addColorStop(0, hexToRgba(themeAccent, 0.2));
+    goldPool.addColorStop(0.55, hexToRgba(themeAccent, 0.06));
     goldPool.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = goldPool;
     ctx.fillRect(0, 0, W, H);
 
-    // Floating gold leaf dust particles
+    // Floating leaf dust particles
+    const dustColor = harmonizeBg ? themeAccent : '#FDE68A';
+    const frameHex = harmonizeBg ? themeAccent : '#F5B041';
     const moteRng = mulberry32(combineSeed(custom.seed, 1905));
     for (let m = 0; m < 26; m++) {
       const bx = moteRng();
@@ -301,20 +310,20 @@ export const renderCalligraphyInk: PureStyleRenderer = (
       const pulse = 0.4 + 0.6 * Math.sin(t * 2.0 + phase);
 
       const mGrad = ctx.createRadialGradient(px, py, 0, px, py, rad * 2.4);
-      mGrad.addColorStop(0, hexToRgba('#FDE68A', 0.35 * pulse));
-      mGrad.addColorStop(1, 'rgba(253, 230, 138, 0)');
+      mGrad.addColorStop(0, hexToRgba(dustColor, 0.35 * pulse));
+      mGrad.addColorStop(1, hexToRgba(dustColor, 0));
       ctx.fillStyle = mGrad;
       ctx.beginPath();
       ctx.arc(px, py, rad * 2.4, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Ornate golden corner framing around the screen or position region
+    // Ornate corner framing around the screen or position region
     const frameMargin = Math.round(Math.min(W, H) * 0.045);
-    ctx.strokeStyle = hexToRgba('#F5B041', 0.28);
+    ctx.strokeStyle = hexToRgba(frameHex, 0.28);
     ctx.lineWidth = 1.4;
     ctx.strokeRect(frameMargin, frameMargin, W - frameMargin * 2, H - frameMargin * 2);
-    ctx.strokeStyle = hexToRgba('#F5B041', 0.14);
+    ctx.strokeStyle = hexToRgba(frameHex, 0.14);
     ctx.lineWidth = 1;
     ctx.strokeRect(
       frameMargin + 8,
@@ -324,13 +333,22 @@ export const renderCalligraphyInk: PureStyleRenderer = (
     );
     ctx.restore();
   } else {
-    // Classic Warm Rice Paper Background with Soft Gallery Spotlight
-    ctx.fillStyle = CALLIGRAPHY_INK_CONFIG.colors.ricePaper;
+    // Classic Warm Rice Paper Background with Soft Harmonized Gallery Spotlight
+    ctx.fillStyle = harmonizeBackdropHex(
+      CALLIGRAPHY_INK_CONFIG.colors.ricePaper,
+      themeAccent,
+      0.16,
+      harmonizeBg
+    );
     ctx.fillRect(0, 0, W, H);
     const ricePaper = getCachedRicePaperCanvas(W, H, custom.seed);
     ctx.save();
-    ctx.globalAlpha = masterAlpha;
+    ctx.globalAlpha = masterAlpha * (harmonizeBg ? 0.72 : 1);
     ctx.drawImage(ricePaper, 0, 0, W, H);
+
+    if (harmonizeBg) {
+      paintHarmonizedCanvasGlow(ctx, W, H, themeAccent, { isLight: true, intensity: 0.55 });
+    }
 
     // Subtle warm gallery spotlight over the active phrase box
     const spot = ctx.createRadialGradient(
@@ -343,13 +361,13 @@ export const renderCalligraphyInk: PureStyleRenderer = (
     );
     spot.addColorStop(0, 'rgba(255, 252, 244, 0.32)');
     spot.addColorStop(0.65, 'rgba(240, 230, 210, 0)');
-    spot.addColorStop(1, 'rgba(68, 48, 24, 0.24)');
+    spot.addColorStop(1, harmonizeBg ? hexToRgba(themeAccent, 0.18) : 'rgba(68, 48, 24, 0.24)');
     ctx.fillStyle = spot;
     ctx.fillRect(0, 0, W, H);
 
     // Subtle traditional double hairline border
     const frameMargin = Math.round(Math.min(W, H) * 0.045);
-    ctx.strokeStyle = 'rgba(120, 92, 58, 0.26)';
+    ctx.strokeStyle = harmonizeBg ? hexToRgba(themeAccent, 0.28) : 'rgba(120, 92, 58, 0.26)';
     ctx.lineWidth = 1.4;
     ctx.strokeRect(frameMargin, frameMargin, W - frameMargin * 2, H - frameMargin * 2);
     ctx.restore();

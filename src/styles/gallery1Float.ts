@@ -25,6 +25,10 @@ import {
   sampleGalleryItemMotion,
   traceCenteredRoundRect,
 } from './galleryCore';
+import {
+  harmonizeBackdropHex,
+  paintHarmonizedCanvasGlow,
+} from '../utils/themeHarmony';
 
 export const GAL_FLOAT_CONFIG: StyleMetadata = {
   id: 'gal_float',
@@ -46,21 +50,26 @@ function getCachedPastelBackground(
   W: number,
   H: number,
   seed: number,
-  accentColor: string
+  accentColor: string,
+  harmonizeBg: boolean = false
 ): HTMLCanvasElement {
-  const key = `gal-float-bg|${W}x${H}|${seed}|${accentColor}`;
+  const key = `gal-float-bg-v2|${W}x${H}|${seed}|${accentColor}|${harmonizeBg ? 1 : 0}`;
   return getOrGenerateCachedCanvas(key, W, H, (ctx) => {
     const grad = ctx.createLinearGradient(0, 0, W, H);
-    grad.addColorStop(0, '#F5F3FF');
-    grad.addColorStop(0.5, '#EFF6FF');
-    grad.addColorStop(1, '#FDF2F8');
+    grad.addColorStop(0, harmonizeBackdropHex('#F5F3FF', accentColor, 0.22, harmonizeBg));
+    grad.addColorStop(0.5, harmonizeBackdropHex('#EFF6FF', accentColor, 0.22, harmonizeBg));
+    grad.addColorStop(1, harmonizeBackdropHex('#FDF2F8', accentColor, 0.2, harmonizeBg));
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, W, H);
 
+    if (harmonizeBg) {
+      paintHarmonizedCanvasGlow(ctx, W, H, accentColor, { isLight: true, intensity: 0.65 });
+    }
+
     const rng = mulberry32(combineSeed(seed, 4103));
     const blobColors = [
-      hexToRgba(accentColor, 0.14),
-      'rgba(167, 139, 250, 0.14)',
+      hexToRgba(accentColor, 0.16),
+      harmonizeBg ? hexToRgba(accentColor, 0.12) : 'rgba(167, 139, 250, 0.14)',
       'rgba(244, 114, 182, 0.11)',
       'rgba(96, 165, 250, 0.13)',
     ];
@@ -101,7 +110,13 @@ export function renderGalFloat(
     ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, W, H);
   } else {
-    const bgCanvas = getCachedPastelBackground(W, H, custom.seed, accentColor);
+    const bgCanvas = getCachedPastelBackground(
+      W,
+      H,
+      custom.seed,
+      accentColor,
+      custom.harmonizeBackground === true
+    );
     ctx.drawImage(bgCanvas, 0, 0, W, H);
   }
 

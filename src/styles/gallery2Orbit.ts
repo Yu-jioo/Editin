@@ -34,6 +34,10 @@ import {
   resolveGalleryItemDrawable,
   traceCenteredRoundRect,
 } from './galleryCore';
+import {
+  harmonizeBackdropHex,
+  paintHarmonizedCanvasGlow,
+} from '../utils/themeHarmony';
 
 export const GAL_ORBIT_CONFIG: StyleMetadata = {
   id: 'gal_orbit',
@@ -55,20 +59,25 @@ function getCachedSpaceBackground(
   W: number,
   H: number,
   seed: number,
-  accentColor: string
+  accentColor: string,
+  harmonizeBg: boolean = false
 ): HTMLCanvasElement {
-  const key = `gal-orbit-bg|${W}x${H}|${seed}|${accentColor}`;
+  const key = `gal-orbit-bg-v2|${W}x${H}|${seed}|${accentColor}|${harmonizeBg ? 1 : 0}`;
   return getOrGenerateCachedCanvas(key, W, H, (ctx) => {
     const grad = ctx.createLinearGradient(0, 0, 0, H);
-    grad.addColorStop(0, '#070B18');
-    grad.addColorStop(0.55, '#0F172A');
-    grad.addColorStop(1, '#131D36');
+    grad.addColorStop(0, harmonizeBackdropHex('#070B18', accentColor, 0.28, harmonizeBg));
+    grad.addColorStop(0.55, harmonizeBackdropHex('#0F172A', accentColor, 0.34, harmonizeBg));
+    grad.addColorStop(1, harmonizeBackdropHex('#131D36', accentColor, 0.34, harmonizeBg));
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, W, H);
 
+    if (harmonizeBg) {
+      paintHarmonizedCanvasGlow(ctx, W, H, accentColor, { intensity: 0.72 });
+    }
+
     // Subtle horizon glow
     const glow = ctx.createRadialGradient(W * 0.5, H * 0.58, 0, W * 0.5, H * 0.58, Math.max(W, H) * 0.5);
-    glow.addColorStop(0, hexToRgba(accentColor, 0.14));
+    glow.addColorStop(0, hexToRgba(accentColor, harmonizeBg ? 0.2 : 0.14));
     glow.addColorStop(1, 'rgba(7, 11, 24, 0)');
     ctx.fillStyle = glow;
     ctx.fillRect(0, 0, W, H);
@@ -144,7 +153,13 @@ export function renderGalOrbit(
     ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, W, H);
   } else {
-    const bgCanvas = getCachedSpaceBackground(W, H, custom.seed, accentColor);
+    const bgCanvas = getCachedSpaceBackground(
+      W,
+      H,
+      custom.seed,
+      accentColor,
+      custom.harmonizeBackground === true
+    );
     ctx.drawImage(bgCanvas, 0, 0, W, H);
   }
 

@@ -28,6 +28,7 @@ import {
   resolveTextDirection,
 } from '../utils/math';
 import { applyStudioCanvasTextProps, layoutArabicQuote } from '../utils/textLayout';
+import { harmonizeBackdropHex, paintHarmonizedCanvasGlow } from '../utils/themeHarmony';
 
 export const CINEMATIC_LIGHT_PALETTE: StyleLightPalette = {
   textPrimary: '#FFFFFF',
@@ -129,6 +130,8 @@ export const renderCinematic: PureStyleRenderer = (
   const isGreen = bgMode === 'green';
   const isBlack = bgMode === 'black';
 
+  const accent = custom.accentColor || CINEMATIC_CONFIG.defaultAccent;
+  const harmonizeBg = custom.harmonizeBackground === true;
   const keywordColor = custom.keywordColor || CINEMATIC_CONFIG.defaultKeywordColor;
   const direction = resolveTextDirection(custom, content.quoteText);
   const isLtr = direction === 'ltr';
@@ -163,7 +166,7 @@ export const renderCinematic: PureStyleRenderer = (
     ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, W, H);
   } else {
-    ctx.fillStyle = '#060608';
+    ctx.fillStyle = harmonizeBackdropHex('#060608', accent, 0.22, harmonizeBg);
     ctx.fillRect(0, 0, W, H);
   }
 
@@ -224,6 +227,10 @@ export const renderCinematic: PureStyleRenderer = (
     vig.addColorStop(1, 'rgba(0, 0, 0, 0.82)');
     ctx.fillStyle = vig;
     ctx.fillRect(0, 0, W, H);
+
+    if (harmonizeBg) {
+      paintHarmonizedCanvasGlow(ctx, W, H, accent, { intensity: 0.48 });
+    }
 
     ctx.restore();
   } else if (isSolidBg && sceneAlpha > 0.005) {

@@ -26,6 +26,7 @@ import {
   getFontCalibration,
   layoutArabicQuote,
 } from '../utils/textLayout';
+import { harmonizeBackdropHex, paintHarmonizedCanvasGlow } from '../utils/themeHarmony';
 
 export const TORN_PAPER_LIGHT_PALETTE: StyleLightPalette = {
   textPrimary: '#181614',
@@ -547,14 +548,27 @@ export const renderTornPaper: PureStyleRenderer = (
   ctx.save();
 
   // 1. Background: Kraft Board #C9A878 or Pure Chroma Green #00FF00
+  const harmonizeBg = custom.harmonizeBackground === true;
+  const themeAccent = custom.accentColor || highlighterColor;
   if (isGreen) {
     ctx.fillStyle = '#00FF00';
     ctx.fillRect(0, 0, W, H);
   } else {
-    ctx.fillStyle = TORN_PAPER_CONFIG.colors.kraftBg;
+    ctx.fillStyle = harmonizeBackdropHex(
+      TORN_PAPER_CONFIG.colors.kraftBg,
+      themeAccent,
+      0.2,
+      harmonizeBg
+    );
     ctx.fillRect(0, 0, W, H);
     const kraftCanvas = getCachedKraftPaperCanvas(W, H, custom.seed);
+    ctx.save();
+    ctx.globalAlpha = harmonizeBg ? 0.65 : 1;
     ctx.drawImage(kraftCanvas, 0, 0, W, H);
+    ctx.restore();
+    if (harmonizeBg) {
+      paintHarmonizedCanvasGlow(ctx, W, H, themeAccent, { isLight: true, intensity: 0.48 });
+    }
   }
 
   // 2. Layout inside position box

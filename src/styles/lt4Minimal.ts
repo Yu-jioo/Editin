@@ -116,7 +116,7 @@ export const renderLtMinimal: PureStyleRenderer = (ctx, t, content, timeline, cu
   });
   const { W, H, bgMode, isGreen, ltType, anchorSide, geo, prog, colors } = scene;
 
-  drawLowerThirdBackdrop(ctx, W, H, bgMode, colors.accent, 'minimal');
+  drawLowerThirdBackdrop(ctx, W, H, bgMode, colors.accent, 'minimal', custom.harmonizeBackground === true);
 
   if (prog.shape <= 0.01 && prog.overall <= 0.01) return;
 

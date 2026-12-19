@@ -199,7 +199,13 @@ export const renderImgFloating: PureStyleRenderer = (
     ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, W, H);
   } else {
-    const bg = getCachedFloatingPastelBackdrop(W, H, accentColor, custom.seed);
+    const bg = getCachedFloatingPastelBackdrop(
+      W,
+      H,
+      accentColor,
+      custom.seed,
+      custom.harmonizeBackground === true
+    );
     ctx.drawImage(bg, 0, 0, W, H);
   }
 

@@ -171,7 +171,14 @@ export const renderHistoryPath: PureStyleRenderer = (
     ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, W, H);
   } else {
-    const contourBg = getCachedHistoryContourCanvas(W, H, custom.seed || 1042, false);
+    const contourBg = getCachedHistoryContourCanvas(
+      W,
+      H,
+      custom.seed || 1042,
+      false,
+      accent,
+      custom.harmonizeBackground === true
+    );
     ctx.drawImage(contourBg, 0, 0, W, H);
   }
 

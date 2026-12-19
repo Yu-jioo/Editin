@@ -53,7 +53,7 @@
   }
 }
 
-/* Custom sleek dark scrollbar for studio control panel */
+/* Custom sleek scrollbar for studio control panel */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -68,3 +68,4 @@
 ::-webkit-scrollbar-thumb:hover {
   background: #334155;
 }
+

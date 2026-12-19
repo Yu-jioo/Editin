@@ -15,6 +15,7 @@ import {
   mixHexColor,
 } from '../utils/math';
 import { applyStudioCanvasTextProps, drawBidiWord } from '../utils/textLayout';
+import { deriveHarmonizedCardPalette, harmonizeBackdropHex } from '../utils/themeHarmony';
 import {
   computeQuizQuestionLayout,
   drawQuizArabicTextLayout,
@@ -116,6 +117,7 @@ export const renderQuizStage: PureStyleRenderer = (
     seed: custom.seed || 1042,
     accentColor: colors.accent,
     isFinal3Sec: state.isFinal3Sec,
+    harmonizeBackground: custom.harmonizeBackground === true,
   });
 
   const layout = computeQuizQuestionLayout(
@@ -133,6 +135,13 @@ export const renderQuizStage: PureStyleRenderer = (
   ctx.globalAlpha = state.sceneExitAlpha * state.questionFadeIn;
   ctx.translate(0, state.questionSlideOffset);
 
+  const harmonizeBg = custom.harmonizeBackground === true;
+  const stageHeaderCard = deriveHarmonizedCardPalette(colors.accent, {
+    enabled: harmonizeBg,
+    baseDarkHex: '#161A3A',
+    alpha: 0.78,
+  });
+
   // Refined stage amphitheater frame in compact layout
   if (bgMode !== 'black' && layout.isCompact) {
     drawQuizGlassPanel(
@@ -149,6 +158,7 @@ export const renderQuizStage: PureStyleRenderer = (
         bgMode,
         accent: colors.accent,
         baseDarkHex: '#131538',
+        harmonizeBackground: harmonizeBg,
         borderWidth: bgMode === 'green' ? 2.8 : 1.6,
         sheenAlpha: 0.06,
       }
@@ -183,7 +193,9 @@ export const renderQuizStage: PureStyleRenderer = (
         ? 'transparent'
         : bgMode === 'green'
           ? '#1A1C46'
-          : 'rgba(22, 26, 58, 0.72)',
+          : harmonizeBg
+            ? stageHeaderCard.fillMid
+            : 'rgba(22, 26, 58, 0.72)',
     pillBorder: bgMode === 'black' ? colors.accent : hexToRgba(colors.accent, 0.52),
     pillText: '#F8FAFC',
     catBg:
@@ -224,8 +236,8 @@ export const renderQuizStage: PureStyleRenderer = (
       ctx.fillStyle = '#121536';
     } else {
       const dg = ctx.createRadialGradient(0, -radius * 0.28, 2, 0, 0, radius);
-      dg.addColorStop(0, '#222659');
-      dg.addColorStop(1, '#0C0F29');
+      dg.addColorStop(0, harmonizeBackdropHex('#222659', colors.accent, 0.65, harmonizeBg));
+      dg.addColorStop(1, harmonizeBackdropHex('#0C0F29', colors.accent, 0.65, harmonizeBg));
       ctx.fillStyle = dg;
     }
     ctx.fill();
@@ -316,6 +328,7 @@ export const renderQuizStage: PureStyleRenderer = (
         bgMode,
         accent: colors.accent,
         baseDarkHex: '#17153E',
+        harmonizeBackground: harmonizeBg,
         borderWidth: bgMode === 'green' ? 2.4 : 1.7,
         sheenAlpha: 0.12,
       }
@@ -405,6 +418,7 @@ export const renderQuizStage: PureStyleRenderer = (
         bgMode,
         accent: colors.accent,
         baseDarkHex: '#1A184A',
+        harmonizeBackground: harmonizeBg,
         isHighlighted: state.isRevealed && isCorrect,
         highlightColor: colors.correct,
         isWrongDimmed: state.isRevealed && !isCorrect,

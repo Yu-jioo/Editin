@@ -47,6 +47,7 @@ import {
   layoutArabicQuote,
   PositionedLine,
 } from '../utils/textLayout';
+import { deriveHarmonizedCardPalette } from '../utils/themeHarmony';
 
 export interface LowerThirdFontSpec {
   mainMin: number;
@@ -241,7 +242,8 @@ export function drawLowerThirdBackdrop(
   H: number,
   bgMode: BackgroundMode,
   accentHex: string,
-  styleVariant: 'dark' | 'broadcast' | 'glass' | 'ink' | 'minimal' = 'dark'
+  styleVariant: 'dark' | 'broadcast' | 'glass' | 'ink' | 'minimal' = 'dark',
+  harmonizeBg: boolean = false
 ): void {
   ctx.save();
   ctx.shadowBlur = 0;
@@ -262,7 +264,7 @@ export function drawLowerThirdBackdrop(
   }
 
   // 'style' background: cached volumetric studio gradient tailored to style mood
-  const cachedBg = getCachedLowerThirdBackdrop(W, H, accentHex, styleVariant);
+  const cachedBg = getCachedLowerThirdBackdrop(W, H, accentHex, styleVariant, harmonizeBg);
   ctx.drawImage(cachedBg, 0, 0, W, H);
 
   ctx.restore();
@@ -285,6 +287,7 @@ export function drawLtGlassPlate(
     accent: string;
     panelBg: string;
     anchorSide: 'right' | 'left' | 'center';
+    harmonizeBackground?: boolean;
     borderColor?: string;
     borderWidth?: number;
     tintAlpha?: number;
@@ -293,8 +296,14 @@ export function drawLtGlassPlate(
 ): void {
   const isGreen = opts.bgMode === 'green';
   const isBlack = opts.bgMode === 'black';
+  const harmonizeBg = opts.harmonizeBackground === true;
   const { x, y, w, h, accent, panelBg, anchorSide } = opts;
   if (w <= 2 || h <= 2) return;
+  const cardPalette = deriveHarmonizedCardPalette(accent, {
+    enabled: harmonizeBg,
+    baseDarkHex: panelBg,
+    alpha: 0.86,
+  });
 
   ctx.save();
   ctx.shadowBlur = 0;
@@ -332,14 +341,14 @@ export function drawLtGlassPlate(
     ctx.fillStyle = topGlow;
     ctx.fillRect(x - 32, y, w + 64, 2);
   } else {
-    // Luminous Frosted Glass base gradient (anchored light wash)
+    // Luminous Frosted Glass base gradient harmonized with accent color
     const tintA = opts.tintAlpha ?? 0.2;
     const anchorXStart = anchorSide === 'left' ? x : x + w;
     const anchorXEnd = anchorSide === 'left' ? x + w : x;
     const baseG = ctx.createLinearGradient(anchorXStart, y, anchorXEnd, y + h);
-    baseG.addColorStop(0, hexToRgba(mixHexColor(panelBg, accent, 0.26), 0.86));
-    baseG.addColorStop(0.45, hexToRgba(mixHexColor(panelBg, '#0D1528', 0.4), 0.78));
-    baseG.addColorStop(1, hexToRgba('#070B16', 0.86));
+    baseG.addColorStop(0, cardPalette.fillStart);
+    baseG.addColorStop(0.48, cardPalette.fillMid);
+    baseG.addColorStop(1, cardPalette.fillEnd);
     ctx.fillStyle = baseG;
     ctx.fillRect(x - 32, y - 4, w + 64, h + 8);
 
@@ -355,7 +364,7 @@ export function drawLtGlassPlate(
     // Subtle accent radial ambient bloom inside glass near anchor side
     const bloomX = anchorSide === 'left' ? x + w * 0.12 : anchorSide === 'center' ? x + w * 0.5 : x + w * 0.88;
     const bloom = ctx.createRadialGradient(bloomX, y + h * 0.5, 4, bloomX, y + h * 0.5, Math.max(w * 0.55, h * 1.4));
-    bloom.addColorStop(0, hexToRgba(accent, tintA));
+    bloom.addColorStop(0, hexToRgba(accent, harmonizeBg ? Math.max(tintA, 0.24) : tintA));
     bloom.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = bloom;
     ctx.fillRect(x - 32, y - 4, w + 64, h + 8);
@@ -372,9 +381,9 @@ export function drawLtGlassPlate(
     ctx.lineWidth = opts.borderWidth ?? 1.8;
   } else {
     const rimGrad = ctx.createLinearGradient(x, y, x, y + h);
-    rimGrad.addColorStop(0, 'rgba(255, 255, 255, 0.38)');
-    rimGrad.addColorStop(0.45, hexToRgba(accent, 0.28));
-    rimGrad.addColorStop(1, 'rgba(255, 255, 255, 0.12)');
+    rimGrad.addColorStop(0, cardPalette.borderStart);
+    rimGrad.addColorStop(0.48, cardPalette.borderMid);
+    rimGrad.addColorStop(1, cardPalette.borderEnd);
     ctx.strokeStyle = opts.borderColor || rimGrad;
     ctx.lineWidth = opts.borderWidth ?? 1.5;
   }

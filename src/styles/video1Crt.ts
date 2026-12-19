@@ -25,6 +25,10 @@ import {
   resolveVideoScene,
   seededNoiseOffset,
 } from './videoShared';
+import {
+  harmonizeBackdropHex,
+  paintHarmonizedCanvasGlow,
+} from '../utils/themeHarmony';
 
 export const VID_CRT_CONFIG = {
   id: 'vid_crt' as const,
@@ -95,13 +99,22 @@ export const renderVidCrt: PureStyleRenderer = (
     ctx.fillStyle = '#00FF00';
     ctx.fillRect(0, 0, W, H);
   } else {
-    ctx.fillStyle = VID_CRT_CONFIG.colors.roomBg;
+    const harmonizeBg = custom.harmonizeBackground === true;
+    ctx.fillStyle = harmonizeBackdropHex(
+      VID_CRT_CONFIG.colors.roomBg,
+      accentColor,
+      0.24,
+      harmonizeBg
+    );
     ctx.fillRect(0, 0, W, H);
     const glow = ctx.createRadialGradient(W * 0.5, H * 0.48, 20, W * 0.5, H * 0.5, Math.max(W, H) * 0.65);
-    glow.addColorStop(0, 'rgba(245, 158, 11, 0.12)');
+    glow.addColorStop(0, harmonizeBg ? `${accentColor}26` : 'rgba(245, 158, 11, 0.12)');
     glow.addColorStop(1, 'rgba(26, 21, 18, 0)');
     ctx.fillStyle = glow;
     ctx.fillRect(0, 0, W, H);
+    if (harmonizeBg) {
+      paintHarmonizedCanvasGlow(ctx, W, H, accentColor, { intensity: 0.68 });
+    }
   }
 
   // CRT switches strictly between 4:3 and 16:9 when adaptive is ON, or stays 4:3 when OFF

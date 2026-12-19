@@ -386,7 +386,12 @@ export const renderPixelTerminal: PureStyleRenderer = (
   } else {
     // Style background: near-black blue #05070D with slow push-in (1.0 -> 1.06), monitor spill & vignette
     const pushZoom = lerp(1.0, 1.06, clamp(t / Math.max(0.1, total), 0, 1));
-    const backdrop = getCachedPixelTerminalBackdrop(W, H, accentColor);
+    const backdrop = getCachedPixelTerminalBackdrop(
+      W,
+      H,
+      accentColor,
+      custom.harmonizeBackground === true
+    );
 
     ctx.save();
     ctx.translate(W * 0.5, H * 0.5);

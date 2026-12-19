@@ -59,7 +59,7 @@ export const renderLtInk: PureStyleRenderer = (ctx, t, content, timeline, custom
   });
   const { W, H, bgMode, isGreen, anchorSide, geo, prog, colors, seed } = scene;
 
-  drawLowerThirdBackdrop(ctx, W, H, bgMode, colors.accent, 'ink');
+  drawLowerThirdBackdrop(ctx, W, H, bgMode, colors.accent, 'ink', custom.harmonizeBackground === true);
 
   if (prog.shape <= 0.01) return;
 

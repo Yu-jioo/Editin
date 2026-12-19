@@ -24,6 +24,10 @@ import {
   sampleGalleryItemMotion,
   traceCenteredRoundRect,
 } from './galleryCore';
+import {
+  harmonizeBackdropHex,
+  paintHarmonizedCanvasGlow,
+} from '../utils/themeHarmony';
 
 export const GAL_WALL_CONFIG: StyleMetadata = {
   id: 'gal_wall',
@@ -44,25 +48,30 @@ export const GAL_WALL_CONFIG: StyleMetadata = {
 function getCachedGlassWallBackground(
   W: number,
   H: number,
-  accentColor: string
+  accentColor: string,
+  harmonizeBg: boolean = false
 ): HTMLCanvasElement {
-  const key = `gal-wall-bg|${W}x${H}|${accentColor}`;
+  const key = `gal-wall-bg-v2|${W}x${H}|${accentColor}|${harmonizeBg ? 1 : 0}`;
   return getOrGenerateCachedCanvas(key, W, H, (ctx) => {
     const grad = ctx.createLinearGradient(0, 0, W, H);
-    grad.addColorStop(0, '#141B34');
-    grad.addColorStop(1, '#3A2A6B');
+    grad.addColorStop(0, harmonizeBackdropHex('#141B34', accentColor, 0.34, harmonizeBg));
+    grad.addColorStop(1, harmonizeBackdropHex('#3A2A6B', accentColor, 0.34, harmonizeBg));
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, W, H);
 
+    if (harmonizeBg) {
+      paintHarmonizedCanvasGlow(ctx, W, H, accentColor, { intensity: 0.72 });
+    }
+
     // Subtle frosted ambient sheen
     const orb1 = ctx.createRadialGradient(W * 0.22, H * 0.24, 0, W * 0.22, H * 0.24, Math.max(W, H) * 0.45);
-    orb1.addColorStop(0, hexToRgba(accentColor, 0.2));
+    orb1.addColorStop(0, hexToRgba(accentColor, 0.22));
     orb1.addColorStop(1, 'rgba(20, 27, 52, 0)');
     ctx.fillStyle = orb1;
     ctx.fillRect(0, 0, W, H);
 
     const orb2 = ctx.createRadialGradient(W * 0.82, H * 0.78, 0, W * 0.82, H * 0.78, Math.max(W, H) * 0.42);
-    orb2.addColorStop(0, 'rgba(192, 132, 252, 0.16)');
+    orb2.addColorStop(0, harmonizeBg ? hexToRgba(accentColor, 0.14) : 'rgba(192, 132, 252, 0.16)');
     orb2.addColorStop(1, 'rgba(58, 42, 107, 0)');
     ctx.fillStyle = orb2;
     ctx.fillRect(0, 0, W, H);
@@ -91,7 +100,12 @@ export function renderGalWall(
     ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, W, H);
   } else {
-    const bgCanvas = getCachedGlassWallBackground(W, H, accentColor);
+    const bgCanvas = getCachedGlassWallBackground(
+      W,
+      H,
+      accentColor,
+      custom.harmonizeBackground === true
+    );
     ctx.drawImage(bgCanvas, 0, 0, W, H);
   }
 

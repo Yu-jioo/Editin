@@ -361,6 +361,14 @@ import {
   sanitizeSoundSettings,
   SOUND_CATEGORY_LIST,
 } from './soundProfiles';
+import {
+  deriveHarmonizedCardPalette,
+  deriveHarmonizedKeywordColor,
+  getContrastInkForAccent,
+  getContrastRatio,
+  harmonizeBackdropHex,
+  hexToHsl,
+} from './themeHarmony';
 
 test('detectTextDirection and resolveTextDirection identify Arabic vs English strings and obey manual overrides', () => {
   // Pure Arabic
@@ -13602,6 +13610,225 @@ test('Fluid Flyer Flight Physics: species profiles, biomechanical C1 wingbeats, 
     drawCreaturePreviewThumbnail(thumbCtx as unknown as CanvasRenderingContext2D, 96, 54, cr, tint, 2.3, 'dark', 0.65);
   }
 });
+
+test('deriveHarmonizedCardPalette produces cohesive glass and paper palettes with WCAG-compliant text contrast', () => {
+  const testAccents = [
+    '#38BDF8',
+    '#FDE047',
+    '#F43F5E',
+    '#10B981',
+    '#6366F1',
+    '#F97316',
+    '#A855F7',
+  ];
+
+  for (const hex of testAccents) {
+    // 1. Dark glass card palette
+    const darkCard = deriveHarmonizedCardPalette(hex, { isLight: false, enabled: true });
+    assert.ok(darkCard.fillStart.startsWith('rgba('));
+    assert.ok(darkCard.fillMid.startsWith('rgba('));
+    assert.ok(darkCard.fillEnd.startsWith('rgba('));
+    assert.ok(darkCard.borderMid.startsWith('rgba('));
+    assert.equal(darkCard.textPrimary, '#FFFFFF');
+
+    // 2. Light editorial paper card palette
+    const lightCard = deriveHarmonizedCardPalette(hex, { isLight: true, enabled: true });
+    assert.ok(lightCard.fillStart.startsWith('rgba('));
+    assert.ok(lightCard.fillMid.startsWith('rgba('));
+    assert.ok(lightCard.fillEnd.startsWith('rgba('));
+    assert.ok(lightCard.borderMid.startsWith('rgba('));
+    assert.equal(lightCard.textPrimary, '#0F172A');
+
+    // Text contrast on light card must be readable
+    const lightContrast = getContrastRatio(lightCard.textPrimary, '#FFFFFF');
+    assert.ok(lightContrast >= 12, `Light card text contrast should be high, got ${lightContrast}`);
+  }
+
+  // Disabled card harmony returns clean neutral fallback palettes
+  const disabledDark = deriveHarmonizedCardPalette('#F43F5E', { isLight: false, enabled: false });
+  assert.equal(disabledDark.textPrimary, '#FFFFFF');
+  const disabledLight = deriveHarmonizedCardPalette('#F43F5E', { isLight: true, enabled: false });
+  assert.equal(disabledLight.textPrimary, '#0F172A');
+});
+
+test('deriveHarmonizedKeywordColor stays chroma-key safe outside the green band even for green accents', () => {
+  const greens = ['#00FF00', '#22C55E', '#10B981', '#84CC16', '#38BDF8', '#F43F5E'];
+  for (const hex of greens) {
+    const kw = deriveHarmonizedKeywordColor(hex);
+    const hsl = hexToHsl(kw);
+    assert.equal(
+      hsl.h >= 82 && hsl.h <= 162,
+      false,
+      `Derived keyword ${kw} (hue ${hsl.h}) from ${hex} must stay clear of green screen chroma band`
+    );
+  }
+});
+
+test('harmonizeBackdropHex shifts hue harmoniously while preserving lightness and defaults to disabled (opt-in)', () => {
+  assert.equal(harmonizeBackdropHex('#0A1628', '#F43F5E', 0.35), '#0A1628');
+  assert.equal(harmonizeBackdropHex('#0A1628', '#F43F5E', 0.35, false), '#0A1628');
+  assert.equal(harmonizeBackdropHex('#0A1628', '#808080', 0.35, true), '#0A1628');
+
+  const defaultDarkCard = deriveHarmonizedCardPalette('#F43F5E', { isLight: false });
+  const explicitDisabledDark = deriveHarmonizedCardPalette('#F43F5E', { isLight: false, enabled: false });
+  assert.deepEqual(defaultDarkCard, explicitDisabledDark);
+
+  const defaultLightCard = deriveHarmonizedCardPalette('#F43F5E', { isLight: true });
+  const explicitDisabledLight = deriveHarmonizedCardPalette('#F43F5E', { isLight: true, enabled: false });
+  assert.deepEqual(defaultLightCard, explicitDisabledLight);
+
+  const roseDark = harmonizeBackdropHex('#0A1628', '#F43F5E', 0.35, true);
+  const amberDark = harmonizeBackdropHex('#0A1628', '#F59E0B', 0.35, true);
+  assert.notEqual(roseDark, '#0A1628');
+  assert.notEqual(roseDark, amberDark);
+  assert.ok(hexToHsl(roseDark).l < 20);
+});
+
+test('styles preserve original backdrop colors by default and harmonize only when harmonizeBackground is true', () => {
+  const sampleContent: QuoteContent = {
+    quoteText: 'محتوى تجريبي *مهم*',
+    authorName: 'كاتب',
+    subtitle: '',
+    photoSource: null,
+    photoId: 'custom',
+    crop: { zoom: 1, offsetX: 0, offsetY: 0 },
+    quotationMarks: 'guillemets',
+  };
+  const timeline: TimelineConfig = { enterDuration: 1.0, holdDuration: 3.0, exitDuration: 0.8, autoHold: false };
+  const sz = getRenderSize('16:9', '1080p');
+
+  const captureFirstFullFill = (harmonizeBackground?: boolean) => {
+    const ctx = createMockCanvasContextForChat();
+    let firstFullFill = '';
+    const origFillRect = ctx.fillRect.bind(ctx);
+    ctx.fillRect = (x: number, y: number, w: number, h: number) => {
+      if (!firstFullFill && x === 0 && y === 0 && w >= sz.baseWidth && h >= sz.baseHeight && typeof ctx.fillStyle === 'string') {
+        firstFullFill = ctx.fillStyle.toUpperCase();
+      }
+      return origFillRect(x, y, w, h);
+    };
+    renderQuoteFrame(
+      ctx as unknown as CanvasRenderingContext2D,
+      1.8,
+      sampleContent,
+      timeline,
+      {
+        mode: 'quote',
+        styleId: 'midnight-blue',
+        format: '16:9',
+        position: 'center',
+        quoteFontOverride: 'Cairo',
+        authorFontOverride: 'Tajawal',
+        fontSizeMultiplier: 1.0,
+        minimalShape: 'arch',
+        accentColor: '#F43F5E',
+        keywordColor: '#FDE047',
+        harmonizeBackground,
+        backgroundMode: 'style',
+        greenScreen: false,
+        seed: 77,
+      },
+      sz
+    );
+    return firstFullFill;
+  };
+
+  const omittedFill = captureFirstFullFill(undefined);
+  const falseFill = captureFirstFullFill(false);
+  const trueFill = captureFirstFullFill(true);
+
+  assert.equal(omittedFill, falseFill, 'Omitted harmonizeBackground must render exact original style backdrop');
+  assert.notEqual(trueFill, falseFill, 'Enabled harmonizeBackground must harmonize style backdrop with custom accent');
+});
+
+test('green and black background modes remain 100% pure when harmonizeBackground is enabled', () => {
+  const sampleContent: QuoteContent = {
+    quoteText: 'محتوى تجريبي *مهم* للتحقق من نقاء الشاشة الخضراء',
+    authorName: 'محرر استوديو',
+    subtitle: 'نص اختبار',
+    photoSource: null,
+    photoId: 'custom',
+    crop: { zoom: 1, offsetX: 0, offsetY: 0 },
+    quotationMarks: 'guillemets',
+    statsTitle: 'إحصائية',
+    statsRows: [{ id: 'r1', label: 'العنصر الأول', value: 85 }],
+    ltMainText: 'الاسم الكامل',
+    ltSecondaryText: 'المسمى الوظيفي',
+    quizQuestions: [
+      {
+        id: 'q1',
+        questionText: 'سؤال اختبار؟',
+        options: ['أ', 'ب', 'ج', 'د'],
+        correctIndex: 0,
+      },
+    ],
+  };
+  const timeline: TimelineConfig = {
+    enterDuration: 1.0,
+    holdDuration: 3.0,
+    exitDuration: 0.8,
+    autoHold: false,
+  };
+  const sz = getRenderSize('16:9', '1080p');
+
+  const modesToCheck: Array<{
+    mode: StyleCustomization['mode'];
+    styleId: StyleCustomization['styleId'];
+    extra?: Partial<StyleCustomization>;
+  }> = [
+    { mode: 'quote', styleId: 'midnight-blue' },
+    { mode: 'phrase', styleId: 'calligraphy-ink', extra: { phraseStyleId: 'calligraphy-ink' } },
+    { mode: 'stats', styleId: 'num_counter', extra: { statsStyleId: 'num_counter' } },
+    { mode: 'lowerthird', styleId: 'lt_bar', extra: { ltStyleId: 'lt_bar', position: 'bottom' } },
+    { mode: 'quiz', styleId: 'quiz_stage', extra: { quizStyleId: 'quiz_stage' } },
+  ];
+
+  for (const item of modesToCheck) {
+    for (const bgMode of ['green', 'black'] as const) {
+      const ctx = createMockCanvasContextForChat();
+      const fillRectCalls: Array<{ x: number; y: number; w: number; h: number; fill: unknown; blur: number }> = [];
+      const origFillRect = ctx.fillRect.bind(ctx);
+      ctx.fillRect = (x: number, y: number, w: number, h: number) => {
+        fillRectCalls.push({ x, y, w, h, fill: ctx.fillStyle, blur: ctx.shadowBlur || 0 });
+        return origFillRect(x, y, w, h);
+      };
+
+      const cfg: StyleCustomization = {
+        mode: item.mode,
+        styleId: item.styleId,
+        format: '16:9',
+        position: item.extra?.position || 'center',
+        quoteFontOverride: 'Cairo',
+        authorFontOverride: 'Tajawal',
+        fontSizeMultiplier: 1.0,
+        minimalShape: 'arch',
+        accentColor: '#F43F5E',
+        keywordColor: '#FDE047',
+        harmonizeBackground: true,
+        linkKeywordToAccent: false,
+        backgroundMode: bgMode,
+        greenScreen: bgMode === 'green',
+        seed: 77,
+        ...item.extra,
+      };
+
+      renderQuoteFrame(ctx as unknown as CanvasRenderingContext2D, 1.8, sampleContent, timeline, cfg, sz);
+
+      const fullCanvasFill = fillRectCalls.find((c) => c.x === 0 && c.y === 0 && c.w >= sz.baseWidth && c.h >= sz.baseHeight);
+      assert.ok(fullCanvasFill, `${item.mode}/${item.styleId} (${bgMode}) should paint full backdrop`);
+      const expectedHex = bgMode === 'green' ? '#00FF00' : '#000000';
+      assert.equal(
+        String(fullCanvasFill.fill).toUpperCase(),
+        expectedHex,
+        `${item.mode}/${item.styleId} (${bgMode}) backdrop must stay pure ${expectedHex}`
+      );
+      if (bgMode === 'green') {
+        assert.equal(fullCanvasFill.blur, 0);
+      }
+    }
+  }
+});
+
 
 
 

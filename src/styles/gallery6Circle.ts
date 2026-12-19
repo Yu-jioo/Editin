@@ -44,6 +44,10 @@ import {
   resolveGalleryBoxPixels,
   resolveGalleryItemDrawable,
 } from './galleryCore';
+import {
+  harmonizeBackdropHex,
+  paintHarmonizedCanvasGlow,
+} from '../utils/themeHarmony';
 
 export const DEFAULT_GALLERY_CIRCLE_MOTION_MODE: GalleryCircleMotionMode = 'continuous';
 export const DEFAULT_GALLERY_CIRCLE_DIRECTION: GalleryCircleDirection = 'cw';
@@ -648,16 +652,21 @@ function getCachedCircleBackground(
   W: number,
   H: number,
   seed: number,
-  accentColor: string
+  accentColor: string,
+  harmonizeBg: boolean = false
 ): HTMLCanvasElement {
-  const key = `gal-circle-bg|${W}x${H}|${seed}|${accentColor}`;
+  const key = `gal-circle-bg-v2|${W}x${H}|${seed}|${accentColor}|${harmonizeBg ? 1 : 0}`;
   return getOrGenerateCachedCanvas(key, W, H, (ctx) => {
     const grad = ctx.createLinearGradient(0, 0, W, H);
-    grad.addColorStop(0, '#0B1030');
-    grad.addColorStop(0.55, '#14173E');
-    grad.addColorStop(1, '#1E1B4B');
+    grad.addColorStop(0, harmonizeBackdropHex('#0B1030', accentColor, 0.34, harmonizeBg));
+    grad.addColorStop(0.55, harmonizeBackdropHex('#14173E', accentColor, 0.34, harmonizeBg));
+    grad.addColorStop(1, harmonizeBackdropHex('#1E1B4B', accentColor, 0.32, harmonizeBg));
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, W, H);
+
+    if (harmonizeBg) {
+      paintHarmonizedCanvasGlow(ctx, W, H, accentColor, { intensity: 0.72 });
+    }
 
     // Subtle radial atmospheric glow behind center
     const centerGlow = ctx.createRadialGradient(
@@ -668,8 +677,8 @@ function getCachedCircleBackground(
       H * 0.5,
       Math.max(W, H) * 0.52
     );
-    centerGlow.addColorStop(0, hexToRgba(accentColor, 0.14));
-    centerGlow.addColorStop(0.6, hexToRgba(accentColor, 0.04));
+    centerGlow.addColorStop(0, hexToRgba(accentColor, harmonizeBg ? 0.18 : 0.14));
+    centerGlow.addColorStop(0.6, hexToRgba(accentColor, 0.05));
     centerGlow.addColorStop(1, 'rgba(11, 16, 48, 0)');
     ctx.fillStyle = centerGlow;
     ctx.fillRect(0, 0, W, H);
@@ -889,7 +898,13 @@ export function renderGalCircle(
     ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, W, H);
   } else {
-    const bgCanvas = getCachedCircleBackground(W, H, custom.seed, accentColor);
+    const bgCanvas = getCachedCircleBackground(
+      W,
+      H,
+      custom.seed,
+      accentColor,
+      custom.harmonizeBackground === true
+    );
     ctx.drawImage(bgCanvas, 0, 0, W, H);
   }
 

@@ -26,6 +26,7 @@ import {
 } from '../utils/math';
 import { mulberry32 } from '../utils/random';
 import { applyStudioCanvasTextProps, layoutArabicQuote } from '../utils/textLayout';
+import { harmonizeBackdropHex, paintHarmonizedCanvasGlow } from '../utils/themeHarmony';
 
 export const MANUSCRIPT_LIGHT_PALETTE: StyleLightPalette = {
   textPrimary: '#F6ECD7',
@@ -282,7 +283,8 @@ export const renderManuscript: PureStyleRenderer = (
     ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, W, H);
   } else {
-    ctx.fillStyle = '#180D04';
+    const harmonizeBg = custom.harmonizeBackground === true;
+    ctx.fillStyle = harmonizeBackdropHex('#180D04', accent, 0.22, harmonizeBg);
     ctx.fillRect(0, 0, W, H);
 
     ctx.save();
@@ -296,6 +298,10 @@ export const renderManuscript: PureStyleRenderer = (
     const parchment = getCachedParchmentCanvas(W, H, custom.seed);
     ctx.drawImage(parchment, -W / 2, -H / 2, W, H);
     ctx.restore();
+
+    if (harmonizeBg) {
+      paintHarmonizedCanvasGlow(ctx, W, H, accent, { isLight: true, intensity: 0.35 });
+    }
 
     // Warm floating candlelit dust motes
     const motes = getManuscriptDust(custom.seed);

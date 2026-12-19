@@ -24,6 +24,10 @@ import {
   fitVideoShellInBox,
   resolveVideoScene,
 } from './videoShared';
+import {
+  harmonizeBackdropHex,
+  paintHarmonizedCanvasGlow,
+} from '../utils/themeHarmony';
 
 export const VID_PIP_CONFIG = {
   id: 'vid_pip' as const,
@@ -94,11 +98,21 @@ export const renderVidPip: PureStyleRenderer = (
     ctx.fillStyle = '#00FF00';
     ctx.fillRect(0, 0, W, H);
   } else {
+    const harmonizeBg = custom.harmonizeBackground === true;
     const bg = ctx.createLinearGradient(0, 0, 0, H);
-    bg.addColorStop(0, VID_PIP_CONFIG.colors.bgTop);
-    bg.addColorStop(1, VID_PIP_CONFIG.colors.bgBot);
+    bg.addColorStop(
+      0,
+      harmonizeBackdropHex(VID_PIP_CONFIG.colors.bgTop, accentColor, 0.3, harmonizeBg)
+    );
+    bg.addColorStop(
+      1,
+      harmonizeBackdropHex(VID_PIP_CONFIG.colors.bgBot, accentColor, 0.32, harmonizeBg)
+    );
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, W, H);
+    if (harmonizeBg) {
+      paintHarmonizedCanvasGlow(ctx, W, H, accentColor, { intensity: 0.72 });
+    }
   }
 
   const targetAspect =

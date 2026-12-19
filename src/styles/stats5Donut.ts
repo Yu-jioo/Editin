@@ -17,6 +17,7 @@ import {
   mixHexColor,
   progress,
 } from '../utils/math';
+import { harmonizeBackdropHex, paintHarmonizedCanvasGlow } from '../utils/themeHarmony';
 import {
   drawOdometerValue,
   drawStatsDeltaChip,
@@ -56,7 +57,8 @@ function drawDonutStageBackground(
   W: number,
   H: number,
   bgMode: 'style' | 'green' | 'black',
-  accent: string
+  accent: string,
+  harmonizeBg: boolean = false
 ) {
   if (bgMode === 'green') {
     ctx.fillStyle = '#00FF00';
@@ -71,16 +73,24 @@ function drawDonutStageBackground(
   }
 
   const bg = ctx.createLinearGradient(0, 0, W, H);
-  bg.addColorStop(0, '#0B1126');
-  bg.addColorStop(1, '#171B3A');
+  bg.addColorStop(0, harmonizeBackdropHex('#0B1126', accent, 0.3, harmonizeBg));
+  bg.addColorStop(1, harmonizeBackdropHex('#171B3A', accent, 0.36, harmonizeBg));
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, W, H);
 
-  const glow = ctx.createRadialGradient(W * 0.5, H * 0.5, 0, W * 0.5, H * 0.5, Math.max(W, H) * 0.48);
-  glow.addColorStop(0, hexToRgba(accent, 0.16));
-  glow.addColorStop(1, 'rgba(11, 17, 38, 0)');
-  ctx.fillStyle = glow;
-  ctx.fillRect(0, 0, W, H);
+  if (harmonizeBg) {
+    paintHarmonizedCanvasGlow(ctx, W, H, accent, {
+      intensity: 0.78,
+      centerA: [0.5, 0.5],
+      centerB: [0.22, 0.24],
+    });
+  } else {
+    const glow = ctx.createRadialGradient(W * 0.5, H * 0.5, 0, W * 0.5, H * 0.5, Math.max(W, H) * 0.48);
+    glow.addColorStop(0, hexToRgba(accent, 0.16));
+    glow.addColorStop(1, 'rgba(11, 17, 38, 0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, W, H);
+  }
 }
 
 export const renderNumDonut: PureStyleRenderer = (
@@ -103,7 +113,7 @@ export const renderNumDonut: PureStyleRenderer = (
   );
   const { W, H, chartArea, bgMode, accent, rows, format, schedule, fontFamily, fontScale } = frame;
 
-  drawDonutStageBackground(ctx, W, H, bgMode, accent);
+  drawDonutStageBackground(ctx, W, H, bgMode, accent, custom.harmonizeBackground === true);
   drawStatsTitleAndSource(ctx, t, content, custom, frame, NUM_DONUT_CONFIG.lightPalette!);
 
   const visibleRows = rows.slice(0, 8);
@@ -279,6 +289,7 @@ export const renderNumDonut: PureStyleRenderer = (
     ctx.globalAlpha *= inA;
     drawStatsSolidCard(ctx, x, y, chipW, chipH, Math.min(12, chipH * 0.28), bgMode, rowColor, {
       highlighted: activeSegIdx === idx,
+      harmonizeBackground: custom.harmonizeBackground === true,
     });
 
     const cy = y + chipH * 0.5;

@@ -43,6 +43,11 @@ import {
   layoutArabicQuote,
   LayoutTypingSchedule,
 } from '../utils/textLayout';
+import {
+  deriveHarmonizedCardPalette,
+  harmonizeBackdropHex,
+  paintHarmonizedCanvasGlow,
+} from '../utils/themeHarmony';
 
 export const CHAT_MODERN_LIGHT_PALETTE: StyleLightPalette = {
   textPrimary: '#F2F5FA',
@@ -526,6 +531,8 @@ export const renderChatModern: PureStyleRenderer = (
     ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, W, H);
   } else {
+    const harmonizeBg = custom.harmonizeBackground === true;
+    const themeAccent = custom.accentColor || '#6FA8FF';
     // Style background: rich ambient studio gradient behind the chat window
     const bgGrad = ctx.createRadialGradient(
       W * 0.5,
@@ -536,14 +543,20 @@ export const renderChatModern: PureStyleRenderer = (
       W * 0.75
     );
     if (theme === 'light') {
-      bgGrad.addColorStop(0, '#E8EEF7');
-      bgGrad.addColorStop(1, '#CBD5E6');
+      bgGrad.addColorStop(0, harmonizeBackdropHex('#E8EEF7', themeAccent, 0.2, harmonizeBg));
+      bgGrad.addColorStop(1, harmonizeBackdropHex('#CBD5E6', themeAccent, 0.24, harmonizeBg));
     } else {
-      bgGrad.addColorStop(0, '#131824');
-      bgGrad.addColorStop(1, '#07090E');
+      bgGrad.addColorStop(0, harmonizeBackdropHex('#131824', themeAccent, 0.32, harmonizeBg));
+      bgGrad.addColorStop(1, harmonizeBackdropHex('#07090E', themeAccent, 0.24, harmonizeBg));
     }
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, W, H);
+    if (harmonizeBg) {
+      paintHarmonizedCanvasGlow(ctx, W, H, themeAccent, {
+        isLight: theme === 'light',
+        intensity: theme === 'light' ? 0.65 : 0.85,
+      });
+    }
   }
 
   if (masterVis <= 0.005) {
@@ -833,9 +846,16 @@ export const renderChatModern: PureStyleRenderer = (
         ctx.lineWidth = 2;
         ctx.stroke();
       } else {
+        const harmonizeBg = custom.harmonizeBackground === true;
+        const aiCard = deriveHarmonizedCardPalette(userBubbleColor, {
+          isLight: theme === 'light',
+          enabled: harmonizeBg,
+          baseDarkHex: '#1D2435',
+          alpha: theme === 'light' ? 0.96 : 0.9,
+        });
         ctx.save();
         ctx.shadowColor =
-          theme === 'light' ? 'rgba(15, 23, 42, 0.08)' : 'rgba(0, 0, 0, 0.28)';
+          theme === 'light' ? aiCard.shadowTint : 'rgba(0, 0, 0, 0.28)';
         ctx.shadowBlur = 16;
         ctx.shadowOffsetY = 5;
 
@@ -845,7 +865,11 @@ export const renderChatModern: PureStyleRenderer = (
           bubbleX,
           bubbleY + pm.bubbleH
         );
-        if (theme === 'light') {
+        if (harmonizeBg) {
+          aiGrad.addColorStop(0, aiCard.fillStart);
+          aiGrad.addColorStop(0.55, aiCard.fillMid);
+          aiGrad.addColorStop(1, aiCard.fillEnd);
+        } else if (theme === 'light') {
           aiGrad.addColorStop(0, '#FFFFFF');
           aiGrad.addColorStop(1, '#F5F8FF');
         } else {
@@ -859,8 +883,11 @@ export const renderChatModern: PureStyleRenderer = (
         ctx.restore();
 
         // Soft glowing border around AI bubble
-        ctx.strokeStyle =
-          theme === 'light' ? '#D8E2F2' : hexToRgba(userBubbleColor, 0.3);
+        ctx.strokeStyle = harmonizeBg
+          ? aiCard.borderMid
+          : theme === 'light'
+            ? '#D8E2F2'
+            : hexToRgba(userBubbleColor, 0.3);
         ctx.lineWidth = 1.4;
         ctx.beginPath();
         ctx.roundRect(bubbleX, bubbleY, pm.bubbleW, pm.bubbleH, radii);
@@ -868,13 +895,23 @@ export const renderChatModern: PureStyleRenderer = (
       }
     } else if (!isBlackMode && !isGreenMode) {
       // Even in 'plain' AI reply style, draw a subtle glowing side accent bar & soft surface tint
+      const harmonizeBg = custom.harmonizeBackground === true;
+      const plainCard = deriveHarmonizedCardPalette(userBubbleColor, {
+        isLight: theme === 'light',
+        enabled: harmonizeBg,
+        baseDarkHex: '#1A202E',
+        alpha: theme === 'light' ? 0.72 : 0.62,
+      });
       const plainGrad = ctx.createLinearGradient(
         bubbleX,
         bubbleY,
         bubbleX,
         bubbleY + pm.bubbleH
       );
-      if (theme === 'light') {
+      if (harmonizeBg) {
+        plainGrad.addColorStop(0, plainCard.fillStart);
+        plainGrad.addColorStop(1, plainCard.fillEnd);
+      } else if (theme === 'light') {
         plainGrad.addColorStop(0, 'rgba(255, 255, 255, 0.72)');
         plainGrad.addColorStop(1, 'rgba(240, 245, 255, 0.52)');
       } else {
@@ -886,8 +923,9 @@ export const renderChatModern: PureStyleRenderer = (
       ctx.roundRect(bubbleX, bubbleY, pm.bubbleW, pm.bubbleH, radii);
       ctx.fill();
 
-      ctx.strokeStyle =
-        theme === 'light'
+      ctx.strokeStyle = harmonizeBg
+        ? plainCard.borderMid
+        : theme === 'light'
           ? 'rgba(203, 213, 225, 0.85)'
           : hexToRgba(userBubbleColor, 0.22);
       ctx.lineWidth = 1.2;

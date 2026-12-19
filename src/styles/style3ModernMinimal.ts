@@ -27,6 +27,7 @@ import {
   resolveTextDirection,
 } from '../utils/math';
 import { applyStudioCanvasTextProps, layoutArabicQuote } from '../utils/textLayout';
+import { harmonizeBackdropHex, paintHarmonizedCanvasGlow } from '../utils/themeHarmony';
 
 export const MODERN_MINIMAL_LIGHT_PALETTE: StyleLightPalette = {
   textPrimary: '#F8FAFC',
@@ -211,6 +212,7 @@ export const renderModernMinimal: PureStyleRenderer = (
     ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, W, H);
   } else if (theme === 'dark') {
+    const harmonizeBg = custom.harmonizeBackground === true;
     // Cinematic Dark Mode Backdrop with Studio Key Light & Vignette
     const bgGrad = ctx.createRadialGradient(
       W * 0.32,
@@ -220,11 +222,15 @@ export const renderModernMinimal: PureStyleRenderer = (
       H * 0.5,
       Math.max(W, H) * 0.85
     );
-    bgGrad.addColorStop(0, '#161F30');
-    bgGrad.addColorStop(0.52, '#0C1018');
-    bgGrad.addColorStop(1, '#05070B');
+    bgGrad.addColorStop(0, harmonizeBackdropHex('#161F30', accent, 0.36, harmonizeBg));
+    bgGrad.addColorStop(0.52, harmonizeBackdropHex('#0C1018', accent, 0.32, harmonizeBg));
+    bgGrad.addColorStop(1, harmonizeBackdropHex('#05070B', accent, 0.24, harmonizeBg));
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, W, H);
+
+    if (harmonizeBg) {
+      paintHarmonizedCanvasGlow(ctx, W, H, accent, { intensity: 0.65 });
+    }
 
     // Subtle warm/accent atmospheric pool behind text and portrait
     ctx.save();
@@ -244,6 +250,7 @@ export const renderModernMinimal: PureStyleRenderer = (
     ctx.fillRect(0, 0, W, H);
     ctx.restore();
   } else {
+    const harmonizeBg = custom.harmonizeBackground === true;
     // Editorial Warm Light Mode Backdrop with Studio Paper Gradient & Soft Edge Vignette
     const bgGrad = ctx.createRadialGradient(
       W * 0.35,
@@ -253,10 +260,10 @@ export const renderModernMinimal: PureStyleRenderer = (
       H * 0.5,
       Math.max(W, H) * 0.82
     );
-    bgGrad.addColorStop(0, '#FCFBF8');
-    bgGrad.addColorStop(0.65, '#F4F0E8');
-    bgGrad.addColorStop(1, '#E5DECFE6');
-    ctx.fillStyle = MODERN_MINIMAL_CONFIG.colors.bgLight;
+    bgGrad.addColorStop(0, harmonizeBackdropHex('#FCFBF8', accent, 0.14, harmonizeBg));
+    bgGrad.addColorStop(0.65, harmonizeBackdropHex('#F4F0E8', accent, 0.18, harmonizeBg));
+    bgGrad.addColorStop(1, harmonizeBackdropHex('#E5DECF', accent, 0.22, harmonizeBg));
+    ctx.fillStyle = harmonizeBackdropHex(MODERN_MINIMAL_CONFIG.colors.bgLight, accent, 0.16, harmonizeBg);
     ctx.fillRect(0, 0, W, H);
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, W, H);
@@ -271,7 +278,7 @@ export const renderModernMinimal: PureStyleRenderer = (
       photoCenterY,
       shapeW * 1.25
     );
-    poolGrad.addColorStop(0, hexToRgba(accent, 0.12));
+    poolGrad.addColorStop(0, hexToRgba(accent, 0.14));
     poolGrad.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = poolGrad;
     ctx.fillRect(0, 0, W, H);
@@ -280,11 +287,14 @@ export const renderModernMinimal: PureStyleRenderer = (
 
   // Architectural Grid Hairlines & Accent Bar (in Style and Black modes)
   if (!isGreen) {
+    const harmonizeBg = custom.harmonizeBackground === true;
     ctx.save();
     ctx.globalAlpha = masterAlpha;
     ctx.strokeStyle = useDarkPalette
       ? MODERN_MINIMAL_CONFIG.colors.darkSubtleGrid
-      : MODERN_MINIMAL_CONFIG.colors.subtleGrid;
+      : harmonizeBg && bgMode === 'style'
+        ? hexToRgba(accent, 0.085)
+        : MODERN_MINIMAL_CONFIG.colors.subtleGrid;
     ctx.lineWidth = 1.5;
     const marginX = W * 0.055;
     const marginY = H * 0.068;

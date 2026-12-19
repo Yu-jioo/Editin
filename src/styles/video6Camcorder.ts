@@ -24,6 +24,10 @@ import {
   resolveVideoScene,
   seededNoiseOffset,
 } from './videoShared';
+import {
+  harmonizeBackdropHex,
+  paintHarmonizedCanvasGlow,
+} from '../utils/themeHarmony';
 
 export const VID_CAMCORDER_CONFIG = {
   id: 'vid_camcorder' as const,
@@ -101,8 +105,17 @@ export const renderVidCamcorder: PureStyleRenderer = (
     ctx.fillStyle = '#00FF00';
     ctx.fillRect(0, 0, W, H);
   } else {
-    ctx.fillStyle = VID_CAMCORDER_CONFIG.colors.roomBg;
+    const harmonizeBg = custom.harmonizeBackground === true;
+    ctx.fillStyle = harmonizeBackdropHex(
+      VID_CAMCORDER_CONFIG.colors.roomBg,
+      accentColor,
+      0.26,
+      harmonizeBg
+    );
     ctx.fillRect(0, 0, W, H);
+    if (harmonizeBg) {
+      paintHarmonizedCanvasGlow(ctx, W, H, accentColor, { intensity: 0.7 });
+    }
   }
 
   const vfAspect = scene.adaptFrameToClip ? scene.clipAspect : 16 / 9;

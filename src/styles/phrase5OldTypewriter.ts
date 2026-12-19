@@ -37,6 +37,7 @@ import {
   layoutArabicQuote,
   PositionedLine,
 } from '../utils/textLayout';
+import { paintHarmonizedCanvasGlow } from '../utils/themeHarmony';
 
 export const OLD_TYPEWRITER_LIGHT_PALETTE: StyleLightPalette = {
   textPrimary: '#191714',
@@ -532,12 +533,17 @@ export const renderOldTypewriter: PureStyleRenderer = (
 
   // 1. Background: Dark wood/desk #241912 with warm lamp pool OR Chroma Key Green #00FF00
   ctx.save();
+  const harmonizeBg = custom.harmonizeBackground === true;
+  const themeAccent = custom.accentColor || keywordColor;
   if (isGreen) {
     ctx.fillStyle = '#00FF00';
     ctx.fillRect(0, 0, W, H);
   } else {
     const deskBg = getCachedWoodDeskBackdrop(W, H, custom.seed);
     ctx.drawImage(deskBg, 0, 0, W, H);
+    if (harmonizeBg) {
+      paintHarmonizedCanvasGlow(ctx, W, H, themeAccent, { intensity: 0.72 });
+    }
   }
 
   // 2. Paper sheet enter/exit motion + 1-2° seeded tilt + keystroke shake + carriage-return nudge

@@ -35,6 +35,10 @@ import {
   fitImageSlotInBox,
   resolveImageContentParams,
 } from './image1Polaroid';
+import {
+  harmonizeBackdropHex,
+  paintHarmonizedCanvasGlow,
+} from '../utils/themeHarmony';
 
 export const IMG_CINEMATIC_CONFIG = {
   id: 'img_cinematic' as const,
@@ -190,8 +194,18 @@ export const renderImgCinematic: PureStyleRenderer = (
     ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, W, H);
   } else {
-    ctx.fillStyle = IMG_CINEMATIC_CONFIG.colors.backdropBlack;
+    const harmonizeBg = custom.harmonizeBackground === true;
+    const themeAccent = custom.accentColor || IMG_CINEMATIC_CONFIG.defaultAccent;
+    ctx.fillStyle = harmonizeBackdropHex(
+      IMG_CINEMATIC_CONFIG.colors.backdropBlack,
+      themeAccent,
+      0.26,
+      harmonizeBg
+    );
     ctx.fillRect(0, 0, W, H);
+    if (harmonizeBg) {
+      paintHarmonizedCanvasGlow(ctx, W, H, themeAccent, { intensity: 0.72 });
+    }
   }
 
   // Enter: bars slide in, image fades up from black.

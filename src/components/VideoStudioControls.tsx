@@ -135,7 +135,7 @@ export const VideoUploadAndClipControls: React.FC<VideoUploadAndClipControlsProp
               data-testid="btn-upload-video"
               disabled={videoLoading}
               onClick={() => fileInputRef.current?.click()}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-bold transition-colors disabled:opacity-50"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-white text-xs font-bold transition-colors disabled:opacity-50"
             >
               <Upload className="w-3.5 h-3.5" />
               <span>{videoLoading ? 'جارٍ القراءة...' : videoMeta ? 'تغيير' : 'رفع فيديو'}</span>

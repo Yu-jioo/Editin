@@ -38,6 +38,10 @@ import {
   drawBidiWord,
   layoutArabicQuote,
 } from '../utils/textLayout';
+import {
+  harmonizeBackdropHex,
+  paintHarmonizedCanvasGlow,
+} from '../utils/themeHarmony';
 
 export const PTS_RANKING_LIGHT_PALETTE: StyleLightPalette = {
   textPrimary: '#F5F3EE',
@@ -158,14 +162,19 @@ function drawEditorialBackdropContent(
   W: number,
   H: number,
   theme: PointsRankingTheme,
-  accentColor: string
+  accentColor: string,
+  harmonizeBg: boolean
 ): void {
   if (theme === 'ivory') {
     const grad = ctx.createLinearGradient(0, 0, W * 0.4, H);
-    grad.addColorStop(0, '#F8F5EE');
-    grad.addColorStop(1, '#EFE9DD');
+    grad.addColorStop(0, harmonizeBackdropHex('#F8F5EE', accentColor, 0.14, harmonizeBg));
+    grad.addColorStop(1, harmonizeBackdropHex('#EFE9DD', accentColor, 0.18, harmonizeBg));
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, W, H);
+
+    if (harmonizeBg) {
+      paintHarmonizedCanvasGlow(ctx, W, H, accentColor, { isLight: true, intensity: 0.48 });
+    }
 
     // Warm paper subtle vignette
     const vig = ctx.createRadialGradient(
@@ -182,10 +191,14 @@ function drawEditorialBackdropContent(
     ctx.fillRect(0, 0, W, H);
   } else {
     const grad = ctx.createLinearGradient(0, 0, W * 0.5, H);
-    grad.addColorStop(0, '#0C0E13');
-    grad.addColorStop(1, '#13161F');
+    grad.addColorStop(0, harmonizeBackdropHex('#0C0E13', accentColor, 0.3, harmonizeBg));
+    grad.addColorStop(1, harmonizeBackdropHex('#13161F', accentColor, 0.32, harmonizeBg));
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, W, H);
+
+    if (harmonizeBg) {
+      paintHarmonizedCanvasGlow(ctx, W, H, accentColor, { intensity: 0.78 });
+    }
 
     const glow = ctx.createRadialGradient(
       W * 0.5,
@@ -195,7 +208,7 @@ function drawEditorialBackdropContent(
       H * 0.48,
       Math.max(W, H) * 0.72
     );
-    glow.addColorStop(0, hexToRgba(accentColor, 0.09));
+    glow.addColorStop(0, hexToRgba(accentColor, harmonizeBg ? 0.16 : 0.09));
     glow.addColorStop(0.55, 'rgba(20, 24, 34, 0.14)');
     glow.addColorStop(1, 'rgba(7, 9, 13, 0.48)');
     ctx.fillStyle = glow;
@@ -208,9 +221,10 @@ function drawEditorialBackdrop(
   W: number,
   H: number,
   theme: PointsRankingTheme,
-  accentColor: string
+  accentColor: string,
+  harmonizeBg: boolean = false
 ): void {
-  const key = `rank_bg_${theme}_${W}x${H}_${accentColor}`;
+  const key = `rank_bg_v2_${theme}_${W}x${H}_${accentColor}_${harmonizeBg ? 1 : 0}`;
   if (rankingBackdropCache && rankingBackdropCacheKey === key) {
     ctx.drawImage(rankingBackdropCache as CanvasImageSource, 0, 0, W, H);
     return;
@@ -231,7 +245,7 @@ function drawEditorialBackdrop(
         | OffscreenCanvasRenderingContext2D
         | null;
       if (cctx) {
-        drawEditorialBackdropContent(cctx, W, H, theme, accentColor);
+        drawEditorialBackdropContent(cctx, W, H, theme, accentColor, harmonizeBg);
         rankingBackdropCache = canvas;
         rankingBackdropCacheKey = key;
         ctx.drawImage(canvas as CanvasImageSource, 0, 0, W, H);
@@ -241,7 +255,7 @@ function drawEditorialBackdrop(
   } catch {
     // Headless mock fallback
   }
-  drawEditorialBackdropContent(ctx, W, H, theme, accentColor);
+  drawEditorialBackdropContent(ctx, W, H, theme, accentColor, harmonizeBg);
 }
 
 interface DustMoteSpec {
@@ -517,7 +531,14 @@ export const renderPtsRanking: PureStyleRenderer = (
     ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, W, H);
   } else {
-    drawEditorialBackdrop(ctx, W, H, rankingTheme, accentColor);
+    drawEditorialBackdrop(
+      ctx,
+      W,
+      H,
+      rankingTheme,
+      accentColor,
+      custom.harmonizeBackground === true
+    );
   }
 
   if (globalAlpha <= 0.005) {

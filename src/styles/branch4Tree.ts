@@ -33,6 +33,11 @@ import {
   withBranchCameraLayer,
 } from './branchCore';
 import { FLYER_ENGLISH_FONTS, NON_MONO_ARABIC_FONTS } from './flyer_core';
+import {
+  deriveHarmonizedCardPalette,
+  harmonizeBackdropHex,
+  paintHarmonizedCanvasGlow,
+} from '../utils/themeHarmony';
 
 export const BR_TREE_CONFIG = {
   id: 'br_tree' as const,
@@ -238,7 +243,9 @@ function drawTreeStaticBackdrop(
   W: number,
   H: number,
   theme: TreeThemeSpec,
-  seed: number
+  seed: number,
+  accentColor: string,
+  harmonizeBg: boolean
 ): void {
   const themeSeedOffset =
     theme.id === 'spring'
@@ -249,12 +256,20 @@ function drawTreeStaticBackdrop(
           ? 303
           : 404;
   const rng = mulberry32(combineSeed(seed, themeSeedOffset));
+  const isLightSky = theme.id === 'spring';
+  const tintStrength = isLightSky ? 0.14 : 0.22;
   const sky = ctx.createLinearGradient(0, 0, 0, H);
-  sky.addColorStop(0, theme.skyStops[0]);
-  sky.addColorStop(0.55, theme.skyStops[1]);
-  sky.addColorStop(1, theme.skyStops[2]);
+  sky.addColorStop(0, harmonizeBackdropHex(theme.skyStops[0], accentColor, tintStrength, harmonizeBg));
+  sky.addColorStop(0.55, harmonizeBackdropHex(theme.skyStops[1], accentColor, tintStrength, harmonizeBg));
+  sky.addColorStop(1, harmonizeBackdropHex(theme.skyStops[2], accentColor, tintStrength, harmonizeBg));
   ctx.fillStyle = sky;
   ctx.fillRect(0, 0, W, H);
+  if (harmonizeBg) {
+    paintHarmonizedCanvasGlow(ctx, W, H, accentColor, {
+      isLight: isLightSky,
+      intensity: isLightSky ? 0.28 : 0.36,
+    });
+  }
 
   if (theme.id === 'spring') {
     // Soft diagonal dawn light rays
@@ -454,9 +469,11 @@ function drawTreeBackground(
   W: number,
   H: number,
   theme: TreeThemeSpec,
-  seed: number
+  seed: number,
+  accentColor: string = BR_TREE_CONFIG.defaultAccent,
+  harmonizeBg: boolean = false
 ): void {
-  const key = `tree_v2_${theme.id}_${W}x${H}_${seed}`;
+  const key = `tree_v3_${theme.id}_${W}x${H}_${seed}_${accentColor}_${harmonizeBg ? 1 : 0}`;
   if (treeBgCache && treeBgCacheKey === key) {
     ctx.drawImage(treeBgCache as CanvasImageSource, 0, 0, W, H);
     return;
@@ -477,7 +494,7 @@ function drawTreeBackground(
         | OffscreenCanvasRenderingContext2D
         | null;
       if (cctx) {
-        drawTreeStaticBackdrop(cctx, W, H, theme, seed);
+        drawTreeStaticBackdrop(cctx, W, H, theme, seed, accentColor, harmonizeBg);
         treeBgCache = canvas;
         treeBgCacheKey = key;
         ctx.drawImage(canvas as CanvasImageSource, 0, 0, W, H);
@@ -487,7 +504,7 @@ function drawTreeBackground(
   } catch {
     // Direct draw fallback
   }
-  drawTreeStaticBackdrop(ctx, W, H, theme, seed);
+  drawTreeStaticBackdrop(ctx, W, H, theme, seed, accentColor, harmonizeBg);
 }
 
 /**
@@ -1139,7 +1156,15 @@ export const renderBrTree: PureStyleRenderer = (
     ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, W, H);
   } else {
-    drawTreeBackground(ctx, W, H, theme, custom.seed);
+    drawTreeBackground(
+      ctx,
+      W,
+      H,
+      theme,
+      custom.seed,
+      custom.accentColor || BR_TREE_CONFIG.defaultAccent,
+      custom.harmonizeBackground === true
+    );
   }
 
   const plan = buildBranchTreeLayout({
@@ -1308,9 +1333,23 @@ export const renderBrTree: PureStyleRenderer = (
         ctx.stroke();
         ctx.restore();
       } else {
+        const isNightTree = theme.id === 'night' || theme.id === 'night-spring';
+        const harmonizeBg = custom.harmonizeBackground === true;
+        const accentForTree = custom.accentColor || theme.chipBorder;
+        const nightCard =
+          isNightTree && harmonizeBg
+            ? deriveHarmonizedCardPalette(accentForTree, {
+                enabled: true,
+                baseDarkHex: theme.id === 'night' ? '#0D1834' : '#140E2C',
+                alpha: 0.82,
+              })
+            : null;
         ctx.save();
-        if (theme.id === 'night' || theme.id === 'night-spring') {
-          ctx.shadowColor = hexToRgba(theme.chipBorder, node.level === 'root' ? 0.42 : 0.24);
+        if (isNightTree) {
+          ctx.shadowColor = hexToRgba(
+            harmonizeBg ? accentForTree : theme.chipBorder,
+            node.level === 'root' ? 0.42 : 0.24
+          );
           ctx.shadowBlur = node.level === 'root' ? 20 : 12;
         } else {
           ctx.shadowColor =
@@ -1320,15 +1359,23 @@ export const renderBrTree: PureStyleRenderer = (
           ctx.shadowBlur = 14;
           ctx.shadowOffsetY = 5;
         }
-        ctx.fillStyle = theme.chipFill;
+        if (nightCard) {
+          const cg = ctx.createLinearGradient(nx, ny, nx + node.w, ny + node.h);
+          cg.addColorStop(0, nightCard.fillStart);
+          cg.addColorStop(1, nightCard.fillEnd);
+          ctx.fillStyle = cg;
+        } else {
+          ctx.fillStyle = theme.chipFill;
+        }
         traceThemedChipPath(ctx, nx, ny, node.w, node.h, theme.chipShape, node.level === 'root');
         ctx.fill();
         ctx.restore();
 
+        const rimTarget = isNightTree && harmonizeBg ? accentForTree : theme.chipBorder;
         ctx.strokeStyle =
           node.level === 'root'
-            ? theme.chipBorder
-            : hexToRgba(theme.chipBorder, theme.id === 'night' || theme.id === 'night-spring' ? 0.72 : 0.78);
+            ? rimTarget
+            : hexToRgba(rimTarget, isNightTree ? 0.72 : 0.78);
         ctx.lineWidth = node.level === 'root' ? 2.2 : 1.5;
         traceThemedChipPath(ctx, nx, ny, node.w, node.h, theme.chipShape, node.level === 'root');
         ctx.stroke();

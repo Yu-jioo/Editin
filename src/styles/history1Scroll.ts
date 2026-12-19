@@ -10,6 +10,7 @@ import {
 } from '../types';
 import { getCachedHistoryParchmentCanvas } from '../utils/assetCache';
 import { clamp, hexToRgba, lerp, mixHexColor, progress } from '../utils/math';
+import { paintHarmonizedCanvasGlow } from '../utils/themeHarmony';
 import {
   computeHistoryLayoutPlan,
   drawHistoryEraBands,
@@ -200,6 +201,12 @@ export const renderHistoryScroll: PureStyleRenderer = (
   } else {
     const parchment = getCachedHistoryParchmentCanvas(W, H, custom.seed || 1042, false);
     ctx.drawImage(parchment, 0, 0, W, H);
+    if (custom.harmonizeBackground === true) {
+      paintHarmonizedCanvasGlow(ctx, W, H, accent, {
+        isLight: true,
+        intensity: 0.48,
+      });
+    }
     drawOrnamentalBorder(ctx, 22, 22, W - 44, H - 44, accent, keyword);
   }
 

@@ -25,6 +25,7 @@ import {
   resolveTextDirection,
 } from '../utils/math';
 import { applyStudioCanvasTextProps, layoutArabicQuote } from '../utils/textLayout';
+import { harmonizeBackdropHex, paintHarmonizedCanvasGlow } from '../utils/themeHarmony';
 
 export const DOCUMENTARY_LIGHT_PALETTE: StyleLightPalette = {
   textPrimary: '#F4F4F6',
@@ -189,7 +190,8 @@ export const renderDocumentary: PureStyleRenderer = (
     ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, W, H);
   } else {
-    ctx.fillStyle = DOCUMENTARY_CONFIG.colors.panelBg;
+    const harmonizeBg = custom.harmonizeBackground === true;
+    ctx.fillStyle = harmonizeBackdropHex(DOCUMENTARY_CONFIG.colors.panelBg, accent, 0.24, harmonizeBg);
     ctx.fillRect(0, 0, W, H);
 
     const pGrad = ctx.createLinearGradient(
@@ -198,10 +200,14 @@ export const renderDocumentary: PureStyleRenderer = (
       quotePanelX + quotePanelW,
       quotePanelY + quotePanelH
     );
-    pGrad.addColorStop(0, DOCUMENTARY_CONFIG.colors.panelSecondary);
-    pGrad.addColorStop(1, DOCUMENTARY_CONFIG.colors.panelBg);
+    pGrad.addColorStop(0, harmonizeBackdropHex(DOCUMENTARY_CONFIG.colors.panelSecondary, accent, 0.28, harmonizeBg));
+    pGrad.addColorStop(1, harmonizeBackdropHex(DOCUMENTARY_CONFIG.colors.panelBg, accent, 0.24, harmonizeBg));
     ctx.fillStyle = pGrad;
     ctx.fillRect(quotePanelX, quotePanelY, quotePanelW, quotePanelH);
+
+    if (harmonizeBg) {
+      paintHarmonizedCanvasGlow(ctx, W, H, accent, { intensity: 0.45 });
+    }
   }
 
   // 2. B&W Documentary Photo Half

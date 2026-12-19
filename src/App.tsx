@@ -325,6 +325,7 @@ import {
   loadVideoAsset,
   VideoPreviewController,
 } from './utils/videoSource';
+import { deriveHarmonizedKeywordColor } from './utils/themeHarmony';
 
 
 const CURATED_ACCENT_COLORS = [
@@ -681,6 +682,8 @@ export default function App() {
     pointsRankingTheme: 'obsidian',
     styleTheme: 'dark',
     backgroundBlur: 6,
+    linkKeywordToAccent: false,
+    harmonizeBackground: false,
     greenScreen: false,
     seed: 1042,
     typingSpeed: 18,
@@ -1888,6 +1891,9 @@ export default function App() {
         greenScreen: nextBg === 'green',
         accentColor: galMeta.defaultAccent,
         keywordColor: galMeta.defaultKeywordColor || galMeta.defaultAccent,
+        harmonizeBackground: false,
+        linkKeywordToAccent: false,
+        flyerCustomColor: false,
       }));
       playbackRef.current.currentTime = 1.6;
       setCurrentTime(1.6);
@@ -1917,6 +1923,9 @@ export default function App() {
           greenScreen: targetBg === 'green',
           accentColor: vMeta.defaultAccent,
           keywordColor: vMeta.defaultKeywordColor || vMeta.defaultAccent,
+          harmonizeBackground: false,
+          linkKeywordToAccent: false,
+          flyerCustomColor: false,
         }));
       } else {
         const imgMeta = getStyleMetadata(imageStyleId);
@@ -1933,6 +1942,9 @@ export default function App() {
           greenScreen: targetBg === 'green',
           accentColor: imgMeta.defaultAccent,
           keywordColor: imgMeta.defaultKeywordColor || imgMeta.defaultAccent,
+          harmonizeBackground: false,
+          linkKeywordToAccent: false,
+          flyerCustomColor: false,
         }));
       }
     }
@@ -2256,6 +2268,9 @@ export default function App() {
           greenScreen: targetBg === 'green',
           accentColor: galMeta.defaultAccent,
           keywordColor: galMeta.defaultKeywordColor || galMeta.defaultAccent,
+          harmonizeBackground: false,
+          linkKeywordToAccent: false,
+          flyerCustomColor: false,
         }));
         playbackRef.current.currentTime = 1.6;
         setCurrentTime(1.6);
@@ -2291,6 +2306,9 @@ export default function App() {
         greenScreen: targetBg === 'green',
         accentColor: vMeta.defaultAccent,
         keywordColor: vMeta.defaultKeywordColor || vMeta.defaultAccent,
+        harmonizeBackground: false,
+        linkKeywordToAccent: false,
+        flyerCustomColor: false,
         quoteFontOverride: '',
       }));
 
@@ -2316,6 +2334,9 @@ export default function App() {
           greenScreen: targetBg === 'green',
           accentColor: galMeta.defaultAccent,
           keywordColor: galMeta.defaultKeywordColor || galMeta.defaultAccent,
+          harmonizeBackground: false,
+          linkKeywordToAccent: false,
+          flyerCustomColor: false,
         }));
         playbackRef.current.currentTime = 1.6;
         setCurrentTime(1.6);
@@ -2344,6 +2365,9 @@ export default function App() {
         greenScreen: targetBg === 'green',
         accentColor: imgMeta.defaultAccent,
         keywordColor: imgMeta.defaultKeywordColor || imgMeta.defaultAccent,
+        harmonizeBackground: false,
+        linkKeywordToAccent: false,
+        flyerCustomColor: false,
         quoteFontOverride: '',
       }));
 
@@ -2375,9 +2399,7 @@ export default function App() {
         const resolvedCreature = resolveFlyerCreature(prev.flyerCreature);
         const flyerTint =
           branchStyleId === 'br_flyer'
-            ? prev.flyerCustomColor
-              ? prev.accentColor
-              : FLYER_DEFAULT_TINTS[resolvedCreature]
+            ? FLYER_DEFAULT_TINTS[resolvedCreature]
             : brMeta.defaultAccent;
         return {
           ...prev,
@@ -2385,6 +2407,7 @@ export default function App() {
           styleId: branchStyleId,
           branchStyleId,
           flyerCreature: resolvedCreature,
+          flyerCustomColor: false,
           flyerFlightSpeed:
             branchStyleId === 'br_flyer' &&
             Math.abs((prev.flyerFlightSpeed ?? DEFAULT_FLYER_FLIGHT_SPEED) - DEFAULT_FLYER_FLIGHT_SPEED) < 0.02
@@ -2395,6 +2418,8 @@ export default function App() {
           greenScreen: targetBg === 'green',
           accentColor: flyerTint,
           keywordColor: brMeta.defaultKeywordColor || '#FFC857',
+          harmonizeBackground: false,
+          linkKeywordToAccent: false,
           quoteFontOverride: '',
         };
       });
@@ -2428,6 +2453,9 @@ export default function App() {
           greenScreen: targetBg === 'green',
           accentColor: ltMeta.defaultAccent,
           keywordColor: ltMeta.defaultKeywordColor || '#FDE047',
+          harmonizeBackground: false,
+          linkKeywordToAccent: false,
+          flyerCustomColor: false,
           ltSecondaryColor: prev.ltSecondaryColor || '#0F172A',
           quoteFontOverride: '',
         };
@@ -2477,6 +2505,9 @@ export default function App() {
         greenScreen: targetBg === 'green',
         accentColor: qzMeta.defaultAccent,
         keywordColor: qzMeta.defaultKeywordColor || '#FDE047',
+        harmonizeBackground: false,
+        linkKeywordToAccent: false,
+        flyerCustomColor: false,
         quoteFontOverride: '',
       }));
 
@@ -2525,6 +2556,9 @@ export default function App() {
         greenScreen: targetBg === 'green',
         accentColor: hMeta.defaultAccent,
         keywordColor: hMeta.defaultKeywordColor || '#FDE047',
+        harmonizeBackground: false,
+        linkKeywordToAccent: false,
+        flyerCustomColor: false,
         quoteFontOverride: '',
       }));
 
@@ -2560,6 +2594,9 @@ export default function App() {
         greenScreen: targetBg === 'green',
         accentColor: stMeta.defaultAccent,
         keywordColor: stMeta.defaultKeywordColor || '#FDE047',
+        harmonizeBackground: false,
+        linkKeywordToAccent: false,
+        flyerCustomColor: false,
         quoteFontOverride: '',
       }));
 
@@ -2611,6 +2648,9 @@ export default function App() {
           keywordColor: tlPalette
             ? tlPalette.defaultKeyword
             : ptMeta.defaultKeywordColor || '#FFD400',
+          harmonizeBackground: false,
+          linkKeywordToAccent: false,
+          flyerCustomColor: false,
           quoteFontOverride: '',
         };
       });
@@ -2643,6 +2683,9 @@ export default function App() {
         greenScreen: targetBg === 'green',
         accentColor: cMeta.defaultAccent,
         keywordColor: cMeta.defaultKeywordColor || '#FFD166',
+        harmonizeBackground: false,
+        linkKeywordToAccent: false,
+        flyerCustomColor: false,
         quoteFontOverride: '',
       }));
 
@@ -2672,6 +2715,9 @@ export default function App() {
         greenScreen: targetBg === 'green',
         accentColor: pMeta.defaultAccent,
         keywordColor: pMeta.defaultKeywordColor || pMeta.defaultAccent,
+        harmonizeBackground: false,
+        linkKeywordToAccent: false,
+        flyerCustomColor: false,
         quoteFontOverride: '',
       }));
 
@@ -2691,6 +2737,9 @@ export default function App() {
         greenScreen: safeQuoteBg === 'green',
         accentColor: qMeta.defaultAccent,
         keywordColor: qMeta.defaultKeywordColor || '#FFD166',
+        harmonizeBackground: false,
+        linkKeywordToAccent: false,
+        flyerCustomColor: false,
         quoteFontOverride: '',
       }));
 
@@ -2726,6 +2775,9 @@ export default function App() {
         greenScreen: nextBg === 'green',
         accentColor: meta.defaultAccent,
         keywordColor: meta.defaultKeywordColor || meta.defaultAccent,
+        harmonizeBackground: false,
+        linkKeywordToAccent: false,
+        flyerCustomColor: false,
         quoteFontOverride: '',
       }));
     } else if (studioMode === 'video') {
@@ -2747,6 +2799,9 @@ export default function App() {
         greenScreen: nextBg === 'green',
         accentColor: meta.defaultAccent,
         keywordColor: meta.defaultKeywordColor || meta.defaultAccent,
+        harmonizeBackground: false,
+        linkKeywordToAccent: false,
+        flyerCustomColor: false,
         quoteFontOverride: '',
       }));
     } else if (studioMode === 'image') {
@@ -2769,6 +2824,9 @@ export default function App() {
         greenScreen: nextBg === 'green',
         accentColor: meta.defaultAccent,
         keywordColor: meta.defaultKeywordColor || meta.defaultAccent,
+        harmonizeBackground: false,
+        linkKeywordToAccent: false,
+        flyerCustomColor: false,
         quoteFontOverride: '',
       }));
     } else if (studioMode === 'branch') {
@@ -2796,9 +2854,7 @@ export default function App() {
         const resolvedCreature = resolveFlyerCreature(prev.flyerCreature);
         const flyerTint =
           brId === 'br_flyer'
-            ? prev.flyerCustomColor
-              ? prev.accentColor
-              : FLYER_DEFAULT_TINTS[resolvedCreature]
+            ? FLYER_DEFAULT_TINTS[resolvedCreature]
             : meta.defaultAccent;
         return {
           ...prev,
@@ -2807,6 +2863,7 @@ export default function App() {
           branchStyleId: brId,
           branchLayout: nextLayout,
           flyerCreature: resolvedCreature,
+          flyerCustomColor: false,
           flyerFlightSpeed:
             brId === 'br_flyer' &&
             Math.abs((prev.flyerFlightSpeed ?? DEFAULT_FLYER_FLIGHT_SPEED) - DEFAULT_FLYER_FLIGHT_SPEED) < 0.02
@@ -2816,6 +2873,8 @@ export default function App() {
           greenScreen: nextBg === 'green',
           accentColor: flyerTint,
           keywordColor: meta.defaultKeywordColor || meta.defaultAccent,
+          harmonizeBackground: false,
+          linkKeywordToAccent: false,
           quoteFontOverride: '',
         };
       });
@@ -2838,6 +2897,9 @@ export default function App() {
         greenScreen: nextBg === 'green',
         accentColor: meta.defaultAccent,
         keywordColor: meta.defaultKeywordColor || '#FDE047',
+        harmonizeBackground: false,
+        linkKeywordToAccent: false,
+        flyerCustomColor: false,
         quoteFontOverride: '',
       }));
     } else if (studioMode === 'lowerthird') {
@@ -2859,6 +2921,9 @@ export default function App() {
         greenScreen: nextBg === 'green',
         accentColor: meta.defaultAccent,
         keywordColor: meta.defaultKeywordColor || '#FDE047',
+        harmonizeBackground: false,
+        linkKeywordToAccent: false,
+        flyerCustomColor: false,
         quoteFontOverride: '',
       }));
     } else if (studioMode === 'quiz') {
@@ -2885,6 +2950,9 @@ export default function App() {
         greenScreen: nextBg === 'green',
         accentColor: meta.defaultAccent,
         keywordColor: meta.defaultKeywordColor || '#FDE047',
+        harmonizeBackground: false,
+        linkKeywordToAccent: false,
+        flyerCustomColor: false,
         quoteFontOverride: '',
       }));
     } else if (studioMode === 'history') {
@@ -2911,6 +2979,9 @@ export default function App() {
         greenScreen: nextBg === 'green',
         accentColor: meta.defaultAccent,
         keywordColor: meta.defaultKeywordColor || '#FDE047',
+        harmonizeBackground: false,
+        linkKeywordToAccent: false,
+        flyerCustomColor: false,
         quoteFontOverride: '',
       }));
     } else if (studioMode === 'points') {
@@ -2951,9 +3022,7 @@ export default function App() {
             : null;
         const flyerTint =
           ptId === 'pts_flyer'
-            ? prev.flyerCustomColor
-              ? prev.accentColor
-              : FLYER_DEFAULT_TINTS[resolvedCreature]
+            ? FLYER_DEFAULT_TINTS[resolvedCreature]
             : tlPalette
               ? tlPalette.accentStart
               : meta.defaultAccent;
@@ -2963,6 +3032,7 @@ export default function App() {
           styleId: ptId,
           pointsStyleId: ptId,
           flyerCreature: resolvedCreature,
+          flyerCustomColor: false,
           pointsMarkerType: nextMarker,
           pointsTiming: {
             ...curTiming,
@@ -2974,6 +3044,8 @@ export default function App() {
           keywordColor: tlPalette
             ? tlPalette.defaultKeyword
             : meta.defaultKeywordColor || meta.defaultAccent,
+          harmonizeBackground: false,
+          linkKeywordToAccent: false,
           quoteFontOverride: '',
         };
       });
@@ -2996,6 +3068,9 @@ export default function App() {
         greenScreen: nextBg === 'green',
         accentColor: meta.defaultAccent,
         keywordColor: meta.defaultKeywordColor || meta.defaultAccent,
+        harmonizeBackground: false,
+        linkKeywordToAccent: false,
+        flyerCustomColor: false,
         quoteFontOverride: '',
       }));
     } else if (studioMode === 'phrase') {
@@ -3012,9 +3087,7 @@ export default function App() {
         const resolvedCreature = resolveFlyerCreature(prev.flyerCreature);
         const flyerTint =
           pId === 'phrase_flyer'
-            ? prev.flyerCustomColor
-              ? prev.accentColor
-              : FLYER_DEFAULT_TINTS[resolvedCreature]
+            ? FLYER_DEFAULT_TINTS[resolvedCreature]
             : meta.defaultAccent;
         return {
           ...prev,
@@ -3022,10 +3095,13 @@ export default function App() {
           styleId: pId,
           phraseStyleId: pId,
           flyerCreature: resolvedCreature,
+          flyerCustomColor: false,
           backgroundMode: nextBg,
           greenScreen: nextBg === 'green',
           accentColor: flyerTint,
           keywordColor: meta.defaultKeywordColor || meta.defaultAccent,
+          harmonizeBackground: false,
+          linkKeywordToAccent: false,
           quoteFontOverride: '',
         };
       });
@@ -3047,6 +3123,9 @@ export default function App() {
         greenScreen: nextBg === 'green',
         accentColor: meta.defaultAccent,
         keywordColor: meta.defaultKeywordColor || '#FFD166',
+        harmonizeBackground: false,
+        linkKeywordToAccent: false,
+        flyerCustomColor: false,
         quoteFontOverride: '',
       }));
     }
@@ -3054,13 +3133,19 @@ export default function App() {
 
   // Flyer Creature Selection Handler (updates accentColor to creature default unless manually customized)
   const handleSelectFlyerCreature = (creature: FlyerCreatureId) => {
-    setCustomization((prev) => ({
-      ...prev,
-      flyerCreature: creature,
-      accentColor: prev.flyerCustomColor
+    setCustomization((prev) => {
+      const nextAccent = prev.flyerCustomColor
         ? prev.accentColor
-        : FLYER_DEFAULT_TINTS[creature],
-    }));
+        : FLYER_DEFAULT_TINTS[creature];
+      return {
+        ...prev,
+        flyerCreature: creature,
+        accentColor: nextAccent,
+        keywordColor: prev.linkKeywordToAccent
+          ? deriveHarmonizedKeywordColor(nextAccent)
+          : prev.keywordColor,
+      };
+    });
   };
 
   // Flyer Theme Selection Handler ('dark' | 'light' Calm White Gradient)
@@ -3078,6 +3163,8 @@ export default function App() {
       styleTheme: nextTheme,
       backgroundMode: 'style',
       greenScreen: false,
+      harmonizeBackground: false,
+      linkKeywordToAccent: false,
     }));
   };
 
@@ -3197,6 +3284,8 @@ export default function App() {
       greenScreen: false,
       accentColor: pal.accentStart,
       keywordColor: pal.defaultKeyword,
+      harmonizeBackground: false,
+      linkKeywordToAccent: false,
     }));
   };
 
@@ -5347,6 +5436,23 @@ export default function App() {
     return ENGLISH_FONTS_LIST;
   }, [activeStyleMeta]);
 
+  const harmonizedKeywordSuggestion = useMemo(
+    () => deriveHarmonizedKeywordColor(customization.accentColor || '#6FA8FF'),
+    [customization.accentColor]
+  );
+
+  const applyAccentUpdate = useCallback((nextAccent: string, markFlyerCustom: boolean = true) => {
+    setCustomization((c) => ({
+      ...c,
+      accentColor: nextAccent,
+      flyerCustomColor: markFlyerCustom,
+      harmonizeBackground: markFlyerCustom,
+      ...(c.linkKeywordToAccent
+        ? { keywordColor: deriveHarmonizedKeywordColor(nextAccent) }
+        : {}),
+    }));
+  }, []);
+
   // Clean Mode (Full Screen Canvas Only for OBS)
   if (isCleanMode) {
     return (
@@ -5395,7 +5501,7 @@ export default function App() {
       className="min-h-screen bg-slate-950 text-slate-100 flex flex-col"
     >
       {/* Top Bar Contract: Brand + Mode Tabs ("اقتباس" | "جملة محورية") + Presets + Export Action */}
-      <header className="flex flex-wrap items-center justify-between gap-4 px-6 py-3 border-b border-slate-800/90 bg-slate-950/95 sticky top-0 z-30">
+      <header className="flex flex-wrap items-center justify-between gap-4 px-6 py-3 border-b border-slate-800/90 bg-slate-950/95 backdrop-blur-md sticky top-0 z-30">
         <div className="flex items-center gap-5">
           <a
             href="#studio"
@@ -5408,7 +5514,7 @@ export default function App() {
           <div
             role="tablist"
             aria-label="وضع الاستوديو"
-            className="flex items-center p-1 bg-slate-900 border border-slate-800 rounded-xl overflow-x-auto max-w-full"
+            className="flex items-center p-1 bg-slate-900/90 border border-slate-800 rounded-xl overflow-x-auto max-w-full"
           >
             <button
               type="button"
@@ -5432,7 +5538,7 @@ export default function App() {
               onClick={() => handleModeChange('phrase')}
               className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
                 studioMode === 'phrase'
-                  ? 'bg-sky-400 text-slate-950 shadow-sm'
+                  ? 'bg-sky-400 studio-on-accent shadow-sm'
                   : 'text-slate-300 hover:text-white'
               }`}
             >
@@ -5446,7 +5552,7 @@ export default function App() {
               onClick={() => handleModeChange('chat')}
               className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
                 studioMode === 'chat'
-                  ? 'bg-sky-400 text-slate-950 shadow-sm'
+                  ? 'bg-sky-400 studio-on-accent shadow-sm'
                   : 'text-slate-300 hover:text-white'
               }`}
             >
@@ -5460,7 +5566,7 @@ export default function App() {
               onClick={() => handleModeChange('points')}
               className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
                 studioMode === 'points'
-                  ? 'bg-sky-400 text-slate-950 shadow-sm'
+                  ? 'bg-sky-400 studio-on-accent shadow-sm'
                   : 'text-slate-300 hover:text-white'
               }`}
             >
@@ -5474,7 +5580,7 @@ export default function App() {
               onClick={() => handleModeChange('image')}
               className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
                 studioMode === 'image'
-                  ? 'bg-sky-400 text-slate-950 shadow-sm'
+                  ? 'bg-sky-400 studio-on-accent shadow-sm'
                   : 'text-slate-300 hover:text-white'
               }`}
             >
@@ -5488,7 +5594,7 @@ export default function App() {
               onClick={() => handleModeChange('video')}
               className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
                 studioMode === 'video'
-                  ? 'bg-sky-400 text-slate-950 shadow-sm'
+                  ? 'bg-sky-400 studio-on-accent shadow-sm'
                   : 'text-slate-300 hover:text-white'
               }`}
             >
@@ -5502,7 +5608,7 @@ export default function App() {
               onClick={() => handleModeChange('branch')}
               className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
                 studioMode === 'branch'
-                  ? 'bg-sky-400 text-slate-950 shadow-sm'
+                  ? 'bg-sky-400 studio-on-accent shadow-sm'
                   : 'text-slate-300 hover:text-white'
               }`}
             >
@@ -5516,7 +5622,7 @@ export default function App() {
               onClick={() => handleModeChange('stats')}
               className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
                 studioMode === 'stats'
-                  ? 'bg-sky-400 text-slate-950 shadow-sm'
+                  ? 'bg-sky-400 studio-on-accent shadow-sm'
                   : 'text-slate-300 hover:text-white'
               }`}
             >
@@ -5530,7 +5636,7 @@ export default function App() {
               onClick={() => handleModeChange('lowerthird')}
               className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
                 studioMode === 'lowerthird'
-                  ? 'bg-sky-400 text-slate-950 shadow-sm'
+                  ? 'bg-sky-400 studio-on-accent shadow-sm'
                   : 'text-slate-300 hover:text-white'
               }`}
             >
@@ -5544,7 +5650,7 @@ export default function App() {
               onClick={() => handleModeChange('quiz')}
               className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
                 studioMode === 'quiz'
-                  ? 'bg-sky-400 text-slate-950 shadow-sm'
+                  ? 'bg-sky-400 studio-on-accent shadow-sm'
                   : 'text-slate-300 hover:text-white'
               }`}
             >
@@ -5558,7 +5664,7 @@ export default function App() {
               onClick={() => handleModeChange('history')}
               className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
                 studioMode === 'history'
-                  ? 'bg-sky-400 text-slate-950 shadow-sm'
+                  ? 'bg-sky-400 studio-on-accent shadow-sm'
                   : 'text-slate-300 hover:text-white'
               }`}
             >
@@ -5586,7 +5692,7 @@ export default function App() {
         className="flex-1 grid grid-cols-1 lg:grid-cols-[440px_1fr] xl:grid-cols-[470px_1fr] min-h-0"
       >
         {/* Right Sidebar Control Panel */}
-        <aside className="border-l border-slate-800/90 bg-slate-900/35 overflow-y-auto lg:h-[calc(100vh-57px)] divide-y divide-slate-800/80">
+        <aside className="border-l border-slate-800/90 bg-slate-900/40 overflow-y-auto lg:h-[calc(100vh-57px)] divide-y divide-slate-800/80">
           {/* SECTION 1: المحتوى (Content & Keyword Marker) */}
           <section id="section-content" className="p-4">
             <button
@@ -9059,15 +9165,12 @@ export default function App() {
                     <button
                       type="button"
                       data-testid="reset-accent-color-btn"
-                      onClick={() =>
-                        setCustomization((c) => ({
-                          ...c,
-                          flyerCustomColor: false,
-                          accentColor: isFlyerStyleId(activeStyleId)
-                            ? FLYER_DEFAULT_TINTS[resolveFlyerCreature(c.flyerCreature)]
-                            : activeStyleMeta.defaultAccent,
-                        }))
-                      }
+                      onClick={() => {
+                        const defaultAcc = isFlyerStyleId(activeStyleId)
+                          ? FLYER_DEFAULT_TINTS[resolveFlyerCreature(customization.flyerCreature)]
+                          : activeStyleMeta.defaultAccent;
+                        applyAccentUpdate(defaultAcc, false);
+                      }}
                       className="text-[11px] text-slate-400 hover:text-sky-400"
                     >
                       افتراضي الستايل (
@@ -9082,13 +9185,7 @@ export default function App() {
                       id="accent-color-input"
                       type="color"
                       value={customization.accentColor}
-                      onChange={(e) =>
-                        setCustomization((c) => ({
-                          ...c,
-                          accentColor: e.target.value,
-                          flyerCustomColor: true,
-                        }))
-                      }
+                      onChange={(e) => applyAccentUpdate(e.target.value, true)}
                       className="w-9 h-9 rounded-lg border border-slate-700 bg-slate-950 cursor-pointer p-0.5 shrink-0"
                     />
                     <div className="flex flex-wrap gap-1.5">
@@ -9096,13 +9193,7 @@ export default function App() {
                         <button
                           key={hex}
                           type="button"
-                          onClick={() =>
-                            setCustomization((c) => ({
-                              ...c,
-                              accentColor: hex,
-                              flyerCustomColor: true,
-                            }))
-                          }
+                          onClick={() => applyAccentUpdate(hex, true)}
                           aria-label={`اللون ${hex}`}
                           className={`w-6 h-6 rounded-md border transition-transform ${
                             customization.accentColor.toLowerCase() === hex.toLowerCase()
@@ -9125,6 +9216,63 @@ export default function App() {
                       </span>
                     </div>
                   )}
+
+                  {/* Video Theme Harmonization & Keyword Linking Controls */}
+                  <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 space-y-2.5">
+                    <label className="flex items-center justify-between gap-3 cursor-pointer">
+                      <div>
+                        <span className="block text-xs font-semibold text-slate-200">
+                          مواءمة ثيم وخلفية الفيديو تلقائياً
+                        </span>
+                        <span className="block text-[10px] text-slate-400 mt-0.5">
+                          تتكيّف خلفية الفيديو والبطاقات والتوهج بتناسق مع اللون المختار مع الحفاظ على الكروما الخضراء
+                        </span>
+                      </div>
+                      <input
+                        type="checkbox"
+                        data-testid="toggle-harmonize-video-bg"
+                        checked={Boolean(customization.harmonizeBackground)}
+                        onChange={(e) =>
+                          setCustomization((c) => ({
+                            ...c,
+                            harmonizeBackground: e.target.checked,
+                          }))
+                        }
+                        className="rounded accent-sky-400 w-4 h-4 shrink-0"
+                      />
+                    </label>
+
+                    <label className="flex items-center justify-between gap-3 cursor-pointer pt-2 border-t border-slate-800/80">
+                      <div>
+                        <span className="block text-xs font-semibold text-slate-200">
+                          ربط لون الكلمة المفتاحية باللون المميز
+                        </span>
+                        <span className="block text-[10px] text-slate-400 mt-0.5">
+                          يشتق لوناً متناغماً وواضحاً للكلمات تلقائياً عند تغيير اللون المميز
+                        </span>
+                      </div>
+                      <input
+                        type="checkbox"
+                        data-testid="toggle-link-keyword-accent"
+                        checked={Boolean(customization.linkKeywordToAccent)}
+                        onChange={(e) => {
+                          const enabled = e.target.checked;
+                          setCustomization((c) => ({
+                            ...c,
+                            linkKeywordToAccent: enabled,
+                            ...(enabled
+                              ? {
+                                  keywordColor: deriveHarmonizedKeywordColor(
+                                    c.accentColor || '#6FA8FF'
+                                  ),
+                                }
+                              : {}),
+                          }));
+                        }}
+                        className="rounded accent-sky-400 w-4 h-4 shrink-0"
+                      />
+                    </label>
+                  </div>
                 </div>
 
                 {/* Quiz Correct & Wrong Color Pickers */}
@@ -9292,26 +9440,46 @@ export default function App() {
 
                 {/* Keyword Color Picker ("لون الكلمة المفتاحية") */}
                 <div className="space-y-2">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <label
                       htmlFor="keyword-color-input"
                       className="text-xs font-semibold text-slate-300"
                     >
                       لون الكلمة المفتاحية (Keyword Color)
                     </label>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setCustomization((c) => ({
-                          ...c,
-                          keywordColor:
-                            activeStyleMeta.defaultKeywordColor || activeStyleMeta.defaultAccent,
-                        }))
-                      }
-                      className="text-[11px] text-slate-400 hover:text-sky-400"
-                    >
-                      افتراضي ({activeStyleMeta.defaultKeywordColor || activeStyleMeta.defaultAccent})
-                    </button>
+                    <div className="flex items-center gap-2.5">
+                      <button
+                        type="button"
+                        data-testid="suggest-harmonized-keyword-btn"
+                        onClick={() =>
+                          setCustomization((c) => ({
+                            ...c,
+                            keywordColor: harmonizedKeywordSuggestion,
+                          }))
+                        }
+                        className="inline-flex items-center gap-1 text-[11px] text-sky-400 hover:text-sky-300 font-semibold transition-colors"
+                      >
+                        <span
+                          className="w-2.5 h-2.5 rounded-sm border border-white/30 inline-block"
+                          style={{ backgroundColor: harmonizedKeywordSuggestion }}
+                        />
+                        <span>مواءمة ذكية</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCustomization((c) => ({
+                            ...c,
+                            linkKeywordToAccent: false,
+                            keywordColor:
+                              activeStyleMeta.defaultKeywordColor || activeStyleMeta.defaultAccent,
+                          }))
+                        }
+                        className="text-[11px] text-slate-400 hover:text-sky-400"
+                      >
+                        افتراضي ({activeStyleMeta.defaultKeywordColor || activeStyleMeta.defaultAccent})
+                      </button>
+                    </div>
                   </div>
                   <div className="flex items-center gap-2">
                     <input
@@ -9323,7 +9491,11 @@ export default function App() {
                         activeStyleMeta.defaultAccent
                       }
                       onChange={(e) =>
-                        setCustomization((c) => ({ ...c, keywordColor: e.target.value }))
+                        setCustomization((c) => ({
+                          ...c,
+                          linkKeywordToAccent: false,
+                          keywordColor: e.target.value,
+                        }))
                       }
                       className="w-9 h-9 rounded-lg border border-slate-700 bg-slate-950 cursor-pointer p-0.5 shrink-0"
                     />
@@ -9332,7 +9504,13 @@ export default function App() {
                         <button
                           key={hex}
                           type="button"
-                          onClick={() => setCustomization((c) => ({ ...c, keywordColor: hex }))}
+                          onClick={() =>
+                            setCustomization((c) => ({
+                              ...c,
+                              linkKeywordToAccent: false,
+                              keywordColor: hex,
+                            }))
+                          }
                           aria-label={`لون الكلمة المفتاحية ${hex}`}
                           className={`w-6 h-6 rounded-md border transition-transform ${
                             (customization.keywordColor || '').toLowerCase() === hex.toLowerCase()
@@ -9991,7 +10169,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={handleStartMp4Export}
-                    className="w-full py-3 px-4 rounded-xl bg-sky-400 hover:bg-sky-300 text-slate-950 font-bold text-sm transition-colors flex items-center justify-center gap-2 shadow-lg shadow-sky-500/10"
+                    className="w-full py-3 px-4 rounded-xl bg-sky-400 hover:bg-sky-300 text-slate-950 font-bold text-sm transition-colors flex items-center justify-center gap-2 shadow-lg shadow-sky-500/15"
                   >
                     <Film className="w-4 h-4" />
                     <span>
@@ -10026,7 +10204,7 @@ export default function App() {
         {/* Left / Center Studio Preview Viewport & Timeline Scrubber */}
         <section
           aria-label="معاينة الفيديو وشريط التوقيت"
-          className="flex flex-col justify-between p-4 lg:p-6 bg-slate-950 lg:h-[calc(100vh-57px)] overflow-hidden"
+          className="flex flex-col justify-between p-4 lg:p-6 bg-transparent lg:h-[calc(100vh-57px)] overflow-hidden"
         >
           {/* Center Canvas Stage */}
           <div className="flex-1 min-h-0 flex items-center justify-center py-4">
@@ -10143,7 +10321,7 @@ export default function App() {
                 videoBoxDragRef.current = null;
                 setVideoDragGuideState((g) => ({ ...g, active: false }));
               }}
-              className={`relative rounded-xl overflow-hidden shadow-2xl border border-slate-800/90 bg-black flex items-center justify-center ${
+              className={`relative rounded-xl overflow-hidden border border-slate-800 shadow-2xl bg-black flex items-center justify-center ${
                 customization.format === '16:9'
                   ? 'w-full max-w-5xl aspect-video max-h-full'
                   : 'h-full max-h-[68vh] lg:max-h-[72vh] aspect-[9/16]'
@@ -10348,7 +10526,7 @@ export default function App() {
           </div>
 
           {/* Bottom Playback & Scrubbable Timeline Bar */}
-          <div className="bg-slate-900/90 border border-slate-800/90 rounded-2xl p-3.5 space-y-2.5">
+          <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-3.5 space-y-2.5">
             <div className="space-y-1.5">
               {soundSettings.showTimelineMarkers && !isCleanMode && visibleSoundMarkers.length > 0 && (
                 <div

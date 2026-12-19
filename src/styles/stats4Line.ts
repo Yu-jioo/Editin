@@ -16,6 +16,7 @@ import {
   mixHexColor,
   progress,
 } from '../utils/math';
+import { harmonizeBackdropHex, paintHarmonizedCanvasGlow } from '../utils/themeHarmony';
 import {
   drawOdometerValue,
   drawStatsDeltaChip,
@@ -153,7 +154,8 @@ function drawLineStageBackground(
   W: number,
   H: number,
   bgMode: 'style' | 'green' | 'black',
-  accent: string
+  accent: string,
+  harmonizeBg: boolean = false
 ) {
   if (bgMode === 'green') {
     ctx.fillStyle = '#00FF00';
@@ -168,16 +170,24 @@ function drawLineStageBackground(
   }
 
   const bg = ctx.createLinearGradient(0, 0, 0, H);
-  bg.addColorStop(0, '#091124');
-  bg.addColorStop(1, '#131E3A');
+  bg.addColorStop(0, harmonizeBackdropHex('#091124', accent, 0.3, harmonizeBg));
+  bg.addColorStop(1, harmonizeBackdropHex('#131E3A', accent, 0.36, harmonizeBg));
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, W, H);
 
-  const glow = ctx.createRadialGradient(W * 0.5, H * 0.45, 0, W * 0.5, H * 0.45, Math.max(W, H) * 0.48);
-  glow.addColorStop(0, hexToRgba(accent, 0.12));
-  glow.addColorStop(1, 'rgba(9, 17, 36, 0)');
-  ctx.fillStyle = glow;
-  ctx.fillRect(0, 0, W, H);
+  if (harmonizeBg) {
+    paintHarmonizedCanvasGlow(ctx, W, H, accent, {
+      intensity: 0.7,
+      centerA: [0.5, 0.45],
+      centerB: [0.78, 0.76],
+    });
+  } else {
+    const glow = ctx.createRadialGradient(W * 0.5, H * 0.45, 0, W * 0.5, H * 0.45, Math.max(W, H) * 0.48);
+    glow.addColorStop(0, hexToRgba(accent, 0.12));
+    glow.addColorStop(1, 'rgba(9, 17, 36, 0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, W, H);
+  }
 }
 
 export const renderNumLine: PureStyleRenderer = (
@@ -200,7 +210,7 @@ export const renderNumLine: PureStyleRenderer = (
   );
   const { W, H, chartArea, bgMode, accent, rows, format, schedule, fontFamily, fontScale } = frame;
 
-  drawLineStageBackground(ctx, W, H, bgMode, accent);
+  drawLineStageBackground(ctx, W, H, bgMode, accent, custom.harmonizeBackground === true);
   drawStatsTitleAndSource(ctx, t, content, custom, frame, NUM_LINE_CONFIG.lightPalette!);
 
   const visibleRows = rows.slice(0, 12);

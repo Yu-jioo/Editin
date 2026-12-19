@@ -18,6 +18,11 @@ import {
   progress,
 } from '../utils/math';
 import {
+  deriveHarmonizedCardPalette,
+  harmonizeBackdropHex,
+  paintHarmonizedCanvasGlow,
+} from '../utils/themeHarmony';
+import {
   computeHistoryLayoutPlan,
   drawHistoryEraBands,
   drawHistoryEventMedia,
@@ -198,13 +203,21 @@ export const renderHistoryYears: PureStyleRenderer = (
     ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, W, H);
   } else {
-    const topCol = mixHexColor('#0B1020', eraTint, 0.24);
-    const botCol = mixHexColor('#05070F', eraTint, 0.12);
+    const harmonizeBg = custom.harmonizeBackground === true;
+    const topCol = harmonizeBackdropHex('#0B1020', eraTint, 0.3, harmonizeBg);
+    const botCol = harmonizeBackdropHex('#05070F', eraTint, 0.2, harmonizeBg);
     const bgGrad = ctx.createRadialGradient(W * 0.5, H * 0.44, 40, W * 0.5, H * 0.5, Math.max(W, H) * 0.78);
     bgGrad.addColorStop(0, topCol);
     bgGrad.addColorStop(1, botCol);
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, W, H);
+    if (harmonizeBg) {
+      paintHarmonizedCanvasGlow(ctx, W, H, eraTint, {
+        intensity: 0.7,
+        centerA: [0.5, 0.44],
+        centerB: [0.8, 0.75],
+      });
+    }
   }
 
   if (state.sceneAlpha <= 0.004) return;
@@ -347,20 +360,31 @@ export const renderHistoryYears: PureStyleRenderer = (
           lctx.fill();
           lctx.fillStyle = '#0F172A';
         } else {
-          lctx.fillStyle = evState.isCurrentFocus
-            ? 'rgba(15, 23, 42, 0.9)'
-            : 'rgba(15, 23, 42, 0.76)';
+          const harmonizeBg = custom.harmonizeBackground === true;
+          const yearsCard = deriveHarmonizedCardPalette(eraTint, {
+            enabled: harmonizeBg,
+            baseDarkHex: '#0F172A',
+            alpha: evState.isCurrentFocus ? 0.91 : 0.8,
+          });
+          const cg = lctx.createLinearGradient(card.x, card.y, card.x + card.w, card.y + card.h);
+          cg.addColorStop(0, yearsCard.fillStart);
+          cg.addColorStop(0.55, yearsCard.fillMid);
+          cg.addColorStop(1, yearsCard.fillEnd);
+          lctx.fillStyle = cg;
         }
         lctx.beginPath();
         lctx.roundRect(card.x, card.y, card.w, card.h, 14);
         lctx.fill();
 
+        const harmonizeBorder = bgMode !== 'green' && custom.harmonizeBackground === true;
         lctx.strokeStyle =
           node.event.importance === 'major'
             ? keyword
             : evState.isCurrentFocus
             ? eraTint
-            : 'rgba(148, 163, 184, 0.36)';
+            : harmonizeBorder
+              ? hexToRgba(eraTint, 0.42)
+              : 'rgba(148, 163, 184, 0.36)';
         lctx.lineWidth = evState.isCurrentFocus ? 2.4 : 1.5;
         lctx.stroke();
 

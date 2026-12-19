@@ -801,6 +801,8 @@ export interface StyleCustomization {
   flyerTheme?: CalmStyleTheme; // 'dark' | 'light' (Calm White Gradient) for phrase_flyer & pts_flyer
   styleTheme?: CalmStyleTheme; // 'dark' | 'light' shared alias for timeline & flyer themes
   backgroundBlur?: number; // 0 to 16px background blur
+  linkKeywordToAccent?: boolean; // optional: auto-derives chroma-safe keywordColor whenever accentColor changes
+  harmonizeBackground?: boolean; // default false: preserves each style's original colors; turns true when user manually picks a color or toggles harmonization
   typingSpeed?: number; // 8 to 30 chars/sec (default 18) for typing styles
   pixelDensity?: PixelDensity; // 1 (smooth), 2 (soft), 3 (medium), 4 (coarse) for pixel_terminal & chat_terminal
   terminalBootLine?: boolean; // optional Latin boot line in pixel_terminal (default false)

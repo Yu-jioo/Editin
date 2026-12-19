@@ -90,7 +90,13 @@ export const renderVidFloating: PureStyleRenderer = (
     ctx.fillStyle = '#00FF00';
     ctx.fillRect(0, 0, W, H);
   } else {
-    const pastelBg = getCachedFloatingPastelBackdrop(W, H, accentColor, custom.seed);
+    const pastelBg = getCachedFloatingPastelBackdrop(
+      W,
+      H,
+      accentColor,
+      custom.seed,
+      custom.harmonizeBackground === true
+    );
     ctx.drawImage(pastelBg, 0, 0, W, H);
   }
 

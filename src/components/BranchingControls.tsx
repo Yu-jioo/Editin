@@ -204,7 +204,7 @@ export const BranchingInputSection: React.FC<BranchingInputSectionProps> = ({
               type="button"
               onClick={applyQuickPaste}
               disabled={!quickPasteText.trim()}
-              className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-sky-500 hover:bg-sky-400 disabled:opacity-40 text-slate-950 whitespace-nowrap"
+              className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-sky-500 hover:bg-sky-400 disabled:opacity-40 text-white whitespace-nowrap"
             >
               تطبيق الشجرة
             </button>

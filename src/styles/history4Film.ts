@@ -9,6 +9,7 @@ import {
 } from '../types';
 import { getCachedFilmGrainTile } from '../utils/assetCache';
 import { clamp, formatHistoryDigits, hexToRgba, lerp, progress } from '../utils/math';
+import { harmonizeBackdropHex, paintHarmonizedCanvasGlow } from '../utils/themeHarmony';
 import {
   computeHistoryLayoutPlan,
   drawHistoryEraBands,
@@ -125,12 +126,21 @@ export const renderHistoryFilm: PureStyleRenderer = (
     ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, W, H);
   } else {
+    const harmonizeBg = custom.harmonizeBackground === true;
     const bgGrad = ctx.createRadialGradient(W * 0.5, H * 0.45, 50, W * 0.5, H * 0.5, Math.max(W, H) * 0.72);
-    bgGrad.addColorStop(0, '#1E1B18');
-    bgGrad.addColorStop(0.6, '#111012');
-    bgGrad.addColorStop(1, '#08080A');
+    bgGrad.addColorStop(0, harmonizeBackdropHex('#1E1B18', accent, 0.28, harmonizeBg));
+    bgGrad.addColorStop(0.6, harmonizeBackdropHex('#111012', accent, 0.24, harmonizeBg));
+    bgGrad.addColorStop(1, harmonizeBackdropHex('#08080A', accent, 0.2, harmonizeBg));
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, W, H);
+
+    if (harmonizeBg) {
+      paintHarmonizedCanvasGlow(ctx, W, H, accent, {
+        intensity: 0.62,
+        centerA: [0.5, 0.45],
+        centerB: [0.22, 0.25],
+      });
+    }
 
     // Subtle celluloid grain tile (style mode only, deterministic by frame time)
     const grainIdx = Math.floor(t * 24) % 6;

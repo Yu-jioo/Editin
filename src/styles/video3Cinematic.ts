@@ -26,6 +26,10 @@ import {
   fitVideoShellInBox,
   resolveVideoScene,
 } from './videoShared';
+import {
+  harmonizeBackdropHex,
+  paintHarmonizedCanvasGlow,
+} from '../utils/themeHarmony';
 
 export const VID_CINEMATIC_CONFIG = {
   id: 'vid_cinematic' as const,
@@ -92,8 +96,17 @@ export const renderVidCinematic: PureStyleRenderer = (
     ctx.fillStyle = '#00FF00';
     ctx.fillRect(0, 0, W, H);
   } else {
-    ctx.fillStyle = VID_CINEMATIC_CONFIG.colors.backdropBlack;
+    const harmonizeBg = custom.harmonizeBackground === true;
+    ctx.fillStyle = harmonizeBackdropHex(
+      VID_CINEMATIC_CONFIG.colors.backdropBlack,
+      accentColor,
+      0.26,
+      harmonizeBg
+    );
     ctx.fillRect(0, 0, W, H);
+    if (harmonizeBg) {
+      paintHarmonizedCanvasGlow(ctx, W, H, accentColor, { intensity: 0.72 });
+    }
   }
 
   // Enter: bars slide in, fade up from black. Exit: caption fades first, then fade to black.
